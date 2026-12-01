@@ -28,6 +28,7 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 # (VTT_LOGIN_RATE_LIMIT / VTT_REGISTER_RATE_LIMIT per 5 minutes; 0 disables).
 login_limiter = RateLimiter("VTT_LOGIN_RATE_LIMIT", 10, 300)
 register_limiter = RateLimiter("VTT_REGISTER_RATE_LIMIT", 5, 300)
+account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)  # stub: not wired in yet
 
 
 # Request/Response models
