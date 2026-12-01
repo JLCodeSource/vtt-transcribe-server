@@ -39,12 +39,12 @@ def test_ssh_cidr_has_no_world_open_default_and_rejects_0_0_0_0_slash_0() -> Non
     assert "0.0.0.0/0" in variable
 
 
-def test_a_rebuilt_box_gets_fail2ban_with_the_other_security_packages() -> None:
-    install = next(line for line in MAIN.splitlines() if "apt-get install" in line)
+def test_the_hardening_script_installs_the_security_packages() -> None:
+    """user_data no longer installs them itself: the one script does, on a fresh box and on the existing one."""
+    install = next(line for line in (AWS_TEST_DIR / "harden-host.sh").read_text().splitlines() if "apt-get install" in line)
 
-    assert "fail2ban" in install
-    assert "ufw" in install
-    assert "unattended-upgrades" in install
+    for package in ("ufw", "unattended-upgrades", "fail2ban"):
+        assert package in install
 
 
 HARDEN_FILES = [
