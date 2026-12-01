@@ -22,7 +22,7 @@ Everything is in `deploy/aws-test/`:
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `memory-budget.yml` | The 2 GB memory budget: a cap per container, the measured peak and the swap it assumes (see "What fits in 2 GB"). Not copied to the box; `tests/test_memory_budget.py` keeps it in step with `compose.yml`. |
-| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert) and the domain's DNS records in Cloudflare. |
+| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
 it is limited to our own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
@@ -141,7 +141,104 @@ compose publishes only the intended ones (everything else, like Mailpit's UI, bi
   lifecycle rule stops that; the OS is kept current by unattended-upgrades. Never apply a plan that shows
   `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
-The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untracked. Back them up yourself.
+The OpenTofu state lives in a private S3 bucket (see "OpenTofu state" below). `terraform.tfvars` and `backend.hcl` stay in
+`deploy/aws-test/tofu/`, untracked: keep a copy of them yourself (a password manager is fine).
+
+## OpenTofu state
+
+The state records the box, so losing it means OpenTofu would try to build a second one. It lives in a private S3 bucket
+`vtt-tofu-state-<your AWS account id>`, made once by `deploy/aws-test/tofu/state-bootstrap/`:
+
+- Versioning on (every apply keeps the previous state; versions expire 90 days after they are replaced), SSE-S3 (AES256),
+  all public access blocked, a policy that refuses non-TLS requests, ACLs off, and `prevent_destroy`.
+- `backend.tf` points the main config at it, with OpenTofu's own S3 lock file (`<key>.tflock`, no DynamoDB) and
+  `encrypt = true`. Bucket, key and region are **not** committed: they come from `backend.hcl` (git-ignored; copy
+  `backend.hcl.example`).
+- `tofu.sh` refuses `plan`/`apply`/`destroy` unless it finds a local `terraform.tfstate` **or** an S3 backend that
+  `init` has configured (`.terraform/terraform.tfstate`). `NEW_BOX=1` still overrides it.
+- The bootstrap has its own tiny local state (`state-bootstrap/terraform.tfstate`: one bucket and its settings,
+  git-ignored). Back that file up once. If it is lost, nothing is: `tofu import` the bucket back (below).
+
+All commands below run from the repo root (use the same terminal throughout: `BK` is a shell variable). `tofu.sh` wraps the pinned OpenTofu container for the main config; for the
+bootstrap use the same container by hand (it needs your AWS credentials, read-only):
+
+```bash
+boot() { docker run --rm -t --user "$(id -u):$(id -g)" -v "$PWD/deploy/aws-test/tofu/state-bootstrap":/w -w /w -v "$HOME/.aws":/aws:ro \
+  -e AWS_SHARED_CREDENTIALS_FILE=/aws/credentials -e AWS_CONFIG_FILE=/aws/config -e AWS_PROFILE -e AWS_REGION \
+  -e TF_DATA_DIR=/w/.terraform ghcr.io/opentofu/opentofu:1.13.9 "$@"; }
+```
+
+### One-time migration (you run these, in order)
+
+Nothing here has been run for you: the bucket does not exist until step 2, and the live state does not move until step 5.
+
+1. **Back up first.** Copy the live state, its backup and the variables out of your old state folder to a dated folder that is
+   not in any repo (and ideally also off the laptop):
+
+   ```bash
+   BK=~/vtt-state-backup-$(date +%F); mkdir -p "$BK"
+   OLD=<your-old-state-folder>    # the folder that holds the live terraform.tfstate today
+   cp -a "$OLD"/terraform.tfstate* "$OLD"/terraform.tfvars "$BK"/
+   ```
+
+2. **Create the bucket** (the bootstrap; creates one S3 bucket and its settings):
+
+   ```bash
+   boot init
+   boot plan        # read it: one bucket, versioning, encryption, public-access block, lifecycle, policy, ownership
+   boot apply
+   boot output      # prints bucket and region
+   ```
+
+   Keep `deploy/aws-test/tofu/state-bootstrap/terraform.tfstate` safe (copy it into the backup folder from step 1).
+
+3. **Say where the state goes.** `cd deploy/aws-test/tofu && cp backend.hcl.example backend.hcl`, then `cd ../../..` and put in the `bucket`
+   and `region` from step 2 (the `key` can stay `aws-test/terraform.tfstate`).
+
+4. **Bring the live files into this folder** (still untracked), so `init` can find the local state to migrate. Make
+   sure the `main.tf` in `$OLD` matches the repo's (`diff` them): the repo copy is the one to keep.
+
+   ```bash
+   cp "$BK"/terraform.tfstate "$BK"/terraform.tfvars deploy/aws-test/tofu/
+   ```
+
+5. **Migrate.** Answer `yes` when OpenTofu asks to copy the existing state to the new backend:
+
+   ```bash
+   deploy/aws-test/tofu/tofu.sh init -backend-config=backend.hcl -migrate-state
+   ```
+
+6. **Verify.** The migration itself must change nothing on AWS. Once the Cloudflare DNS change (`vtt-c7f`) is on `main`, the
+   first plan is **not** empty: it must show exactly three Cloudflare A records to add (apex, `www`, `edge`) and nothing
+   to change or destroy on AWS. It needs `~/.config/vtt/.env` (the Cloudflare token) present. If it shows anything else,
+   stop and do not apply. (Before that change lands, the plan must say "No changes".)
+
+   ```bash
+   deploy/aws-test/tofu/tofu.sh plan
+   deploy/aws-test/tofu/tofu.sh state list     # the instance, security group, Elastic IP, budget...
+   ```
+
+7. **Retire the local copies.** The backup from step 1 is the old local state: keep it. Then remove the stale local files
+   so nothing uses them by mistake (`rm deploy/aws-test/tofu/terraform.tfstate*`; leave `terraform.tfvars` and `backend.hcl`),
+   and run `plan` once more. From here, `$OLD` is no longer used for state.
+
+### On a new laptop (or after losing this one)
+
+1. Clone the repo, install Docker, and set up your AWS credentials (`~/.aws`) for the same account.
+2. Find the bucket name: `vtt-tofu-state-<account id>` (the account id is `aws sts get-caller-identity`, or `aws s3 ls`).
+   Create `deploy/aws-test/tofu/backend.hcl` from `backend.hcl.example` with it.
+3. Restore `terraform.tfvars` from your backup (or recreate it from `terraform.tfvars.example`; it holds `ssh_cidr` and similar, not state).
+4. `deploy/aws-test/tofu/tofu.sh init -backend-config=backend.hcl`, then `tofu.sh plan` (expect no changes).
+
+Other recoveries:
+
+- **Bad apply, want the previous state back:** the bucket is versioned. `aws s3api list-object-versions --bucket <bucket>
+  --prefix aws-test/terraform.tfstate`, then copy the wanted version over the current one with `aws s3api copy-object`
+  (or download it and `tofu.sh state push`). Old versions are kept for 90 days.
+- **Stuck lock** (a crashed run left `aws-test/terraform.tfstate.tflock`): `tofu.sh force-unlock <lock id>` (the id is in the
+  error), only after checking no other run is active.
+- **Bootstrap state lost:** in `state-bootstrap/`, `boot init`, `boot import aws_s3_bucket.state vtt-tofu-state-<account id>`,
+  then `boot plan`/`boot apply` to re-attach the settings. The bucket itself is untouched.
 
 ## Host hardening
 

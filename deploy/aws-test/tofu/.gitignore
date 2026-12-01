@@ -5,3 +5,4 @@ terraform.tfvars
 *.auto.tfvars
 tfplan
 *.tfplan
+backend.hcl

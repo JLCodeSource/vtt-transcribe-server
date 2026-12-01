@@ -1,0 +1,5 @@
+# Copy to backend.hcl (git-ignored) and fill in. The bucket name is printed by `tofu output bucket` in state-bootstrap/
+# (it is vtt-tofu-state-<your AWS account id>).
+bucket = "vtt-tofu-state-123456789012"
+key    = "aws-test/terraform.tfstate"
+region = "eu-west-2"

@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import TOFU_DIR
 
-SCRIPT = AWS_TEST_DIR / "tofu" / "tofu.sh"
+SCRIPT = TOFU_DIR / "tofu.sh"
 
 
 @pytest.fixture
@@ -42,7 +42,9 @@ def run(folder: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str
 
 
 def docker_args(folder: Path) -> list[str]:
-    return (folder.parent / "docker-args").read_text().split()
+    """The arguments the fake docker received, or [] if tofu.sh never reached it."""
+    recorded = folder.parent / "docker-args"
+    return recorded.read_text().split() if recorded.exists() else []
 
 
 @pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
@@ -51,7 +53,7 @@ def test_refuses_state_changing_commands_without_state(tofu_dir: Path, command: 
 
     assert result.returncode != 0
     assert "vtt-prod-tofu-state" in result.stderr
-    assert not (tofu_dir.parent / "docker-args").exists()
+    assert docker_args(tofu_dir) == []
 
 
 def test_new_box_overrides_the_guard(tofu_dir: Path) -> None:
@@ -74,6 +76,39 @@ def test_init_and_output_are_not_guarded(tofu_dir: Path) -> None:
 
 def test_opentofu_image_is_pinned() -> None:
     assert "opentofu:latest" not in SCRIPT.read_text()
+
+
+def write_backend_marker(folder: Path, backend_type: str) -> None:
+    """What `tofu init` leaves in .terraform/terraform.tfstate once a backend is configured."""
+    marker = folder / ".terraform" / "terraform.tfstate"
+    marker.parent.mkdir()
+    marker.write_text(f'{{"version": 3, "backend": {{"type": "{backend_type}", "config": {{}}}}}}')
+
+
+@pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
+def test_runs_when_an_s3_backend_is_configured(tofu_dir: Path, command: str) -> None:
+    write_backend_marker(tofu_dir, "s3")
+
+    result = run(tofu_dir, command)
+
+    assert result.returncode == 0
+    assert docker_args(tofu_dir)[-1] == command
+
+
+def test_a_local_backend_marker_is_not_remote_state(tofu_dir: Path) -> None:
+    write_backend_marker(tofu_dir, "local")
+
+    result = run(tofu_dir, "apply")
+
+    assert result.returncode != 0
+    assert docker_args(tofu_dir) == []
+
+
+def test_an_empty_backend_marker_is_not_remote_state(tofu_dir: Path) -> None:
+    (tofu_dir / ".terraform").mkdir()
+    (tofu_dir / ".terraform" / "terraform.tfstate").write_text("")
+
+    assert run(tofu_dir, "plan").returncode != 0
 
 
 def test_passes_the_cloudflare_token_file_to_the_container_when_it_exists(tofu_dir: Path) -> None:
