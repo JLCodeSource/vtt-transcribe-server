@@ -11,7 +11,7 @@ SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
 $SSH 'mkdir -p ~/vtt-edge'
 scp -q -i "$KEY" "$HERE/compose.yml" "$HERE/make-env.sh" "$HERE/update.sh" \
-  "$HERE/vtt-edge-update.service" "$HERE/vtt-edge-update.timer" "ubuntu@$HOST:vtt-edge/"
+  "$HERE/vtt-edge-update.service" "$HERE/vtt-edge-update.timer" "$HERE/sshd-hardening.conf" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
 cd ~/vtt-edge
 chmod +x make-env.sh update.sh
@@ -21,6 +21,10 @@ docker compose -f compose.yml create --quiet-pull >/dev/null
 docker run --rm -v vtt-edge_data:/data -v vtt-edge_models:/m -v vtt-edge_jobs:/j -v vtt-edge_uploads:/u alpine \
   chown -R 1000:1000 /data /m /j /u
 sudo cp vtt-edge-update.service vtt-edge-update.timer /etc/systemd/system/
+# key-only ssh, no root login; validate before reloading so a bad file can never lock us out
+sudo install -m 644 sshd-hardening.conf /etc/ssh/sshd_config.d/10-vtt-hardening.conf
+sudo sshd -t
+sudo systemctl reload ssh
 sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
 ./update.sh
