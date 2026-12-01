@@ -1,7 +1,6 @@
 """Administrator endpoints: review, deactivate, force a password reset for, and delete users."""
 
 import secrets
-import shutil
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -12,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import TranscriptionJob, User
-from vtt_server.routes.transcription import _job_dir, purge_user_jobs
+from vtt_server.routes.transcription import purge_job, purge_user_jobs
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -219,5 +218,5 @@ async def delete_user(
     await db.delete(user)
     await db.commit()
     for job_id in job_ids:
-        shutil.rmtree(_job_dir(job_id), ignore_errors=True)
+        purge_job(job_id)
     purge_user_jobs(user.id)

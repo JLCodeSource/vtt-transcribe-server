@@ -1,6 +1,7 @@
 """Profile settings: retention default, notification opt-out, stored OpenAI key, password change, account deletion."""
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncGenerator, Iterator
 from typing import Any
@@ -17,7 +18,7 @@ from vtt_server import mailer
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
-from vtt_server.models import APIKey, User
+from vtt_server.models import APIKey, TranscriptionJob, User
 from vtt_server.routes import transcription as tx
 
 PASSWORD = "correct-horse-battery"
@@ -190,6 +191,38 @@ def test_delete_account_removes_user_jobs_and_audio(client: TestClient, db: asyn
 
     assert asyncio.run(counts()) == (1, 0)
     assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
+
+
+def test_delete_account_removes_persisted_jobs_versions_and_directories_not_held_in_memory(
+    client: TestClient, db: async_sessionmaker[AsyncSession]
+) -> None:
+    """A job that lives only in the database (not loaded into memory) still loses its rows, versions and directory."""
+    h = login(client)
+
+    async def seed() -> None:
+        async with db() as session:
+            for job_id, user_id in (("persisted", 2), ("keep-me", 1)):
+                state = json.dumps({"translations": {"fr": {"texts": ["bonjour"]}}, "diarizations": [{"id": "d1"}]})
+                session.add(
+                    TranscriptionJob(job_id=job_id, user_id=user_id, filename="a.mp3", status="completed", state=state)
+                )
+            await session.commit()
+
+    asyncio.run(seed())
+    for job_id in ("persisted", "keep-me"):
+        (tx._job_dir(job_id) / "sub").mkdir(parents=True)
+        (tx._job_dir(job_id) / "input.mp3").write_bytes(b"x")
+    assert "persisted" not in tx.jobs
+
+    assert client.request("DELETE", "/api/profile", headers=h, json={"password": PASSWORD}).status_code == 204
+
+    async def remaining() -> list[str]:
+        async with db() as session:
+            return list((await session.execute(select(TranscriptionJob.job_id))).scalars().all())
+
+    assert asyncio.run(remaining()) == ["keep-me"]
+    assert not tx._job_dir("persisted").exists()
+    assert tx._job_dir("keep-me").exists()
 
 
 def test_last_administrator_cannot_delete_themselves(client: TestClient) -> None:
