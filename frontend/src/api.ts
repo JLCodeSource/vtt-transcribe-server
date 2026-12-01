@@ -167,7 +167,7 @@ async function requestNoBody(url: string, init: RequestInit): Promise<void> {
 export const fetchMe = (token: string) => request<Me>('/auth/me', authed(token));
 
 export const changePassword = (token: string, currentPassword: string, newPassword: string) =>
-  requestNoBody(
+  request<{ access_token: string }>(
     '/auth/change-password',
     authed(token, json('POST', { current_password: currentPassword, new_password: newPassword }))
   );

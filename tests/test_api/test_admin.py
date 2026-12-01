@@ -89,8 +89,10 @@ def test_force_reset_requires_change_before_use(client: TestClient) -> None:
     assert client.post("/auth/change-password", json=too_short, headers=ah).status_code == 400
     good = {"current_password": temp, "new_password": "a-brand-new-pass"}
     ok = client.post("/auth/change-password", json=good, headers=ah)
-    assert ok.status_code == 204
-    assert client.get("/user/jobs/", headers=ah).status_code == 200
+    assert ok.status_code == 200
+    assert client.get("/user/jobs/", headers=ah).status_code == 401  # the session that was forced to change is replaced
+    fresh = {"Authorization": f"Bearer {ok.json()['access_token']}"}
+    assert client.get("/user/jobs/", headers=fresh).status_code == 200
     relogin = client.post("/auth/token", data={"username": "alice", "password": "a-brand-new-pass"})
     assert relogin.json()["must_change_password"] is False
 

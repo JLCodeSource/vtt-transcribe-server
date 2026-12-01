@@ -517,6 +517,7 @@ class TestGetCurrentUserOptional:
         assert user.username == "testuser"
 
 
+@pytest.mark.usefixtures("restore_auth_module")
 class TestSecretKeyConfiguration:
     """Tests for secret key configuration."""
 
@@ -587,7 +588,8 @@ class TestSecretKeyConfiguration:
 
             from vtt_server.auth import SECRET_KEY
 
-            assert SECRET_KEY == "development-secret-key-change-in-production"
+            assert SECRET_KEY is not None
+            assert len(SECRET_KEY.encode()) >= 64  # HS512 wants 64 bytes or more; shorter keys make PyJWT warn
 
     def test_secret_key_missing_raises_error(self) -> None:
         """Should raise RuntimeError when SECRET_KEY not set and not in dev mode."""
@@ -646,7 +648,7 @@ class TestAuthRoutes:
             await register(user_data, mock_db)
 
         assert exc_info.value.status_code == 400
-        assert "Username already registered" in exc_info.value.detail
+        assert exc_info.value.detail == "Username or email is already registered"
 
     @pytest.mark.asyncio
     async def test_register_duplicate_email(self) -> None:
@@ -672,7 +674,7 @@ class TestAuthRoutes:
             await register(user_data, mock_db)
 
         assert exc_info.value.status_code == 400
-        assert "Email already registered" in exc_info.value.detail
+        assert exc_info.value.detail == "Username or email is already registered"
 
     @pytest.mark.asyncio
     async def test_login_route_success(self) -> None:
@@ -688,7 +690,7 @@ class TestAuthRoutes:
         mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash", is_active=True)
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
-            with patch("vtt_server.routes.auth.create_access_token") as mock_token:
+            with patch("vtt_server.routes.auth.issue_token") as mock_token:
                 mock_auth.return_value = mock_user
                 mock_token.return_value = "fake-jwt-token"
 

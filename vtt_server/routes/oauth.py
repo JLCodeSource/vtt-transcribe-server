@@ -3,7 +3,6 @@
 import logging
 import os
 import secrets
-from datetime import timedelta
 from urllib.parse import urlparse
 
 import httpx
@@ -13,11 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
 from vtt_server.auth import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    create_access_token,
     get_password_hash,
     get_user_by_email,
     get_user_by_username,
+    issue_token,
 )
 from vtt_server.database import get_db
 from vtt_server.models import User
@@ -109,13 +107,21 @@ async def oauth_login(provider: str, request: Request) -> RedirectResponse:
     return await client.authorize_redirect(request, str(redirect_uri))  # type: ignore[no-any-return]
 
 
-async def get_user_info_from_google(token: dict[str, object]) -> str | None:
-    """Extract email from Google OAuth token."""
+async def _email_from_userinfo(token: dict[str, object], *, require_verified: bool) -> str | None:
+    """The ``email`` in an OpenID ``userinfo`` claim set, if it is a string and (when required) marked verified."""
     user_info = token.get("userinfo")
-    if user_info and isinstance(user_info, dict):
-        email = user_info.get("email")
-        return email if isinstance(email, str) else None
-    return None
+    if not isinstance(user_info, dict):
+        return None
+    verified = user_info.get("email_verified")
+    if verified is False or (require_verified and verified is not True):
+        return None
+    email = user_info.get("email")
+    return email if isinstance(email, str) else None
+
+
+async def get_user_info_from_google(token: dict[str, object]) -> str | None:
+    """Extract the email from a Google OAuth token, only when Google says it is verified."""
+    return await _email_from_userinfo(token, require_verified=True)
 
 
 async def get_user_info_from_github(client: object, token: dict[str, object]) -> str | None:
@@ -150,7 +156,7 @@ async def get_user_info_from_github(client: object, token: dict[str, object]) ->
                 return None
 
             primary_email = next(
-                (e for e in emails if isinstance(e, dict) and e.get("primary")),
+                (e for e in emails if isinstance(e, dict) and e.get("primary") and e.get("verified") is True),
                 None,
             )
             if primary_email and isinstance(primary_email, dict):
@@ -166,12 +172,8 @@ async def get_user_info_from_github(client: object, token: dict[str, object]) ->
 
 
 async def get_user_info_from_microsoft(token: dict[str, object]) -> str | None:
-    """Extract email from Microsoft OAuth token."""
-    user_info = token.get("userinfo")
-    if user_info and isinstance(user_info, dict):
-        email = user_info.get("email")
-        return email if isinstance(email, str) else None
-    return None
+    """Extract email from a Microsoft OAuth token (refused when the token says it is not verified)."""
+    return await _email_from_userinfo(token, require_verified=False)
 
 
 async def generate_unique_username(
@@ -212,15 +214,15 @@ async def get_or_create_oauth_user(
     user = await get_user_by_email(db, email)
 
     if user:
-        # Security: Only allow OAuth login if user was created via OAuth
-        if user.oauth_provider is None:
+        # Security: only the provider the account was created through may sign in to it
+        if user.oauth_provider != provider:
             logger.warning(
-                "Attempted OAuth login for non-OAuth user: %s via %s",
+                "Attempted OAuth login to %s account for %s via %s",
+                user.oauth_provider or "password",
                 email,
                 provider,
             )
             return None
-        # User exists and was created via OAuth - allow login
         return user
 
     # Create new OAuth user
@@ -255,10 +257,20 @@ ERROR_MESSAGES = {
     ),
     "invalid_provider": ("Invalid authentication provider. Please use one of the supported providers."),
     "username_unavailable": ("Unable to create your account. Please contact support for assistance."),
+    "account_disabled": "This account has been deactivated. Please contact an administrator.",
     "account_mismatch": (
         "This email is already registered with a different login method. Please use your original login method."
     ),
 }
+
+
+async def _provider_email(provider: str, client: object, token: dict[str, object]) -> str | None:
+    """The verified email the provider vouches for, or None."""
+    if provider == "github":
+        return await get_user_info_from_github(client, token)
+    if provider == "microsoft":
+        return await get_user_info_from_microsoft(token)
+    return await get_user_info_from_google(token)
 
 
 @router.get("/callback/{provider}")
@@ -288,17 +300,7 @@ async def oauth_callback(
         logger.error("Unexpected error during OAuth authorization for %s: %s", provider, e)
         return RedirectResponse(url=f"{FRONTEND_URL}#error=oauth_failed")
 
-    # Get user info from provider
-    email: str | None = None
-    if provider == "google":
-        email = await get_user_info_from_google(token)
-    elif provider == "github":
-        email = await get_user_info_from_github(client, token)
-    elif provider == "microsoft":
-        email = await get_user_info_from_microsoft(token)
-    else:
-        return RedirectResponse(url=f"{FRONTEND_URL}#error=invalid_provider")
-
+    email = await _provider_email(provider, client, token)
     if not email:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=no_email")
 
@@ -309,9 +311,11 @@ async def oauth_callback(
         # This happens when a non-OAuth user tries to log in via OAuth
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_mismatch")
 
+    if not user.is_active:
+        return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")
+
     # Create JWT token
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(data={"sub": user.username}, expires_delta=access_token_expires)
+    access_token = issue_token(user)
 
     # Redirect to frontend with token in URL fragment (more secure than query params)
     return RedirectResponse(url=f"{FRONTEND_URL}#token={access_token}&username={user.username}")

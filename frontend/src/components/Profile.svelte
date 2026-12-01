@@ -14,9 +14,10 @@
   interface Props {
     token: string;
     onaccountdeleted?: () => void;
+    ontokenchange?: (token: string) => void;
   }
 
-  const { token, onaccountdeleted }: Props = $props();
+  const { token, onaccountdeleted, ontokenchange }: Props = $props();
 
   let languages: string[] = $state(TRANSLATION_LANGUAGES);
   loadLanguages().then((l) => (languages = l));
@@ -115,7 +116,7 @@
     run(
       'password',
       async () => {
-        await changePassword(token, currentPassword, newPassword);
+        ontokenchange?.((await changePassword(token, currentPassword, newPassword)).access_token);
         currentPassword = newPassword = '';
       },
       'Password changed'

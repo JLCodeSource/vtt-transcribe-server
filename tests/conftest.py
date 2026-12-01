@@ -21,6 +21,7 @@ os.environ.setdefault("SECRET_KEY", TEST_SECRET_KEY)
 # Rate limiting is covered by its own tests; keep it out of the way of tests that sign in repeatedly
 os.environ.setdefault("VTT_LOGIN_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_REGISTER_RATE_LIMIT", "0")
+os.environ.setdefault("VTT_LOGIN_ACCOUNT_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS_PER_USER", "0")  # job capacity has its own tests
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS", "0")
 os.environ.setdefault("VTT_STATIC_DIR", "")  # a locally built UI in vtt_server/static must not change the API tests
@@ -165,3 +166,25 @@ def memory_db() -> Iterator[OpenDb]:
     yield open_db
     for engine in engines:
         asyncio.run(engine.dispose())
+
+
+@pytest.fixture
+def restore_auth_module() -> Iterator[None]:
+    """Use in tests that reload ``vtt_server.auth`` under odd settings: puts the test configuration back afterwards.
+
+    A reload that raises, or that runs in dev mode, leaves ``SECRET_KEY`` None or the development key behind for every
+    test that runs later, so tests that sign tokens with ``TEST_SECRET_KEY`` pass alone and fail in the full suite.
+    """
+    yield
+    import importlib
+
+    from vtt_server import auth
+
+    mp = pytest.MonkeyPatch()
+    mp.setenv("SECRET_KEY", TEST_SECRET_KEY)
+    mp.setenv("JWT_ALGORITHM", "")
+    mp.delenv("VTT_TRANSCRIBE_DEV_MODE", raising=False)
+    try:
+        importlib.reload(auth)
+    finally:
+        mp.undo()

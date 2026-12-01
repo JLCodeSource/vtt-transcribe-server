@@ -1,6 +1,10 @@
 """Authentication and authorization utilities."""
 
+import functools
+import hashlib
+import hmac
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -15,27 +19,50 @@ from vtt_server.database import get_db
 from vtt_server.models import User
 
 # Security configuration
+MIN_SECRET_KEY_BYTES = 32
+# 64+ bytes, because HS512 wants a key as long as its hash. Public: never accepted outside development mode.
+DEV_SECRET_KEY = "development-secret-key-do-not-use-in-production-" + "0123456789abcdef" * 2
 SECRET_KEY = os.getenv("SECRET_KEY")
+_dev_mode = os.getenv("VTT_TRANSCRIBE_DEV_MODE", "").lower() in {"1", "true", "yes"}
 if not SECRET_KEY:
-    dev_mode = os.getenv("VTT_TRANSCRIBE_DEV_MODE", "").lower()
-    if dev_mode in {"1", "true", "yes"}:
-        SECRET_KEY = "development-secret-key-change-in-production"  # noqa: S105
-    else:
+    if not _dev_mode:
         msg = (
             "SECRET_KEY environment variable must be set for JWT signing. "
             "To use the built-in development key, explicitly set VTT_TRANSCRIBE_DEV_MODE=1."
         )
         raise RuntimeError(msg)
+    SECRET_KEY = DEV_SECRET_KEY
+elif SECRET_KEY == DEV_SECRET_KEY and not _dev_mode:
+    msg = "SECRET_KEY is the public development key: generate your own (scripts/generate_secrets.py)."
+    raise RuntimeError(msg)
+elif len(SECRET_KEY.encode()) < MIN_SECRET_KEY_BYTES:
+    msg = f"SECRET_KEY must be at least {MIN_SECRET_KEY_BYTES} bytes long (scripts/generate_secrets.py makes a good one)."
+    raise RuntimeError(msg)
 ALGORITHM = os.getenv("JWT_ALGORITHM", "HS512") or "HS512"
 if ALGORITHM in {"ES256", "ES384", "ES512"}:
     msg = (
-        "ECDSA JWT algorithms are not permitted due upstream python-ecdsa security risk. "
-        "Use HS512 (default), HS256/HS384, or RSA algorithms."
+        "ECDSA JWT algorithms are not permitted due upstream python-ecdsa security risk. Use HS512 (default), HS256 or HS384."
     )
+    raise RuntimeError(msg)
+if ALGORITHM not in {"HS256", "HS384", "HS512"}:
+    msg = f"JWT_ALGORITHM must be HS256, HS384 or HS512 (got {ALGORITHM!r}): the key is a shared secret."
     raise RuntimeError(msg)
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
 # Password hashing
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after the 72nd byte
+
+
+def password_problem(password: str) -> str | None:
+    """Why a new password is not acceptable, or None. One rule for sign-up, change-password and administrator reset."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        return f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
+    return None
+
+
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # OAuth2 scheme for token authentication
@@ -64,6 +91,21 @@ def create_access_token(data: dict[str, str | datetime], expires_delta: timedelt
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)  # type: ignore[arg-type]
 
 
+def password_version(user: User) -> str:
+    """A short fingerprint of the user's current password hash, carried in their tokens.
+
+    Changing the password changes the hash and so the fingerprint, which cancels every token issued before. The hash
+    itself never leaves the server: this is a one-way digest of it.
+    """
+    return hashlib.sha256(user.hashed_password.encode()).hexdigest()[:16]
+
+
+def issue_token(user: User) -> str:
+    """A signed access token for ``user``, valid for ``ACCESS_TOKEN_EXPIRE_MINUTES`` or until their password changes."""
+    claims = {"sub": user.username, "pwv": password_version(user)}
+    return create_access_token(data=claims, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+
+
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
     """Get user by email."""
     result = await db.execute(select(User).where(User.email == email))
@@ -76,13 +118,21 @@ async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
     return result.scalar_one_or_none()
 
 
+@functools.cache
+def _stand_in_hash() -> str:
+    """A hash of a password nobody knows, to check against when there is no real hash to check."""
+    return get_password_hash(secrets.token_hex(16))
+
+
 async def authenticate_user(db: AsyncSession, username: str, password: str) -> User | None:
-    """Authenticate a user by username and password."""
+    """Authenticate a user by username and password.
+
+    An unknown username and an OAuth account (which has no usable password) still pay for one password check, against
+    a stand-in hash, so the time taken does not reveal whether the account exists.
+    """
     user = await get_user_by_username(db, username)
-    if not user:
-        return None
-    # Prevent password-based login for OAuth users
-    if user.oauth_provider is not None:
+    if user is None or user.oauth_provider is not None:
+        verify_password(password, _stand_in_hash())
         return None
     if not verify_password(password, user.hashed_password):
         return None
@@ -114,6 +164,11 @@ async def user_from_token(token: str | None, db: AsyncSession) -> User:
     user = await get_user_by_username(db, username)
     if user is None:
         raise credentials_exception
+    # Tokens issued before the password last changed are dead. (A token with no "pwv" predates this check and is
+    # accepted until its 30 minutes run out.)
+    version = payload.get("pwv")
+    if version is not None and not hmac.compare_digest(str(version), password_version(user)):
+        raise credentials_exception
     return user
 
 
@@ -132,13 +187,18 @@ async def get_current_user_allow_reset(current_user: User = Depends(get_current_
     return current_user
 
 
-async def get_current_active_user(current_user: User = Depends(get_current_user_allow_reset)) -> User:
-    """Get current active user. Users who must change their password are blocked until they do."""
-    if not current_user.is_active:
+def _require_usable(user: User) -> User:
+    """The user, if their account is active and they are not waiting to change a password (else 400 / 403)."""
+    if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
-    if current_user.must_change_password:
+    if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
-    return current_user
+    return user
+
+
+async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+    """Get current active user. Users who must change their password are blocked until they do."""
+    return _require_usable(current_user)
 
 
 async def get_current_active_user_header_or_query(
@@ -147,12 +207,7 @@ async def get_current_active_user_header_or_query(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Like get_current_active_user, but the token may also arrive as ``?access_token=`` (media elements, WebSockets)."""
-    user = await user_from_token(token or access_token, db)
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Inactive user")
-    if user.must_change_password:
-        raise HTTPException(status_code=403, detail="Password change required")
-    return user
+    return _require_usable(await user_from_token(token or access_token, db))
 
 
 async def get_current_admin(current_user: User = Depends(get_current_active_user)) -> User:
@@ -168,18 +223,8 @@ async def get_current_user_optional(
     db: AsyncSession = Depends(get_db),
 ) -> User | None:
     """Get current user if authenticated, otherwise None."""
-    if not token:
-        return None
-    if SECRET_KEY is None:
-        return None
-
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str | None = payload.get("sub")
-        if username is None:
-            return None
-    except JWTError:
+        user = await user_from_token(token, db)
+    except HTTPException:
         return None
-
-    user = await get_user_by_username(db, username)
-    return user if user and user.is_active else None
+    return user if user.is_active else None

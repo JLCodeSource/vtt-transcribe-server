@@ -63,6 +63,7 @@
       "We couldn't retrieve your email address. Please ensure your email is visible in your provider settings and try again.",
     invalid_provider: 'Invalid authentication provider. Please use one of the supported providers.',
     username_unavailable: 'Unable to create your account. Please contact support for assistance.',
+    account_disabled: 'This account has been deactivated. Please contact an administrator.',
     account_mismatch:
       'This email is already registered with a different login method. Please use your original login method.',
   };
@@ -175,8 +176,14 @@
 
   async function handleChangePassword(current: string, next: string) {
     if (!accessToken) return;
-    await changePassword(accessToken, current, next);
+    adoptToken((await changePassword(accessToken, current, next)).access_token);
     mustChangePassword = false;
+  }
+
+  // A password change ends every older session; the server returns a new token for this one.
+  function adoptToken(token: string) {
+    accessToken = token;
+    localStorage.setItem('access_token', token);
   }
 
   async function loginWithPassword(usernameValue: string, passwordValue: string): Promise<string> {
@@ -208,12 +215,11 @@
 
     try {
       const token = await loginWithPassword(event.detail.username, event.detail.password);
-      accessToken = token;
+      adoptToken(token);
       username = event.detail.username;
       isAuthenticated = true;
 
       // Persist to localStorage
-      localStorage.setItem('access_token', token);
       localStorage.setItem('username', event.detail.username);
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
@@ -248,11 +254,10 @@
 
       const token = await loginWithPassword(event.detail.username, event.detail.password);
 
-      accessToken = token;
+      adoptToken(token);
       username = event.detail.username;
       isAuthenticated = true;
 
-      localStorage.setItem('access_token', token);
       localStorage.setItem('username', event.detail.username);
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
@@ -446,7 +451,7 @@
           <p>Defaults for new jobs, retention, your OpenAI key, email and account</p>
         </div>
         <div class="content-card">
-          <Profile token={accessToken} onaccountdeleted={handleLogout} />
+          <Profile token={accessToken} onaccountdeleted={handleLogout} ontokenchange={adoptToken} />
         </div>
       {:else if currentPage === 'admin' && isAdmin && accessToken}
         <div class="page-header">

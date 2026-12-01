@@ -9,14 +9,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server.auth import get_current_admin, get_password_hash
+from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import TranscriptionJob, User
 from vtt_server.routes.transcription import _job_dir, purge_user_jobs
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-MIN_PASSWORD_LENGTH = 8
 
 
 class AdminUser(BaseModel):
@@ -167,8 +165,8 @@ async def force_password_reset(
     if user.oauth_provider is not None:
         raise HTTPException(status_code=400, detail="This account signs in with an external provider and has no password")
     temporary = (body.temporary_password if body else None) or secrets.token_urlsafe(12)
-    if len(temporary) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"Temporary password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if problem := password_problem(temporary):
+        raise HTTPException(status_code=400, detail=problem)
     user.hashed_password = get_password_hash(temporary)
     user.must_change_password = True
     await db.commit()

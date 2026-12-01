@@ -54,6 +54,7 @@ def mock_user_factory():
         mock_user.username = username
         mock_user.email = email
         mock_user.oauth_provider = oauth_provider
+        mock_user.hashed_password = "not-a-real-hash"  # tokens carry a fingerprint of it
         return mock_user
 
     return _create_mock_user
@@ -195,7 +196,7 @@ class TestOAuthCallback:
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
                 "access_token": "test-token",
-                "userinfo": {"email": "test@example.com", "name": "Test User"},
+                "userinfo": {"email": "test@example.com", "email_verified": True, "name": "Test User"},
             }
         )
 
@@ -327,7 +328,7 @@ class TestOAuthCallback:
         """Should log in existing OAuth user."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "existing@example.com"},
+                "userinfo": {"email": "existing@example.com", "email_verified": True},
             }
         )
 
@@ -358,7 +359,7 @@ class TestOAuthCallback:
         """Should prevent OAuth login for non-OAuth users (account takeover protection)."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "regular@example.com"},
+                "userinfo": {"email": "regular@example.com", "email_verified": True},
             }
         )
 
@@ -380,7 +381,7 @@ class TestOAuthCallback:
         """Should generate unique username when collision occurs."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "test@example.com"},
+                "userinfo": {"email": "test@example.com", "email_verified": True},
             }
         )
 
