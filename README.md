@@ -203,6 +203,7 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 |---|---|---|
 | `VTT_ALLOW_REGISTRATION` | `true` | `false` closes self-service sign-up; create users another way and promote with `python -m vtt_server.manage` |
 | `VTT_LOGIN_RATE_LIMIT` / `VTT_REGISTER_RATE_LIMIT` | `10` / `5` | attempts per client address per 5 minutes before `429` (`0` disables) |
+| `VTT_LOGIN_ACCOUNT_RATE_LIMIT` | `5` | failed sign-ins (and wrong "current password" entries in change-password and account deletion) per username per 15 minutes before `429`, from any address; a good one clears the count (`0` disables). Someone who knows a username can lock it out for up to 15 minutes by failing on purpose |
 | `VTT_MAX_ACTIVE_JOBS_PER_USER` | `10` | queued + running jobs per user before `429` (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS` | `50` | queued + running jobs on the whole server before `503` (`0` disables) |
 | `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart |
@@ -225,6 +226,11 @@ Before exposing an instance to the internet:
 - Audio-clip and WebSocket URLs carry the token as `?access_token=` because browsers cannot set headers there; keep HTTPS on
   and avoid logging query strings in your proxy.
 - Generate real `SECRET_KEY`, `ENCRYPTION_KEY` and `SESSION_SECRET` values (`scripts/generate_secrets.py`) and never reuse the examples.
+  The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
+  `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.
+- Changing a password (yourself, or an administrator's reset) signs that account out everywhere: older tokens stop working.
+- The rate limits use the address the server sees. Behind a reverse proxy that is the proxy unless uvicorn is told to trust it
+  (`FORWARDED_ALLOW_IPS`), in which case every user shares one address budget.
 - Jobs and uploads are held on the server's disk and in memory; there is no automatic retention yet, so delete jobs you no longer
   need and size the host for the local engines (`engine=local` wants 2 GB or more).
 - Rate limits are per process and in memory, so they reset on restart and are not shared between replicas.
