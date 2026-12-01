@@ -190,6 +190,10 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
+async def sweep_orphans(now: Any = None) -> list[str]:
+    return []
+
+
 def _check_engine(engine: str, api_key: str | None) -> None:
     try:
         validate_engine(engine, api_key)

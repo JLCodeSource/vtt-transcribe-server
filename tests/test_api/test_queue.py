@@ -1,6 +1,7 @@
 """The job queue: FIFO single worker, persistence and recovery, progress, cancel, retention, email."""
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -254,6 +255,29 @@ def test_sweep_deletes_only_expired_finished_jobs_with_an_injected_clock(
     assert set(clean_jobs) == {"fresh", "kept", "busy"}
     assert not tx._job_dir("old").exists()
     assert tx._job_dir("fresh").exists()
+
+
+def test_sweep_removes_crash_leftover_dirs_with_no_job_after_the_grace_period(
+    clean_jobs: dict[str, dict[str, Any]], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between writing the audio and saving the row leaves a folder no job points at."""
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("VTT_ORPHAN_GRACE_MINUTES", "60")
+    now = datetime.now(UTC)
+    for name, age_minutes in (("crashed", 120), ("uploading", 5), ("live", 120)):
+        folder = tx._job_dir(name)
+        folder.mkdir(parents=True)
+        (folder / "input.mp3").write_bytes(b"x")
+        stamp = (now - timedelta(minutes=age_minutes)).timestamp()
+        os.utime(folder, (stamp, stamp))
+    clean_jobs["live"] = make_job("live")
+    (tmp_path / "stray-file.txt").write_text("not a job folder")
+    removed = asyncio.run(tx.sweep_orphans(now))
+    assert removed == ["crashed"]
+    assert not tx._job_dir("crashed").exists()
+    assert tx._job_dir("uploading").exists()  # younger than the grace period: may be mid-upload
+    assert tx._job_dir("live").exists()  # has a job
+    assert (tmp_path / "stray-file.txt").exists()  # only folders are touched
 
 
 # ---- API ----
