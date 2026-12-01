@@ -1,0 +1,4 @@
+// Installed as /etc/apt/apt.conf.d/20auto-upgrades by harden-host.sh: refresh the package lists and install security
+// updates every day (unattended-upgrades' default origins are the Ubuntu security pocket).
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
