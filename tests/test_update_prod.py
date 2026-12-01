@@ -1,0 +1,177 @@
+"""update-prod.sh: the box applies the release tag pinned in the repo, safely, with no manual step.
+
+docker is replaced by a stub that records its arguments; the "remote" tag file is a file:// URL, so curl is real.
+"""
+
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests import AWS_TEST_DIR
+
+SCRIPT = AWS_TEST_DIR / "update-prod.sh"
+STUB_DOCKER = """#!/bin/sh
+echo "$*" >> "$LOG"
+case "$*" in
+  "network inspect"*) [ -z "${STUB_NO_NET:-}" ] ;;
+  "volume inspect"*) [ -z "${STUB_FRESH:-}" ] ;;
+  *" pull "*) [ -z "${STUB_PULL_FAIL:-}" ] ;;
+  *"ps -q"*) echo abc ;;
+  *"inspect --format"*) echo "image-in-use sha256:0" ;;
+esac
+exit 0
+"""
+ENV = (
+    "PROD_SECRET_KEY=a\nPROD_SESSION_SECRET=b\nPROD_ENCRYPTION_KEY=c\nPROD_POSTGRES_PASSWORD=d\n"
+    "PROD_SMTP_HOST=smtp.example.test\nPROD_SMTP_FROM=noreply@example.test\n"
+)
+
+
+class Box:
+    """A throwaway stack directory with the script, a stub docker and a 'remote' tag file."""
+
+    def __init__(self, root: Path) -> None:
+        self.dir = root / "stack"
+        self.dir.mkdir()
+        (self.dir / "update-prod.sh").write_text(SCRIPT.read_text())
+        (self.dir / "update-prod.sh").chmod(0o755)
+        (self.dir / ".env").write_text(ENV)
+        (self.dir / "prod-release.env").write_text("VTT_SERVER_TAG=0.1.0-local\n")  # what deploy.sh ships
+        self.bin = root / "bin"
+        self.bin.mkdir()
+        (self.bin / "docker").write_text(STUB_DOCKER)
+        (self.bin / "docker").chmod(0o755)
+        self.log = root / "docker.log"
+        self.log.write_text("")
+        self.remote = root / "remote.env"
+
+    def run(self, remote: str | None = "VTT_SERVER_TAG=0.2.2-local\n", **env: str) -> subprocess.CompletedProcess[str]:
+        if remote is not None:
+            self.remote.write_text(remote)
+        url = f"file://{self.remote}" if remote is not None else "file:///nonexistent/prod-release.env"
+        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), "VTT_RELEASE_URL": url, **env}
+        return subprocess.run([str(self.dir / "update-prod.sh")], capture_output=True, text=True, env=full_env, check=False)
+
+    @property
+    def docker_calls(self) -> list[str]:
+        return self.log.read_text().splitlines()
+
+    @property
+    def applied(self) -> str | None:
+        path = self.dir / ".release.env"
+        return path.read_text().strip() if path.exists() else None
+
+
+@pytest.fixture
+def box(tmp_path: Path) -> Box:
+    return Box(tmp_path)
+
+
+def test_a_new_tag_in_the_repo_is_pulled_recorded_and_brought_up(box: Box) -> None:
+    result = box.run("# comment\nVTT_SERVER_TAG=0.2.2-local\n")
+
+    assert result.returncode == 0, result.stderr
+    assert box.applied == "VTT_SERVER_TAG=0.2.2-local"
+    pulls = [c for c in box.docker_calls if " pull " in c]
+    ups = [c for c in box.docker_calls if " up " in c]
+    assert len(pulls) == len(ups) == 1
+    assert "-f compose.prod.yml" in ups[0]
+    assert "--env-file .env --env-file .release.env" in ups[0]
+    assert ups[0].endswith("db server")
+
+
+@pytest.mark.parametrize(
+    "bad", ["edge", "latest", "0.2.2", "0.2.2-local\nVTT_SERVER_TAG=edge-local", "0.2.2-local; reboot", "../x-local", "$(id)-local", ""]
+)
+def test_anything_that_is_not_a_plain_release_tag_is_refused_and_nothing_changes(box: Box, bad: str) -> None:
+    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+
+    result = box.run(f"VTT_SERVER_TAG={bad}\n")
+
+    assert result.returncode != 0
+    assert box.applied == "VTT_SERVER_TAG=0.2.1-local"
+    assert box.docker_calls == []
+
+
+def test_when_the_repo_cannot_be_fetched_the_last_applied_tag_keeps_running(box: Box) -> None:
+    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+
+    result = box.run(remote=None)
+
+    assert result.returncode == 0, result.stderr
+    assert box.applied == "VTT_SERVER_TAG=0.2.1-local"
+    assert any(" up " in c for c in box.docker_calls)
+
+
+def test_on_a_first_run_without_network_the_tag_deploy_shipped_is_used(box: Box) -> None:
+    result = box.run(remote=None)
+
+    assert result.returncode == 0, result.stderr
+    assert box.applied == "VTT_SERVER_TAG=0.1.0-local"
+
+
+def test_a_failed_pull_leaves_the_applied_tag_and_the_running_stack_alone(box: Box) -> None:
+    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+
+    result = box.run(STUB_PULL_FAIL="1")
+
+    assert result.returncode != 0
+    assert box.applied == "VTT_SERVER_TAG=0.2.1-local"
+    assert not any(" up " in c for c in box.docker_calls)
+
+
+@pytest.mark.parametrize("key", ["PROD_SMTP_HOST", "PROD_SMTP_FROM", "PROD_SECRET_KEY", "PROD_POSTGRES_PASSWORD"])
+def test_production_waits_until_the_operator_has_filled_in_the_env(box: Box, key: str) -> None:
+    (box.dir / ".env").write_text(re.sub(rf"^{key}=.*$", f"{key}=", ENV, flags=re.MULTILINE))
+
+    result = box.run()
+
+    assert result.returncode == 0
+    assert key in result.stdout
+    assert box.docker_calls == []
+
+
+def test_it_refuses_to_start_without_the_prod_network_that_the_edge_stack_creates(box: Box) -> None:
+    result = box.run(STUB_NO_NET="1")
+
+    assert result.returncode != 0
+    assert "vtt-edge_prod" in result.stderr + result.stdout
+    assert not any(" up " in c for c in box.docker_calls)
+
+
+def test_fresh_volumes_are_handed_to_the_servers_user_with_the_pinned_image_only(box: Box) -> None:
+    box.run(STUB_FRESH="1")
+
+    chown = next(c for c in box.docker_calls if c.startswith("run "))
+    assert "ghcr.io/jlcodesource/vtt-transcribe-server:0.2.2-local" in chown
+    assert "chown -R 1000:1000" in chown
+    assert "alpine" not in chown
+
+
+def test_existing_volumes_are_not_chowned_again(box: Box) -> None:
+    box.run()
+
+    assert not any(c.startswith("run ") for c in box.docker_calls)
+
+
+def test_the_shipped_pin_is_a_local_release_tag_and_the_only_place_it_is_written() -> None:
+    """Upgrade = change this one line, rollback = revert it: no other file may carry a tag."""
+    shipped = (AWS_TEST_DIR / "prod-release.env").read_text()
+    tag = re.search(r"^VTT_SERVER_TAG=(\d+\.\d+\.\d+-local)$", shipped, flags=re.MULTILINE)
+
+    assert tag, shipped
+    for path in AWS_TEST_DIR.rglob("*"):
+        if path.is_file() and path.name != "prod-release.env" and ".terraform" not in path.parts:
+            assert tag[1] not in path.read_text(errors="ignore"), path
+
+
+def test_the_poller_runs_the_production_update_after_edge_and_fails_if_it_fails() -> None:
+    update = (AWS_TEST_DIR / "update.sh").read_text()
+
+    assert "./update-prod.sh" in update
+    assert update.index("./update-prod.sh") > update.index("up -d")
+    assert stat.S_IMODE(SCRIPT.stat().st_mode) & 0o100
