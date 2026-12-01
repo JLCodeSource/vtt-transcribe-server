@@ -19,11 +19,11 @@ edge.vtt-transcribe.co.uk {
 	reverse_proxy server:8000
 }
 
-# Production. A placeholder until the production stack (vtt-prod-stack) adds its own server behind this Caddy.
+# Production: the pinned release server of the vtt-prod stack (compose.prod.yml), reached on the "prod" network by its
+# alias. If it is down (or not yet configured, see update-prod.sh) Caddy answers 502.
 vtt-transcribe.co.uk {
 	import hsts
-	header Retry-After 3600
-	respond "vtt-transcribe is coming soon." 503
+	reverse_proxy prod-server:8000
 }
 
 www.vtt-transcribe.co.uk {
