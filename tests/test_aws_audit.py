@@ -80,3 +80,35 @@ def test_sshd_fails_when_a_required_setting_is_missing() -> None:
 
     assert status == 1
     assert "kbdinteractiveauthentication" in out
+
+
+SS_LISTEN = """LISTEN 0      4096      127.0.0.54:53    0.0.0.0:*
+LISTEN 0      4096         0.0.0.0:8000  0.0.0.0:*
+LISTEN 0      4096   127.0.0.53%lo:53    0.0.0.0:*
+LISTEN 0      4096         0.0.0.0:22    0.0.0.0:*
+LISTEN 0      4096       127.0.0.1:8025  0.0.0.0:*
+LISTEN 0      4096            [::]:22       [::]:*
+LISTEN 0      4096           [::1]:631      [::]:*
+"""
+
+
+def test_listeners_pass_when_only_documented_ports_face_the_network() -> None:
+    status, out = check("check_listeners", SS_LISTEN, "22 80 443 8000")
+
+    assert status == 0
+    assert out.startswith("PASS listeners")
+
+
+def test_listeners_fail_when_mailpit_is_bound_to_every_interface() -> None:
+    status, out = check("check_listeners", SS_LISTEN.replace("127.0.0.1:8025", "0.0.0.0:8025"), "22 80 443 8000")
+
+    assert status == 1
+    assert out.startswith("FAIL listeners")
+    assert "8025" in out
+
+
+def test_listeners_fail_on_a_wildcard_ipv6_listener() -> None:
+    status, out = check("check_listeners", SS_LISTEN + "LISTEN 0 4096 [::]:2375 [::]:*\n", "22 80 443 8000")
+
+    assert status == 1
+    assert "2375" in out

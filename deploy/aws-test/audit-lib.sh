@@ -31,3 +31,5 @@ check_sshd() {
   done
   verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
 }
+
+check_listeners() { :; }
