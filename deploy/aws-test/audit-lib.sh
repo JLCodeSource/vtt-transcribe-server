@@ -148,7 +148,9 @@ check_ufw() {
   has_line "$rules" -E '^Default: deny \(incoming\)' || bad="$bad default for incoming is not deny;"
   # one "<port> <ALLOW|LIMIT>" per rule ("<port>/tcp [(v6)] ALLOW IN <source>")
   actions=$(printf '%s\n' "$rules" | awk '/ (ALLOW|LIMIT) / { sub(/\/.*/, "", $1); for (i = 2; i <= NF; i++) if ($i == "ALLOW" || $i == "LIMIT") print $1, $i }')
-  bad="$bad$(not_allowed "$1" "$(printf '%s\n' "$actions" | awk '{ print $1 }' | sort -un)" | sed 's/ \([0-9]*\)/ port \1 is open but not documented;/g')"
+  for port in $(not_allowed "$1" "$(printf '%s\n' "$actions" | awk '{ print $1 }' | sort -un)"); do
+    bad="$bad port $port is open but not documented;"
+  done
   printf '%s\n' "$actions" | grep -qx '22 LIMIT' || bad="$bad port 22 is not rate limited (want ufw limit 22/tcp);"
   verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, SSH rate limited, only documented ports"
 }
