@@ -9,8 +9,6 @@ from vtt_server import mailer
 
 
 class FakeSmtp:
-    sent: list[str]
-
     def __init__(self, sent: list[str]) -> None:
         self.sent = sent
 
