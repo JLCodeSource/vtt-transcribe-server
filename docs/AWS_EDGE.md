@@ -41,11 +41,10 @@ deliberately uses neither 80 nor 443: those are kept for the production stack an
 ## First deploy / refresh
 
 ```bash
-SSH_CIDR=x.x.x.x/32 deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
+deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
 ```
 
-`SSH_CIDR` is your own address, the same as `ssh_cidr` in the OpenTofu config. It is required (the deploy refuses
-without it) and is passed in the environment, so it is never written into the repo.
+The deploy takes no IP address: the AWS security group (`ssh_cidr` in the OpenTofu config) is the only IP allow-list.
 
 Run it again whenever the config in this folder changes (it copies the files and restarts only what differs). To check:
 
@@ -104,7 +103,7 @@ The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untra
 
 ## Host hardening
 
-One script, `harden-host.sh <SSH_CIDR>`, does all of this on the box, as root. It runs from two places: OpenTofu's
+One script, `harden-host.sh` (no arguments), does all of this on the box, as root. It runs from two places: OpenTofu's
 `user_data` on first boot (a fresh box, `NEW_BOX=1`, comes up hardened with no manual step; the script and its config
 files are embedded in `user_data`) and `deploy.sh` (the existing box: `user_data` has `ignore_changes`, so it never
 re-runs there). It is idempotent and the only way these are set (never by hand). AWS-side rules stay in OpenTofu.
@@ -112,7 +111,7 @@ re-runs there). It is idempotent and the only way these are set (never by hand).
 | What | How |
 | --- | --- |
 | SSH | The `sshd-hardening.conf` drop-in: key-only logins, no root login. Validated with `sshd -t` before sshd is reloaded, and removed again if sshd rejects it. |
-| Firewall | `ufw` deny incoming; 22 and 8000 from `SSH_CIDR` only; 80 and 443 open (Caddy, `vtt-c7f`). SSH is allowed in before `ufw` is enabled, and a malformed or `/0` CIDR is refused, so it cannot lock the box or open SSH to the world. The 8000 rule goes with the security-group rule (`vtt-edge-close-ports`). |
+| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy, `vtt-c7f`). No address and no 8000 rule: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates 8000. |
 | Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
 | Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
 | Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
@@ -139,7 +138,7 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit. The poller (`update.sh`) pulls `server` only. |
 | `modes` (box) | `.env` and `authorized_keys` are 600, `~/.ssh` is 700, nothing in the stack is world-writable. |
 | `secrets` (box) | No `.env` secret value appears in a running image's config or history. |
-| `ufw` (box) | `ufw` is active, denies incoming by default, allows only documented ports, and 22 and 8000 only from an address range (never Anywhere). |
+| `ufw` (box) | `ufw` is active, denies incoming by default, SSH (22) is rate limited, and only 22, 80 and 443 have rules (`AUDIT_UFW_PORTS`; none for 8000). |
 | `updates` (box) | `unattended-upgrades` is installed, the daily list refresh and upgrade are on, and `apt-daily-upgrade.timer` is active. |
 | `fail2ban` (box) | `fail2ban` is running the `sshd` jail. |
 | `swap` (box) | At least 2 GB of swap is active. |
