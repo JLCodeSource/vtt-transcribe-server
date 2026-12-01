@@ -262,13 +262,15 @@ class TestProxyHeaders:
         assert '"--proxy-headers"' in dockerfile
         assert "FORWARDED_ALLOW_IPS=127.0.0.1" in dockerfile
 
-    def test_compose_trusts_only_the_frontend_proxys_fixed_address(self, docker_compose_config: dict) -> None:
-        proxy_ip = docker_compose_config["services"]["frontend"]["networks"]["vtt-network"]["ipv4_address"]
+    @pytest.fixture
+    def proxy_ip(self, docker_compose_config: dict) -> str:
+        return docker_compose_config["services"]["frontend"]["networks"]["vtt-network"]["ipv4_address"]
+
+    def test_compose_trusts_only_the_frontend_proxys_fixed_address(self, docker_compose_config: dict, proxy_ip: str) -> None:
         allowed = docker_compose_config["services"]["api"]["environment"]["FORWARDED_ALLOW_IPS"]
         assert allowed == f"${{FORWARDED_ALLOW_IPS:-{proxy_ip}}}"
         assert "*" not in allowed
 
-    def test_the_network_has_a_fixed_subnet_holding_the_proxy_address(self, docker_compose_config: dict) -> None:
+    def test_the_network_has_a_fixed_subnet_holding_the_proxy_address(self, docker_compose_config: dict, proxy_ip: str) -> None:
         subnet = docker_compose_config["networks"]["vtt-network"]["ipam"]["config"][0]["subnet"]
-        proxy_ip = docker_compose_config["services"]["frontend"]["networks"]["vtt-network"]["ipv4_address"]
         assert ipaddress.ip_address(proxy_ip) in ipaddress.ip_network(subnet)
