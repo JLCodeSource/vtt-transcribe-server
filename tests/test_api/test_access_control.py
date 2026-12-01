@@ -5,7 +5,6 @@ may change. Administrators may reach every job. Deleting a user removes their da
 """
 
 import copy
-from collections.abc import AsyncGenerator, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +14,12 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
-from tests.conftest import OpenDb
+from tests.test_api.conftest import PASSWORD
 from vtt_server import versions
 from vtt_server.app import app
-from vtt_server.auth import get_password_hash
-from vtt_server.database import get_db
 from vtt_server.models import APIKey, TranscriptionJob, User
 from vtt_server.routes.transcription import jobs
 
-PASSWORD = "correct-horse-battery"
 ADMIN, ALICE, BOB = 1, 2, 3
 
 
@@ -39,30 +35,9 @@ class Env:
 
 
 @pytest.fixture
-def env(memory_db: OpenDb, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Env]:
-    async def seed(db: AsyncSession) -> None:
-        hashed = get_password_hash(PASSWORD)
-        db.add(User(username="admin", email="admin@example.com", hashed_password=hashed, is_superuser=True))
-        db.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
-        db.add(User(username="bob", email="bob@example.com", hashed_password=hashed))
-        await db.commit()
-
-    maker = memory_db(seed)
-
-    async def override() -> AsyncGenerator[AsyncSession, None]:
-        async with maker() as db:
-            yield db
-
+def env(three_users: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Env:
     monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
-    app.dependency_overrides[get_db] = override
-    saved = dict(jobs)
-    jobs.clear()
-    try:
-        yield Env(TestClient(app), maker)
-    finally:
-        jobs.clear()
-        jobs.update(saved)
-        app.dependency_overrides.clear()
+    return Env(TestClient(app), three_users)
 
 
 def alices_job(job_id: str = "j1") -> dict[str, Any]:
@@ -266,4 +241,3 @@ def test_deleting_a_user_leaves_other_users_alone(env: Env, tmp_path: Path) -> N
     jobs["b1"] = {"job_id": "b1", "user_id": BOB, "status": "completed", "filename": "b.wav", "result": "x"}
     env.client.delete(f"/admin/users/{ALICE}", headers=env.login("admin"))
     assert env.client.get("/api/jobs/b1", headers=env.login("bob")).status_code == 200
-
