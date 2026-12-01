@@ -34,6 +34,9 @@ class Box:
         log = self.root / "calls.log"
         return log.read_text().splitlines() if log.exists() else []
 
+    def forget_calls(self) -> None:
+        (self.root / "calls.log").unlink(missing_ok=True)
+
     def run(self, *args: str, swapon: str = "") -> subprocess.CompletedProcess[str]:
         (self.root / "swapon.out").write_text(swapon)
         env = {
@@ -119,7 +122,7 @@ def test_it_makes_a_private_two_gigabyte_swap_file_and_keeps_it_across_reboots(b
 
 def test_it_leaves_an_active_swap_file_alone_and_does_not_duplicate_the_fstab_entry(box: Box) -> None:
     box.run(CIDR)
-    (box.root / "calls.log").unlink()
+    box.forget_calls()
     box.run(CIDR, swapon=f"{box.swapfile}\n")
 
     assert not any(call.startswith(("fallocate", "mkswap", "swapon /")) for call in box.calls)
@@ -129,7 +132,7 @@ def test_it_leaves_an_active_swap_file_alone_and_does_not_duplicate_the_fstab_en
 def test_docker_restarts_only_when_the_daemon_config_changed(box: Box) -> None:
     box.run(CIDR)
     assert "systemctl restart docker" in box.calls
-    (box.root / "calls.log").unlink()
+    box.forget_calls()
 
     box.run(CIDR)
 
