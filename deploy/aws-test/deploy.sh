@@ -14,14 +14,14 @@ SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
 $SSH 'mkdir -p ~/vtt-edge'
 # The stack, then everything harden-host.sh installs.
-STACK_FILES="compose.yml Caddyfile make-env.sh update.sh vtt-edge-update.service vtt-edge-update.timer"
+STACK_FILES="compose.yml Caddyfile make-env.sh update.sh compose.prod.yml update-prod.sh prod-release.env vtt-edge-update.service vtt-edge-update.timer"
 HARDENING_FILES="sshd-hardening.conf harden-host.sh docker-daemon.json 20auto-upgrades fail2ban-sshd.local"
 set -- # HOST and KEY are already read: reuse the argument list for the files to copy
 for f in $STACK_FILES $HARDENING_FILES; do set -- "$@" "$HERE/$f"; done
 scp -q -i "$KEY" "$@" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
 cd ~/vtt-edge
-chmod +x make-env.sh update.sh harden-host.sh
+chmod +x make-env.sh update.sh update-prod.sh harden-host.sh
 ./make-env.sh $PUBLIC_HOST .
 docker compose -f compose.yml create --quiet-pull >/dev/null
 # the server runs as uid 1000: let it write the fresh volumes
