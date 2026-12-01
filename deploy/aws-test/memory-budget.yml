@@ -1,6 +1,15 @@
-# STUB: filled in by the next commit.
-host_ram_mb: 1905
-swap_mb: 0
-os_reserve_mb: 0
-measured_peak_mb: {local_10min_base_job: 1067}
-limits_mb: {}
+# Memory budget for the 2 GB t3.small that runs edge and production side by side.
+# Measured 2026-12-01 (bead vtt-prod-sizing); the reasoning is in docs/AWS_EDGE.md, "What fits in 2 GB".
+# tests/test_memory_budget.py keeps this, deploy/aws-test/compose.yml and the production compose in step.
+host_ram_mb: 1905 # `free -m` total on the t3.small
+swap_mb: 2048 # the swap file the box needs (its setup is versioned elsewhere); sizes the overshoot below
+os_reserve_mb: 550 # Ubuntu, Docker, sshd, systemd: host used ~620 MB with only edge idle (edge server 100 MB, mailpit 7 MB)
+measured_peak_mb:
+  local_10min_base_job: 1067 # server container, engine=local + diarization, model base, 610 s of audio
+# `mem_limit` of each container. The caps may add up to more than RAM: they are ceilings, not reservations, and the
+# overshoot lives in swap. Production's peak is the local-job peak above, plus a margin.
+limits_mb:
+  prod-server: 1100
+  edge-server: 600
+  edge-mailpit: 100
+  edge-caddy: 100
