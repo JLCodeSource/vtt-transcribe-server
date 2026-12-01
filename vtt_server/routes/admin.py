@@ -9,14 +9,12 @@ from pydantic import BaseModel
 from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server.auth import get_current_admin, get_password_hash
+from vtt_server.auth import MIN_PASSWORD_LENGTH, get_current_admin, get_password_hash
 from vtt_server.database import get_db
 from vtt_server.models import TranscriptionJob, User
 from vtt_server.routes.transcription import _job_dir, purge_user_jobs
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-MIN_PASSWORD_LENGTH = 8
 
 
 class AdminUser(BaseModel):

@@ -12,6 +12,8 @@ from vtt_server import mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
+    MAX_PASSWORD_BYTES,
+    MIN_PASSWORD_LENGTH,
     authenticate_user,
     create_access_token,
     get_current_user_allow_reset,
@@ -24,9 +26,6 @@ from vtt_server.database import get_db
 from vtt_server.models import User
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
-
-MIN_PASSWORD_LENGTH = 8
-MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after the 72nd byte
 
 # Sign-in and sign-up are brute-force targets: limit attempts per client address
 # (VTT_LOGIN_RATE_LIMIT / VTT_REGISTER_RATE_LIMIT per 5 minutes; 0 disables).
