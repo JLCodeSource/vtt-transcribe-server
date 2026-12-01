@@ -175,8 +175,14 @@
 
   async function handleChangePassword(current: string, next: string) {
     if (!accessToken) return;
-    await changePassword(accessToken, current, next);
+    adoptToken((await changePassword(accessToken, current, next)).access_token);
     mustChangePassword = false;
+  }
+
+  // A password change ends every older session; the server returns a new token for this one.
+  function adoptToken(token: string) {
+    accessToken = token;
+    localStorage.setItem('access_token', token);
   }
 
   async function loginWithPassword(usernameValue: string, passwordValue: string): Promise<string> {
@@ -446,7 +452,7 @@
           <p>Defaults for new jobs, retention, your OpenAI key, email and account</p>
         </div>
         <div class="content-card">
-          <Profile token={accessToken} onaccountdeleted={handleLogout} />
+          <Profile token={accessToken} onaccountdeleted={handleLogout} ontokenchange={adoptToken} />
         </div>
       {:else if currentPage === 'admin' && isAdmin && accessToken}
         <div class="page-header">

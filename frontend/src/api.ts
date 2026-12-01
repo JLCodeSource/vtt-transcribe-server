@@ -166,18 +166,11 @@ async function requestNoBody(url: string, init: RequestInit): Promise<void> {
 
 export const fetchMe = (token: string) => request<Me>('/auth/me', authed(token));
 
-// Stub for the failing test: returns no token yet (the server's reply is ignored).
-export const changePassword = async (
-  token: string,
-  currentPassword: string,
-  newPassword: string
-): Promise<{ access_token: string }> => {
-  await requestNoBody(
+export const changePassword = (token: string, currentPassword: string, newPassword: string) =>
+  request<{ access_token: string }>(
     '/auth/change-password',
     authed(token, json('POST', { current_password: currentPassword, new_password: newPassword }))
   );
-  return { access_token: '' };
-};
 
 const adminUser = (id: number) => `/admin/users/${id}`;
 
