@@ -26,6 +26,7 @@ class User(Base):
     notify_job_ready: Mapped[bool] = mapped_column(default=True, nullable=False, server_default=true())
     default_options: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: preferred engine / diarize / language
     oauth_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 'google', 'github', 'microsoft', or None
+    oauth_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)  # the provider's stable id for this user
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now(), nullable=False
