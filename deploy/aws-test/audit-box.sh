@@ -14,10 +14,14 @@ docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged
 # Images the update timer could pull: what compose runs, plus a SERVER_IMAGE override in .env (the rollback pin).
 { docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
 
+# Production: pinned release and database images, and real SMTP (never the Mailpit sink edge uses).
+docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
+sed -n 's/^PROD_SMTP_HOST=//p' .env | check_prod_smtp
+
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)
 {
-  stat -c '%a %n' .env compose.yml Caddyfile update.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
+  stat -c '%a %n' .env .release.env compose.yml compose.prod.yml prod-release.env Caddyfile update.sh update-prod.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
   sudo stat -c '%a %n' "$caddy_data"
   sudo find "$caddy_data" -name '*.key' -exec stat -c '%a %n' {} +
 } | check_modes
@@ -26,7 +30,7 @@ caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_dat
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
-  for key in SECRET_KEY SESSION_SECRET ENCRYPTION_KEY; do
+  for key in SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD; do
     value=$(sed -n "s/^$key=//p" .env)
     [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
   done
