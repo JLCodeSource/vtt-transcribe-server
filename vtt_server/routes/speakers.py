@@ -174,6 +174,21 @@ async def list_speakers(job_id: str, diarization: str | None = Query(None)) -> d
     return {"job_id": job_id, "diarization": view["diarization"], "speakers": view["speakers"]}
 
 
+async def _extract_clip(audio: str, start: float, duration: float) -> bytes:
+    """A mono 16 kHz WAV excerpt via ffmpeg (argument list, no shell, killed after ``FFMPEG_TIMEOUT_SECONDS``)."""
+    cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", audio,
+           "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"]  # fmt: skip
+    try:
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=501, detail="ffmpeg is not installed on the server") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="Extracting the audio clip took too long") from exc
+    if proc.returncode != 0 or not proc.stdout:
+        raise HTTPException(status_code=500, detail="Could not extract audio clip")
+    return proc.stdout
+
+
 @router.get("/speakers/{speaker_id}/clip")
 async def speaker_clip(
     job_id: str,
@@ -196,17 +211,8 @@ async def speaker_clip(
         start, end = sample["start"], sample["end"]
     duration = min(max(end - start, 0.5), MAX_CLIP_SECONDS)
     audio = await asyncio.to_thread(_stored_audio, job)
-    cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", audio,
-           "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"]  # fmt: skip
-    try:
-        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS)
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=501, detail="ffmpeg is not installed on the server") from exc
-    except subprocess.TimeoutExpired as exc:
-        raise HTTPException(status_code=504, detail="Extracting the audio clip took too long") from exc
-    if proc.returncode != 0 or not proc.stdout:
-        raise HTTPException(status_code=500, detail="Could not extract audio clip")
-    return Response(content=proc.stdout, media_type="audio/wav", headers={"Cache-Control": "private, max-age=300"})
+    clip = await _extract_clip(audio, start, duration)
+    return Response(content=clip, media_type="audio/wav", headers={"Cache-Control": "private, max-age=300"})
 
 
 @router.put("/speakers/names")
