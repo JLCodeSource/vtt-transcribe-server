@@ -127,3 +127,14 @@ def test_runs_without_the_token_file_when_it_does_not_exist(tofu_dir: Path) -> N
     assert run(tofu_dir, "init").returncode == 0
 
     assert "--env-file" not in docker_args(tofu_dir)
+
+
+def test_mounts_the_deploy_folder_so_main_tf_can_read_the_hardening_files(tofu_dir: Path) -> None:
+    """main.tf embeds ../harden-host.sh and friends with file(): the container must see tofu/'s parent folder."""
+    (tofu_dir / "terraform.tfstate").write_text("{}")
+
+    run(tofu_dir, "plan")
+
+    args = docker_args(tofu_dir)
+    assert f"{tofu_dir.parent}:/w" in args
+    assert args[args.index("-w") + 1] == "/w/tofu"
