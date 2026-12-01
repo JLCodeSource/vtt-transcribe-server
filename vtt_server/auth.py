@@ -19,23 +19,33 @@ from vtt_server.database import get_db
 from vtt_server.models import User
 
 # Security configuration
+MIN_SECRET_KEY_BYTES = 32
+# 64+ bytes, because HS512 wants a key as long as its hash. Public: never accepted outside development mode.
+DEV_SECRET_KEY = "development-secret-key-do-not-use-in-production-" + "0123456789abcdef" * 2
 SECRET_KEY = os.getenv("SECRET_KEY")
+_dev_mode = os.getenv("VTT_TRANSCRIBE_DEV_MODE", "").lower() in {"1", "true", "yes"}
 if not SECRET_KEY:
-    dev_mode = os.getenv("VTT_TRANSCRIBE_DEV_MODE", "").lower()
-    if dev_mode in {"1", "true", "yes"}:
-        SECRET_KEY = "development-secret-key-change-in-production"  # noqa: S105
-    else:
+    if not _dev_mode:
         msg = (
             "SECRET_KEY environment variable must be set for JWT signing. "
             "To use the built-in development key, explicitly set VTT_TRANSCRIBE_DEV_MODE=1."
         )
         raise RuntimeError(msg)
+    SECRET_KEY = DEV_SECRET_KEY
+elif SECRET_KEY == DEV_SECRET_KEY and not _dev_mode:
+    msg = "SECRET_KEY is the public development key: generate your own (scripts/generate_secrets.py)."
+    raise RuntimeError(msg)
+elif len(SECRET_KEY.encode()) < MIN_SECRET_KEY_BYTES:
+    msg = f"SECRET_KEY must be at least {MIN_SECRET_KEY_BYTES} bytes long (scripts/generate_secrets.py makes a good one)."
+    raise RuntimeError(msg)
 ALGORITHM = os.getenv("JWT_ALGORITHM", "HS512") or "HS512"
 if ALGORITHM in {"ES256", "ES384", "ES512"}:
     msg = (
-        "ECDSA JWT algorithms are not permitted due upstream python-ecdsa security risk. "
-        "Use HS512 (default), HS256/HS384, or RSA algorithms."
+        "ECDSA JWT algorithms are not permitted due upstream python-ecdsa security risk. Use HS512 (default), HS256 or HS384."
     )
+    raise RuntimeError(msg)
+if ALGORITHM not in {"HS256", "HS384", "HS512"}:
+    msg = f"JWT_ALGORITHM must be HS256, HS384 or HS512 (got {ALGORITHM!r}): the key is a shared secret."
     raise RuntimeError(msg)
 ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30"))
 
