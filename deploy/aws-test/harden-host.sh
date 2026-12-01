@@ -5,6 +5,7 @@
 # 8000; it is passed in by the operator and is never stored in the repo.
 #   - ufw: deny incoming; 22 and 8000 from the CIDR only; 80/443 open for Caddy. Docker publishes ports around ufw, so
 #     compose binds only the intended ports beyond loopback (the audit's `listeners` check proves it).
+#   - sshd: key-only logins, no root login (sshd-hardening.conf).
 #   - unattended-upgrades: daily list refresh + security updates (20auto-upgrades).
 #   - fail2ban: sshd jail (fail2ban-sshd.local).
 #   - swap: SWAP_SIZE (default 2G) swap file, active now and after reboots.
@@ -26,6 +27,16 @@ valid_cidr() {
   done
 }
 valid_cidr "$CIDR" || { echo "harden-host.sh: '$CIDR' is not a CIDR like 203.0.113.4/32 (and /0 is not allowed)" >&2; exit 2; }
+
+# Key-only SSH, no root login. Validated before sshd is reloaded, and removed again if sshd rejects it, so a bad file can
+# never survive to lock us out at the next sshd restart or reboot.
+install -D -m 644 "$HERE/sshd-hardening.conf" "$ETC/ssh/sshd_config.d/10-vtt-hardening.conf"
+sshd -t || {
+  rm -f "$ETC/ssh/sshd_config.d/10-vtt-hardening.conf"
+  echo "harden-host.sh: sshd -t rejected the drop-in; removed it" >&2
+  exit 1
+}
+systemctl reload ssh
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get install -y -q ufw unattended-upgrades fail2ban
