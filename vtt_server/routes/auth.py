@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer
@@ -25,6 +25,9 @@ from vtt_server.models import User
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
+MIN_PASSWORD_LENGTH = 8
+MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after the 72nd byte
+
 # Sign-in and sign-up are brute-force targets: limit attempts per client address
 # (VTT_LOGIN_RATE_LIMIT / VTT_REGISTER_RATE_LIMIT per 5 minutes; 0 disables).
 login_limiter = RateLimiter("VTT_LOGIN_RATE_LIMIT", 10, 300)
@@ -38,6 +41,17 @@ class UserCreate(BaseModel):
     username: str
     email: EmailStr
     password: str
+
+    @field_validator("password")
+    @classmethod
+    def _password_length(cls, value: str) -> str:
+        if len(value) < MIN_PASSWORD_LENGTH:
+            msg = f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
+            raise ValueError(msg)
+        if len(value.encode()) > MAX_PASSWORD_BYTES:
+            msg = f"Password must be at most {MAX_PASSWORD_BYTES} bytes (longer ones are silently cut short by bcrypt)"
+            raise ValueError(msg)
+        return value
 
 
 class UserResponse(BaseModel):
@@ -84,21 +98,11 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     """Register a new user (unless an administrator has switched sign-ups off with VTT_ALLOW_REGISTRATION=false)."""
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
-    # Check if username already exists
+    # One answer for both collisions, so the response does not say which of the two exists
     existing_user = await get_user_by_username(db, user_data.username)
-    if existing_user:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Username already registered",
-        )
-
-    # Check if email already exists
     existing_email = await get_user_by_email(db, user_data.email)
-    if existing_email:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Email already registered",
-        )
+    if existing_user or existing_email:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username or email is already registered")
 
     # Create new user
     hashed_password = get_password_hash(user_data.password)
@@ -145,9 +149,6 @@ async def login(
 async def read_users_me(current_user: User = Depends(get_current_user_allow_reset)) -> User:
     """Get current user information (works while a password change is pending, so the UI can prompt for it)."""
     return current_user
-
-
-MIN_PASSWORD_LENGTH = 8
 
 
 @router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
