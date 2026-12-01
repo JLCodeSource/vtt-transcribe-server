@@ -25,13 +25,13 @@ class Deploy:
             fake.write_text(f'#!/bin/sh\nprintf \'%s\\0\' "{name} $*" >> "{self.log}"\n')
             fake.chmod(0o755)
 
-    def run(self, **env: str) -> subprocess.CompletedProcess[str]:
+    def run(self) -> subprocess.CompletedProcess[str]:
         path = f"{self.bindir}{os.pathsep}{os.environ['PATH']}"
         return subprocess.run(
             [str(AWS_TEST_DIR / "deploy.sh"), "box.example.test", "/nonexistent/key"],
             capture_output=True,
             text=True,
-            env={"PATH": path, "HOME": str(self.home), **env},
+            env={"PATH": path, "HOME": str(self.home)},
             check=False,
         )
 
