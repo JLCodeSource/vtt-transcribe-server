@@ -16,7 +16,13 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: sqlite+aiosqlite:////data/vtt.db
-      VTT_LOCAL_MODEL: base
+      VTT_LOCAL_MODEL: tiny # test data; production uses base (see docs/AWS_EDGE.md, "What fits in 2 GB")
+      # Trust X-Forwarded-For from Caddy's fixed address only, never "*": a trusted address can name any client.
+      # Direct clients on :8000 are seen at their own address. Keep in step with caddy's address below.
+      FORWARDED_ALLOW_IPS: 172.31.40.10
+    networks:
+      - default # reaches mailpit
+      - edge
     ports:
       - "${EDGE_BIND:-0.0.0.0}:8000:8000"
     volumes:
@@ -24,7 +30,7 @@ services:
       - models:/app/models
       - jobs:/app/jobs
       - uploads:/app/uploads
-    mem_limit: 1500m
+    mem_limit: 600m # a 10-minute local job needs ~1.1 GB: edge may swap, production keeps the room
     depends_on:
       - mailpit
     healthcheck:
@@ -42,6 +48,25 @@ services:
     ports:
       - "127.0.0.1:8025:8025"
     mem_limit: 100m
+
+  # Address holder for the HTTPS front (bead vtt-c7f adds the domain, certificates and ports). Off unless the
+  # "proxy" profile is on; takes no host ports (edge never binds 80/443). Caddy's reverse_proxy discards any
+  # X-Forwarded-For sent by an untrusted client and sets it to the client's address (trusted_proxies is unset).
+  caddy:
+    image: caddy:2.8-alpine
+    profiles: ["proxy"]
+    restart: unless-stopped
+    command: caddy reverse-proxy --from :8080 --to server:8000
+    networks:
+      edge:
+        ipv4_address: 172.31.40.10
+    mem_limit: 100m
+
+networks:
+  edge:
+    ipam:
+      config:
+        - subnet: 172.31.40.0/24
 
 volumes:
   data:

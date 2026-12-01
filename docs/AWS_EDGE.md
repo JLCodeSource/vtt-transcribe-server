@@ -12,13 +12,14 @@ Everything is in `deploy/aws-test/`:
 
 | File | What it does |
 | --- | --- |
-| `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit`. |
+| `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit`, and a `caddy` address-holder stub (profile `proxy`, off by default). |
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it. Idempotent. |
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `sshd-hardening.conf` | sshd drop-in installed by `deploy.sh`: key-only logins, no root login. |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
+| `memory-budget.yml` | The 2 GB memory budget: a cap per container, the measured peak and the swap it assumes (see "What fits in 2 GB"). Not copied to the box; `tests/test_memory_budget.py` keeps it in step with `compose.yml`. |
 | `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
@@ -65,6 +66,17 @@ then pulls that exact image (which never changes) and stays put.
 
 To go back to following `edge`, delete those lines and run `./update.sh`. Data lives in named volumes
 (`vtt-edge_data`, `_models`, `_jobs`, `_uploads`) and survives all of this.
+
+## Trusted proxy (forwarded headers)
+
+Per-address rate limits key on the client address, so the server must believe `X-Forwarded-For` only from the reverse
+proxy. `compose.yml` puts `server` and `caddy` on the `edge` network (`172.31.40.0/24`), fixes Caddy at `172.31.40.10`
+and sets the server's `FORWARDED_ALLOW_IPS` to exactly that address (never `*`). Clients that reach `:8000` directly are
+seen at their own address, and a forged header from them is ignored. Caddy's `reverse_proxy` discards an incoming
+`X-Forwarded-For` from an untrusted client and sets it to the client's address (it only keeps one from `trusted_proxies`,
+which we leave unset). The `caddy` service is a stub: the domain, certificates and ports come with bead vtt-c7f. Tests:
+`tests/test_edge_compose.py` (the config) and `tests/test_api/test_proxy_address.py` (two clients, separate budgets; a
+spoofed header from a non-proxy address is ignored).
 
 ## SSH and port allow-list
 
@@ -119,6 +131,52 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 - Caddy's container image joins the `images` check (add it to `AUDIT_PINNED_IMAGES` or publish it under our GHCR),
   and its data volume (certificates, private keys) joins `modes`.
 - Production runs real SMTP: its `.env` must not point `SMTP_HOST` at Mailpit (add a check once that stack exists).
+
+## What fits in 2 GB
+
+The box is a t3.small: 2 vCPU, 1905 MB usable RAM, and (by decision of 2026-12-01) it stays that size. The numbers below
+were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
+
+**Measured** (edge only, test data): a synthesised 10-minute two-voice file, `engine=local`, diarization on, model `base`.
+
+| | |
+| --- | --- |
+| Idle, edge only | host used ~620-700 MB; edge server ~100 MB; Mailpit ~7 MB, so the OS, Docker and the rest take ~550 MB |
+| Wall time | 598 s, about 1x real time: transcribing took ~80 s, diarizing the other ~520 s |
+| Peak, server container | **1067 MiB**, still creeping up at the end (693 MiB after 100 s, 844 at ~380 s). Memory grows with the audio's length while diarizing |
+| Peak, whole host | 1518 MB used, 387 MB left available, swap untouched (~47 MB), no OOM kill |
+| After the job | the container still held ~620 MiB (restarting the server gives it back) |
+| Not measured | models other than `base`, files over 10 minutes, two jobs at once |
+
+**The budget** (each `mem_limit` is a ceiling, not a reservation; limits total 1900 MB plus ~550 MB for the OS, so up to
+~550 MB can sit in swap and nothing reaches the host's OOM killer):
+
+| Container | `mem_limit` | Why |
+| --- | --- | --- |
+| production server | 1100m | holds the 1067 MiB peak of a 10-minute local job (model `base`) |
+| edge server | 600m (was 1500m) | edge idles at ~100 MB; the model is `tiny` since edge is test data |
+| Caddy (HTTPS front) | 100m | |
+| Mailpit (edge only) | 100m | |
+
+**Limits and rules that follow:**
+
+- **One local job at a time, on the whole box.** Each server already runs jobs strictly one after another, so there is no
+  worker count to set. But the two servers have separate queues: a local job on production plus one on edge together would
+  need ~1.7 GB and push the box into swap. Don't run local jobs on edge while production is busy.
+- **Production model: `base`** (what was measured). `small` and larger were not measured and are bigger: don't use them
+  here. Diarization, not the model, is most of the memory.
+- **About 10 minutes of audio is what 2 GB is known to handle** for a local+diarization job. Longer files need
+  proportionally more, so past ~20 minutes they will swap and may be OOM-killed at the container's cap. For longer
+  recordings use `engine=openai` (no local memory) or a bigger instance; bead `vtt-local-duration-cap` tracks refusing long
+  local jobs up front.
+- **Swap: 2 GB** (the box already has a 2 GB file). It is what absorbs the ~550 MB overshoot above, plus bursts. Less than
+  ~1 GB breaks the budget (`tests/test_memory_budget.py` checks that the caps fit RAM plus the swap in the file).
+- **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running. A job that always
+  runs the container out of memory therefore loops; cancel it or restart without it.
+- What the box can't do: serve several local jobs in parallel, transcribe long recordings locally, or keep both stacks
+  fast while edge runs local jobs. What it can: production plus edge idle together, one 10-minute local job at a time, any
+  number of `engine=openai` jobs.
+- Raising the size remains an option for later, but is the user's decision (it costs money).
 
 ## Tear down
 

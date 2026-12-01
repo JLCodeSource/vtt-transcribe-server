@@ -17,10 +17,10 @@ from vtt_server.access import storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
-from vtt_server.models import APIKey, User
+from vtt_server.models import APIKey, TranscriptionJob, User
 from vtt_server.routes.api_keys import decrypt_key, encrypt_key
 from vtt_server.routes.auth import confirm_password
-from vtt_server.routes.transcription import purge_user_jobs
+from vtt_server.routes.transcription import purge_job, purge_user_jobs
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
 
@@ -179,7 +179,10 @@ async def delete_account(
         if others.first() is None:
             raise HTTPException(status_code=400, detail="You are the last administrator: promote someone else first")
     user_id = user.id
+    job_ids = (await db.execute(select(TranscriptionJob.job_id).where(TranscriptionJob.user_id == user_id))).scalars().all()
     await db.execute(delete(APIKey).where(APIKey.user_id == user_id))
     await db.delete(user)
     await db.commit()
     purge_user_jobs(user_id)
+    for job_id in job_ids:
+        purge_job(job_id)
