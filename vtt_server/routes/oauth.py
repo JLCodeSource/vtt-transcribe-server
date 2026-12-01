@@ -4,6 +4,7 @@ import logging
 import os
 import secrets
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlparse
 
 import httpx
@@ -94,18 +95,23 @@ async def get_providers() -> dict[str, list[str]]:
     return {"providers": providers}
 
 
-@router.get("/login/{provider}", dependencies=[Depends(oauth_limiter)])
-async def oauth_login(provider: str, request: Request) -> RedirectResponse:
-    """Initiate OAuth login with provider."""
+def _configured_client(provider: str) -> Any:
+    """The authlib client for ``provider``; 400 for an unknown provider, 503 when it has no credentials."""
     if provider not in ["google", "github", "microsoft"]:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid provider")
-
     client = oauth.create_client(provider)
     if not client:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=f"{provider} OAuth not configured",
         )
+    return client
+
+
+@router.get("/login/{provider}", dependencies=[Depends(oauth_limiter)])
+async def oauth_login(provider: str, request: Request) -> RedirectResponse:
+    """Initiate OAuth login with provider."""
+    client = _configured_client(provider)
 
     redirect_uri = request.url_for("oauth_callback", provider=provider)
     return await client.authorize_redirect(request, str(redirect_uri))  # type: ignore[no-any-return]
@@ -303,15 +309,7 @@ async def oauth_callback(
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Handle OAuth callback from provider."""
-    if provider not in ["google", "github", "microsoft"]:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid provider")
-
-    client = oauth.create_client(provider)
-    if not client:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"{provider} OAuth not configured",
-        )
+    client = _configured_client(provider)
 
     # Authorize access token with specific error handling
     try:
