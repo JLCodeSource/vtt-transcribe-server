@@ -54,3 +54,5 @@ check_containers() {
                  else if ($i ~ /docker\.sock/) printf " %s mounts docker.sock;", $1 } }')
   verdict containers "$bad" "unsafe settings:" "none privileged, host-networked or with the Docker socket or extra capabilities"
 }
+
+check_images() { :; }

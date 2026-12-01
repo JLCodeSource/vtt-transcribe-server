@@ -160,3 +160,29 @@ def test_containers_fail_on_host_network_host_pid_or_added_capabilities(good: st
 
     assert status == 1
     assert reported in out
+
+
+PINNED = "axllent/mailpit:v1.21"
+
+
+def test_images_pass_for_our_ghcr_images_and_the_pinned_mailpit() -> None:
+    images = "ghcr.io/jlcodesource/vtt-transcribe-server:edge-local\naxllent/mailpit:v1.21\n"
+    status, out = check("check_images", images, PINNED)
+
+    assert status == 0
+    assert out.startswith("PASS images")
+
+
+def test_images_pass_for_a_digest_pinned_rollback() -> None:
+    status, out = check("check_images", "ghcr.io/jlcodesource/vtt-transcribe-server@sha256:" + "a" * 64 + "\n", PINNED)
+
+    assert status == 0
+    assert out.startswith("PASS images")
+
+
+def test_images_fail_for_a_foreign_or_unpinned_image() -> None:
+    for image in ("evil/vtt-transcribe-server:edge", "axllent/mailpit:latest", "ghcr.io/jlcodesource.evil.io/x:1"):
+        status, out = check("check_images", f"{image}\n", PINNED)
+
+        assert status == 1, image
+        assert image in out
