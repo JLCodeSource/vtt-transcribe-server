@@ -5,14 +5,12 @@ import ipaddress
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR
-
-COMPOSE = AWS_TEST_DIR / "compose.yml"
+from tests import EDGE_COMPOSE
 
 
 @pytest.fixture
 def stack() -> dict:
-    return yaml.safe_load(COMPOSE.read_text())
+    return yaml.safe_load(EDGE_COMPOSE.read_text())
 
 
 @pytest.fixture

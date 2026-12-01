@@ -8,10 +8,9 @@ import re
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, EDGE_COMPOSE
 
 BUDGET = AWS_TEST_DIR / "memory-budget.yml"
-COMPOSE = AWS_TEST_DIR / "compose.yml"
 
 
 @pytest.fixture
@@ -26,7 +25,7 @@ def _megabytes(limit: str) -> int:
 
 
 def test_every_edge_container_is_capped_at_its_budgeted_size(budget: dict) -> None:
-    services = yaml.safe_load(COMPOSE.read_text())["services"]
+    services = yaml.safe_load(EDGE_COMPOSE.read_text())["services"]
 
     for name, service in services.items():
         assert _megabytes(service["mem_limit"]) == budget["limits_mb"].get(f"edge-{name}"), name
