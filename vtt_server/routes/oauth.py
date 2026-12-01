@@ -107,13 +107,21 @@ async def oauth_login(provider: str, request: Request) -> RedirectResponse:
     return await client.authorize_redirect(request, str(redirect_uri))  # type: ignore[no-any-return]
 
 
+async def _email_from_userinfo(token: dict[str, object], *, require_verified: bool) -> str | None:
+    """The ``email`` in an OpenID ``userinfo`` claim set, if it is a string and (when required) marked verified."""
+    user_info = token.get("userinfo")
+    if not isinstance(user_info, dict):
+        return None
+    verified = user_info.get("email_verified")
+    if verified is False or (require_verified and verified is not True):
+        return None
+    email = user_info.get("email")
+    return email if isinstance(email, str) else None
+
+
 async def get_user_info_from_google(token: dict[str, object]) -> str | None:
     """Extract the email from a Google OAuth token, only when Google says it is verified."""
-    user_info = token.get("userinfo")
-    if user_info and isinstance(user_info, dict) and user_info.get("email_verified") is True:
-        email = user_info.get("email")
-        return email if isinstance(email, str) else None
-    return None
+    return await _email_from_userinfo(token, require_verified=True)
 
 
 async def get_user_info_from_github(client: object, token: dict[str, object]) -> str | None:
@@ -164,12 +172,8 @@ async def get_user_info_from_github(client: object, token: dict[str, object]) ->
 
 
 async def get_user_info_from_microsoft(token: dict[str, object]) -> str | None:
-    """Extract email from Microsoft OAuth token (refused when the token says it is not verified)."""
-    user_info = token.get("userinfo")
-    if user_info and isinstance(user_info, dict) and user_info.get("email_verified") is not False:
-        email = user_info.get("email")
-        return email if isinstance(email, str) else None
-    return None
+    """Extract email from a Microsoft OAuth token (refused when the token says it is not verified)."""
+    return await _email_from_userinfo(token, require_verified=False)
 
 
 async def generate_unique_username(
