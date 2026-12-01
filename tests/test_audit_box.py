@@ -30,3 +30,9 @@ def test_the_deploy_scripts_parse_as_posix_sh(name: str) -> None:
     result = subprocess.run(["/bin/sh", "-n", str(AWS_TEST_DIR / name)], capture_output=True, text=True, check=False)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_the_ufw_check_gets_its_own_port_list_without_the_edge_port() -> None:
+    """ufw has no 8000 rule (Docker bypasses ufw; the security group gates it), so it must not share the exposure list."""
+    assert 'check_ufw "$AUDIT_UFW_PORTS"' in AUDIT_BOX
+    assert ": ${AUDIT_UFW_PORTS:=22 80 443}" in (AWS_TEST_DIR / "audit-lib.sh").read_text()
