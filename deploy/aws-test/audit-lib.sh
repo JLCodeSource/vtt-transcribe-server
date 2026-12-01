@@ -97,5 +97,13 @@ check_swap() {
     "not enough swap:" "swap active ($((total / 1048576)) MiB)"
 }
 
-# check_docker_logs: stdin is /etc/docker/daemon.json. Stub: not implemented yet.
-check_docker_logs() { :; }
+# check_docker_logs: stdin is /etc/docker/daemon.json. Container logs grow without limit by default and would fill the
+# 30 GB disk: the json-file driver must be set with max-size and max-file.
+check_docker_logs() {
+  config=$(cat)
+  bad=""
+  for want in json-file max-size max-file; do
+    printf '%s' "$config" | grep -q "\"$want\"" || bad="$bad $want"
+  done
+  verdict docker-logs "$bad" "Docker daemon log rotation is missing:" "json-file logs rotate (max-size and max-file set)"
+}
