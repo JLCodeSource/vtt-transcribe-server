@@ -10,9 +10,9 @@ from tests import AWS_TEST_DIR
 SCRIPT = AWS_TEST_DIR / "make-env.sh"
 
 
-def run(directory: Path, host: str = "203.0.113.7") -> dict[str, str]:
-    """Run make-env.sh in directory and return the parsed .env."""
-    subprocess.run([str(SCRIPT), host, str(directory)], check=True, capture_output=True)
+def run(directory: Path, host: str = "203.0.113.7", **env: str) -> dict[str, str]:
+    """Run make-env.sh in directory (with extra environment variables) and return the parsed .env."""
+    subprocess.run([str(SCRIPT), host, str(directory)], check=True, capture_output=True, env={**os.environ, **env})
     lines = (directory / ".env").read_text().splitlines()
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
@@ -71,12 +71,7 @@ def test_acme_email_defaults_to_a_role_address_on_the_domain_not_a_personal_one(
 
 
 def test_acme_email_can_be_set_at_creation_and_is_kept_afterwards(tmp_path: Path) -> None:
-    subprocess.run(
-        [str(SCRIPT), "203.0.113.7", str(tmp_path)],
-        check=True,
-        capture_output=True,
-        env={**os.environ, "ACME_EMAIL": "ops@example.test"},
-    )
+    run(tmp_path, ACME_EMAIL="ops@example.test")
 
     assert run(tmp_path)["ACME_EMAIL"] == "ops@example.test"
 
