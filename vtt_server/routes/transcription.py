@@ -307,11 +307,10 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
-    except _OverQuota:
+    except BaseException as exc:
         shutil.rmtree(directory, ignore_errors=True)
-        raise _over_quota(used, cap or 0) from None
-    except BaseException:
-        shutil.rmtree(directory, ignore_errors=True)
+        if isinstance(exc, _OverQuota):
+            raise _over_quota(used, cap or 0) from None
         raise
     job["audio_path"] = str(path)
     return size
