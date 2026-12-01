@@ -5,14 +5,12 @@ import ipaddress
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR
-
-COMPOSE = AWS_TEST_DIR / "compose.yml"
+from tests import EDGE_COMPOSE
 
 
 @pytest.fixture
 def stack() -> dict:
-    return yaml.safe_load(COMPOSE.read_text())
+    return yaml.safe_load(EDGE_COMPOSE.read_text())
 
 
 @pytest.fixture
@@ -40,3 +38,11 @@ def test_the_proxy_stub_takes_no_host_ports_and_waits_for_the_https_bead(stack: 
 
     assert "ports" not in caddy
     assert caddy["profiles"] == ["proxy"]
+
+
+def test_the_edge_server_is_capped_so_it_leaves_room_for_production_on_2_gb(stack: dict) -> None:
+    """Measured 2026-12-01 (bead vtt-prod-sizing): a 10-minute local job peaks at ~1.1 GB, so edge may not hold 1.5 GB."""
+    server = stack["services"]["server"]
+
+    assert server["mem_limit"] == "600m"
+    assert server["environment"]["VTT_LOCAL_MODEL"] == "tiny"  # test data: the cheapest model is enough on edge

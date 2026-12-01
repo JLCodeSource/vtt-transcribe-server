@@ -16,7 +16,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: sqlite+aiosqlite:////data/vtt.db
-      VTT_LOCAL_MODEL: base
+      VTT_LOCAL_MODEL: tiny # test data; production uses base (see docs/AWS_EDGE.md, "What fits in 2 GB")
       # Trust X-Forwarded-For from Caddy's fixed address only, never "*": a trusted address can name any client.
       # Direct clients on :8000 are seen at their own address. Keep in step with caddy's address below.
       FORWARDED_ALLOW_IPS: 172.31.40.10
@@ -30,7 +30,7 @@ services:
       - models:/app/models
       - jobs:/app/jobs
       - uploads:/app/uploads
-    mem_limit: 1500m
+    mem_limit: 600m # a 10-minute local job needs ~1.1 GB: edge may swap, production keeps the room
     depends_on:
       - mailpit
     healthcheck:
