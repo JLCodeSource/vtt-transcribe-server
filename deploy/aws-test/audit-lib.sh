@@ -5,6 +5,7 @@
 # What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
 : "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
 : "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21}"
+: "${AUDIT_UFW_PORTS:=22 80 443}" # the host firewall has no 8000 rule: Docker bypasses ufw, the security group gates it
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
 verdict() {

@@ -36,7 +36,7 @@ code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/
 verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"
 
 # Host hardening (harden-host.sh): firewall, automatic security updates, brute-force protection, swap, log rotation.
-sudo ufw status verbose | check_ufw "$AUDIT_ALLOWED_PORTS"
+sudo ufw status verbose | check_ufw "$AUDIT_UFW_PORTS"
 {
   apt-config dump APT::Periodic
   echo "apt-daily-upgrade.timer $(systemctl is-active apt-daily-upgrade.timer)"
