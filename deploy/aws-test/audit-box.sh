@@ -34,3 +34,14 @@ verdict timer "$([ "$state" = active ] || echo "vtt-edge-update.timer is $state"
 # IMDSv2 only: a plain (token-less) metadata request must be refused.
 code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/meta-data/)
 verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"
+
+# Host hardening (harden-host.sh): firewall, automatic security updates, brute-force protection, swap, log rotation.
+sudo ufw status verbose | check_ufw "$AUDIT_ALLOWED_PORTS"
+{
+  apt-config dump APT::Periodic
+  echo "apt-daily-upgrade.timer $(systemctl is-active apt-daily-upgrade.timer)"
+  echo "unattended-upgrades $(dpkg-query -W -f='${db:Status-Status}' unattended-upgrades 2>&1)"
+} | check_unattended_upgrades
+sudo fail2ban-client status | check_fail2ban
+swapon --show --noheadings --bytes | check_swap
+sudo cat /etc/docker/daemon.json | check_docker_logs
