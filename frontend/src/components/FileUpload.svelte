@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sizeLabel } from '../format';
   import { onMount } from 'svelte';
   import { authHeaders, fetchEngines, fetchProfile } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
@@ -235,11 +236,6 @@
   const AUDIO_EXT = ['.mp3', '.wav', '.ogg', '.m4a', '.mpga'];
   const kindIcon = (file: File) =>
     AUDIO_EXT.some((e) => file.name.toLowerCase().endsWith(e)) ? '🎧' : '🎬';
-  const sizeLabel = (bytes: number) =>
-    bytes < 1024 * 1024
-      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-      : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-
   function clearFiles() {
     selectedFiles = [];
     validationError = '';

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { sizeLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
@@ -18,11 +19,6 @@
   }
 
   const { token, onaccountdeleted, ontokenchange }: Props = $props();
-
-  const sizeLabel = (bytes: number) =>
-    bytes < 1024 * 1024
-      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
-      : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
   let languages: string[] = $state(TRANSLATION_LANGUAGES);
   loadLanguages().then((l) => (languages = l));
