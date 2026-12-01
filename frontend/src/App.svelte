@@ -214,12 +214,11 @@
 
     try {
       const token = await loginWithPassword(event.detail.username, event.detail.password);
-      accessToken = token;
+      adoptToken(token);
       username = event.detail.username;
       isAuthenticated = true;
 
       // Persist to localStorage
-      localStorage.setItem('access_token', token);
       localStorage.setItem('username', event.detail.username);
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
@@ -254,11 +253,10 @@
 
       const token = await loginWithPassword(event.detail.username, event.detail.password);
 
-      accessToken = token;
+      adoptToken(token);
       username = event.detail.username;
       isAuthenticated = true;
 
-      localStorage.setItem('access_token', token);
       localStorage.setItem('username', event.detail.username);
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
