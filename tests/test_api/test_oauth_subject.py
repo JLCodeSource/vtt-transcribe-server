@@ -23,6 +23,11 @@ TENANT = "11111111-1111-1111-1111-111111111111"
 OBJECT = "22222222-2222-2222-2222-222222222222"
 
 
+def fields(identity: OAuthIdentity | None) -> tuple[str, str | None, bool] | None:
+    """The identity as plain values (other tests reload the module, so its class is not always the imported one)."""
+    return None if identity is None else (identity.subject, identity.email, identity.email_trusted)
+
+
 def api_response(body: Any) -> MagicMock:
     reply = MagicMock()
     reply.status_code = 200
@@ -41,7 +46,7 @@ def github_client(*bodies: Any) -> MagicMock:
 
 def test_google_subject_is_the_sub_claim() -> None:
     token = {"userinfo": {"sub": "g-100", "email": "a@example.com", "email_verified": True}}
-    assert identity_from_google(token) == OAuthIdentity("g-100", "a@example.com", True)
+    assert fields(identity_from_google(token)) == ("g-100", "a@example.com", True)
 
 
 def test_google_without_a_sub_has_no_identity() -> None:
@@ -50,20 +55,20 @@ def test_google_without_a_sub_has_no_identity() -> None:
 
 def test_google_unverified_email_is_dropped_but_the_subject_stays() -> None:
     identity = identity_from_google({"userinfo": {"sub": "g-100", "email": "a@example.com", "email_verified": False}})
-    assert identity == OAuthIdentity("g-100", None, True)
+    assert fields(identity) == ("g-100", None, True)
 
 
 @pytest.mark.asyncio
 async def test_github_subject_is_the_numeric_user_id() -> None:
     client = github_client({"id": 4242, "login": "x", "email": "a@example.com"})
-    assert await identity_from_github(client, {"access_token": "t"}) == OAuthIdentity("4242", "a@example.com", True)
+    assert fields(await identity_from_github(client, {"access_token": "t"})) == ("4242", "a@example.com", True)
 
 
 @pytest.mark.asyncio
 async def test_github_private_email_comes_from_the_verified_primary() -> None:
     emails = [{"email": "p@example.com", "primary": True, "verified": True}]
     client = github_client({"id": 4242}, emails)
-    assert await identity_from_github(client, {"access_token": "t"}) == OAuthIdentity("4242", "p@example.com", True)
+    assert fields(await identity_from_github(client, {"access_token": "t"})) == ("4242", "p@example.com", True)
 
 
 @pytest.mark.asyncio
@@ -73,7 +78,7 @@ async def test_github_without_an_id_has_no_identity() -> None:
 
 def test_microsoft_subject_joins_tenant_and_object_id() -> None:
     token = {"userinfo": {"oid": OBJECT, "tid": TENANT, "email": "a@example.com"}}
-    assert identity_from_microsoft(token) == OAuthIdentity(f"{TENANT}:{OBJECT}", "a@example.com", False)
+    assert fields(identity_from_microsoft(token)) == (f"{TENANT}:{OBJECT}", "a@example.com", False)
 
 
 @pytest.mark.parametrize("claims", [{"oid": OBJECT}, {"tid": TENANT}, {}], ids=["no tid", "no oid", "neither"])
@@ -157,7 +162,9 @@ def test_a_tenant_setting_the_victims_email_does_not_sign_in_to_the_victims_acco
 ) -> None:
     make_oauth_user(three_users, "alice", "microsoft", f"{TENANT}:{OBJECT}")
     other_tenant = "33333333-3333-3333-3333-333333333333"
-    location = callback(client, "microsoft", microsoft(other_tenant, "44444444-4444-4444-4444-444444444444", "alice@example.com"))
+    location = callback(
+        client, "microsoft", microsoft(other_tenant, "44444444-4444-4444-4444-444444444444", "alice@example.com")
+    )
     assert location == f"{FRONTEND}#error=account_mismatch"
 
 
