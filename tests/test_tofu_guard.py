@@ -41,6 +41,10 @@ def run(folder: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str
     )
 
 
+def docker_args(folder: Path) -> list[str]:
+    return (folder.parent / "docker-args").read_text().split()
+
+
 @pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
 def test_refuses_state_changing_commands_without_state(tofu_dir: Path, command: str) -> None:
     result = run(tofu_dir, command)
@@ -54,7 +58,7 @@ def test_new_box_overrides_the_guard(tofu_dir: Path) -> None:
     result = run(tofu_dir, "plan", NEW_BOX="1")
 
     assert result.returncode == 0
-    assert (tofu_dir.parent / "docker-args").read_text().split()[-1] == "plan"
+    assert docker_args(tofu_dir)[-1] == "plan"
 
 
 def test_runs_when_state_is_present(tofu_dir: Path) -> None:
@@ -70,3 +74,21 @@ def test_init_and_output_are_not_guarded(tofu_dir: Path) -> None:
 
 def test_opentofu_image_is_pinned() -> None:
     assert "opentofu:latest" not in SCRIPT.read_text()
+
+
+def test_passes_the_cloudflare_token_file_to_the_container_when_it_exists(tofu_dir: Path) -> None:
+    """The token (CLOUDFLARE_API_TOKEN) lives in ~/.config/vtt/.env, outside the repo; it reaches tofu as an env file."""
+    env_file = tofu_dir.parent / ".config" / "vtt" / ".env"
+    env_file.parent.mkdir(parents=True)
+    env_file.write_text("CLOUDFLARE_API_TOKEN=placeholder\n")
+
+    assert run(tofu_dir, "init").returncode == 0
+
+    args = docker_args(tofu_dir)
+    assert args[args.index("--env-file") + 1] == str(env_file)
+
+
+def test_runs_without_the_token_file_when_it_does_not_exist(tofu_dir: Path) -> None:
+    assert run(tofu_dir, "init").returncode == 0
+
+    assert "--env-file" not in docker_args(tofu_dir)

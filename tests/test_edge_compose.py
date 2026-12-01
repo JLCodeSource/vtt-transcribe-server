@@ -1,6 +1,7 @@
 """The edge box's compose file trusts forwarded headers from the reverse proxy's fixed address and nobody else."""
 
 import ipaddress
+import re
 
 import pytest
 import yaml
@@ -32,12 +33,34 @@ def test_the_proxy_address_sits_in_a_fixed_subnet_shared_with_the_server(stack: 
     assert "edge" in stack["services"]["server"]["networks"]
 
 
-def test_the_proxy_stub_takes_no_host_ports_and_waits_for_the_https_bead(stack: dict) -> None:
-    """Edge never takes 80/443 (production's Caddy does); the stub only holds the address until vtt-c7f."""
+def test_caddy_is_the_https_front_on_the_hosts_80_and_443(stack: dict) -> None:
+    """Edge and (later) production both sit behind this one Caddy, so it owns 80/443 and is always on."""
     caddy = stack["services"]["caddy"]
 
-    assert "ports" not in caddy
-    assert caddy["profiles"] == ["proxy"]
+    assert "profiles" not in caddy
+    assert sorted(caddy["ports"]) == ["443:443", "80:80"]
+    assert caddy["mem_limit"] == "100m"
+
+
+def test_the_caddy_image_is_pinned_to_an_exact_version(stack: dict) -> None:
+    assert re.fullmatch(r"caddy:\d+\.\d+\.\d+(-alpine)?", stack["services"]["caddy"]["image"])
+
+
+def test_certificates_survive_a_restart_in_a_named_volume(stack: dict) -> None:
+    """Let's Encrypt rate-limits issuance: losing caddy_data on a redeploy would re-order every certificate."""
+    caddy = stack["services"]["caddy"]
+
+    assert "caddy_data:/data" in caddy["volumes"]
+    assert "caddy_data" in stack["volumes"]
+
+
+def test_the_caddyfile_is_mounted_read_only_and_the_acme_email_comes_from_env(stack: dict) -> None:
+    """The email is set on the box (make-env.sh), never written into the repo."""
+    caddy = stack["services"]["caddy"]
+
+    assert "./Caddyfile:/etc/caddy/Caddyfile:ro" in caddy["volumes"]
+    assert caddy["environment"]["ACME_EMAIL"].startswith("${ACME_EMAIL")
+    assert "@" not in caddy["environment"]["ACME_EMAIL"]
 
 
 def test_the_edge_server_is_capped_so_it_leaves_room_for_production_on_2_gb(stack: dict) -> None:

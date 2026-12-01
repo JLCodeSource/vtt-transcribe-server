@@ -29,5 +29,8 @@ add SMTP_HOST mailpit
 add SMTP_PORT 1025
 add SMTP_STARTTLS false
 add SMTP_FROM noreply@vtt.test
+# Contact address for Let's Encrypt expiry notices (Caddyfile). A role address on the domain, so no personal address is
+# in the repo; pass ACME_EMAIL=... when the file is first created, or edit .env, to use another.
+add ACME_EMAIL "${ACME_EMAIL:-admin@vtt-transcribe.co.uk}"
 set_value FRONTEND_URL "http://$HOST:8000"
 set_value VTT_PUBLIC_URL "http://$HOST:8000"

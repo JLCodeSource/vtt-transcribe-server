@@ -7,8 +7,9 @@ status is 0 for a pass and 1 for a fail. The probes themselves (nc, ssh, docker)
 import subprocess
 
 import pytest
+import yaml
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, EDGE_COMPOSE
 
 LIB = AWS_TEST_DIR / "audit-lib.sh"
 ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
@@ -105,6 +106,28 @@ def test_listeners_pass_when_only_documented_ports_face_the_network() -> None:
     assert out.startswith("PASS listeners")
 
 
+SS_LISTEN_HTTPS = SS_LISTEN + "LISTEN 0 4096 0.0.0.0:80 0.0.0.0:*\nLISTEN 0 4096 0.0.0.0:443 0.0.0.0:*\n"
+
+
+def test_listeners_pass_when_caddy_listens_on_the_required_web_ports() -> None:
+    status, out = check("check_listeners", SS_LISTEN_HTTPS, ALLOWED_PORTS, "80 443")
+
+    assert status == 0
+    assert out.startswith("PASS listeners")
+
+
+@pytest.mark.parametrize("down", ["80", "443"])
+def test_listeners_fail_when_a_required_web_port_is_not_listening(down: str) -> None:
+    """A stopped or crashed Caddy leaves the box with no HTTPS front: the audit must say so."""
+    ss = "".join(line for line in SS_LISTEN_HTTPS.splitlines(keepends=True) if f"0.0.0.0:{down} " not in line)
+
+    status, out = check("check_listeners", ss, ALLOWED_PORTS, "80 443")
+
+    assert status == 1
+    assert out.startswith("FAIL listeners")
+    assert f"not listening: {down}" in out
+
+
 def test_listeners_fail_when_mailpit_is_bound_to_every_interface() -> None:
     status, out = check("check_listeners", SS_LISTEN.replace("127.0.0.1:8025", "0.0.0.0:8025"), ALLOWED_PORTS)
 
@@ -192,6 +215,15 @@ def test_images_fail_for_a_foreign_or_unpinned_image() -> None:
         assert image in out
 
 
+def test_the_audit_allows_the_pinned_caddy_image_by_default() -> None:
+    """compose runs Caddy now (no profile), so `compose config --images` lists it: it must be in the pinned list."""
+    shell = f'. "{LIB}"; printf %s "$AUDIT_PINNED_IMAGES"'
+    pinned = subprocess.run(["/bin/sh", "-c", shell], capture_output=True, text=True, check=True).stdout.split()
+    compose = yaml.safe_load(EDGE_COMPOSE.read_text())
+
+    assert compose["services"]["caddy"]["image"] in pinned
+
+
 MODES_OK = """600 /home/ubuntu/vtt-edge/.env
 664 /home/ubuntu/vtt-edge/compose.yml
 775 /home/ubuntu/vtt-edge/update.sh
@@ -205,6 +237,36 @@ def test_modes_pass_when_secrets_are_private_and_nothing_is_world_writable() -> 
 
     assert status == 0
     assert out.startswith("PASS modes")
+
+
+CADDY_KEY = "/var/lib/docker/volumes/vtt-edge_caddy_data/_data/caddy/certificates/acme/edge.example.test/edge.example.test.key"
+
+
+def test_modes_pass_when_the_caddy_data_volume_is_not_world_writable_and_keys_are_private() -> None:
+    status, out = check("check_modes", MODES_OK + f"755 /var/lib/docker/volumes/vtt-edge_caddy_data/_data\n600 {CADDY_KEY}\n")
+
+    assert status == 0, out
+
+
+def test_modes_fail_when_a_certificate_private_key_is_readable_by_others() -> None:
+    status, out = check("check_modes", MODES_OK + f"644 {CADDY_KEY}\n")
+
+    assert status == 1
+    assert ".key" in out
+
+
+def test_modes_fail_when_the_caddy_data_volume_is_world_writable() -> None:
+    status, out = check("check_modes", MODES_OK + "777 /var/lib/docker/volumes/vtt-edge_caddy_data/_data\n")
+
+    assert status == 1
+    assert "caddy_data" in out
+
+
+def test_the_box_audit_probes_the_caddy_volume_and_requires_the_web_ports() -> None:
+    script = (AWS_TEST_DIR / "audit-box.sh").read_text()
+
+    assert "vtt-edge_caddy_data" in script
+    assert '"80 443"' in script
 
 
 def test_modes_fail_when_the_env_file_is_readable_by_others() -> None:
