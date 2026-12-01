@@ -1,6 +1,5 @@
 """Tests for authentication and authorization."""
 
-from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -518,21 +517,9 @@ class TestGetCurrentUserOptional:
         assert user.username == "testuser"
 
 
+@pytest.mark.usefixtures("restore_auth_module")
 class TestSecretKeyConfiguration:
     """Tests for secret key configuration."""
-
-    @pytest.fixture(autouse=True)
-    def _restore_auth_module(self) -> Iterator[None]:
-        """These tests reload ``vtt_server.auth`` under odd settings; put the test configuration back afterwards.
-
-        A reload that raises, or that runs in dev mode, leaves ``SECRET_KEY`` None or the 43 byte dev key behind for every
-        test that runs later, so tests that sign tokens with ``TEST_SECRET_KEY`` pass alone and fail in the full suite.
-        """
-        yield
-        with patch.dict("os.environ", {"SECRET_KEY": TEST_SECRET_KEY, "JWT_ALGORITHM": ""}):
-            import importlib
-
-            importlib.reload(importlib.import_module("vtt_server.auth"))
 
     def test_jwt_algorithm_defaults_to_hs512(self) -> None:
         """Should default JWT_ALGORITHM to HS512 when not explicitly configured."""

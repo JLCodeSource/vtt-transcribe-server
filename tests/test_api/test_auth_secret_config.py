@@ -2,7 +2,6 @@
 
 import importlib
 import warnings
-from collections.abc import Iterator
 
 import pytest
 
@@ -12,16 +11,7 @@ from vtt_server import auth
 ENCRYPTION_KEY = "NIiQ9PoBLY9fpqc_kWzhCE1EvcCpRzSZu9FT339Mz2k="
 
 
-@pytest.fixture(autouse=True)
-def _restore_auth_module() -> Iterator[None]:
-    yield
-    mp = pytest.MonkeyPatch()
-    mp.setenv("SECRET_KEY", TEST_SECRET_KEY)
-    mp.setenv("JWT_ALGORITHM", "")
-    try:
-        importlib.reload(auth)
-    finally:
-        mp.undo()
+pytestmark = pytest.mark.usefixtures("restore_auth_module")
 
 
 def load(monkeypatch: pytest.MonkeyPatch, **env: str) -> None:

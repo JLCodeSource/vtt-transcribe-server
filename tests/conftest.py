@@ -166,3 +166,25 @@ def memory_db() -> Iterator[OpenDb]:
     yield open_db
     for engine in engines:
         asyncio.run(engine.dispose())
+
+
+@pytest.fixture
+def restore_auth_module() -> Iterator[None]:
+    """Use in tests that reload ``vtt_server.auth`` under odd settings: puts the test configuration back afterwards.
+
+    A reload that raises, or that runs in dev mode, leaves ``SECRET_KEY`` None or the development key behind for every
+    test that runs later, so tests that sign tokens with ``TEST_SECRET_KEY`` pass alone and fail in the full suite.
+    """
+    yield
+    import importlib
+
+    from vtt_server import auth
+
+    mp = pytest.MonkeyPatch()
+    mp.setenv("SECRET_KEY", TEST_SECRET_KEY)
+    mp.setenv("JWT_ALGORITHM", "")
+    mp.delenv("VTT_TRANSCRIBE_DEV_MODE", raising=False)
+    try:
+        importlib.reload(auth)
+    finally:
+        mp.undo()
