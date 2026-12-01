@@ -191,13 +191,6 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
-def _orphan_grace_minutes() -> float:
-    try:
-        return max(0.0, float(os.environ.get("VTT_ORPHAN_GRACE_MINUTES") or 60))
-    except ValueError:
-        return 60.0
-
-
 def _remove_orphans(cutoff: float) -> list[str]:
     root = _job_dir("")
     if not root.is_dir():
@@ -216,7 +209,7 @@ async def sweep_orphans(now: Any = None) -> list[str]:
     The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
     """
     now = now or retention.utcnow()
-    cutoff = (now - timedelta(minutes=_orphan_grace_minutes())).timestamp()
+    cutoff = (now - timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))).timestamp()
     return await asyncio.to_thread(_remove_orphans, cutoff)
 
 

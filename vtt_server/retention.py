@@ -24,7 +24,8 @@ def utcnow() -> datetime:
     return datetime.now(UTC)
 
 
-def _float_env(name: str, default: float) -> float:
+def float_env(name: str, default: float) -> float:
+    """A float from the environment; the default when unset or not a number."""
     try:
         return float(os.getenv(name, str(default)))
     except ValueError:
@@ -33,7 +34,7 @@ def _float_env(name: str, default: float) -> float:
 
 def default_retention_days() -> int:
     """Platform default hold, in days (``VTT_DEFAULT_RETENTION_DAYS``, default 7)."""
-    days = int(_float_env("VTT_DEFAULT_RETENTION_DAYS", 7))
+    days = int(float_env("VTT_DEFAULT_RETENTION_DAYS", 7))
     return days if 1 <= days <= MAX_HOLD_DAYS else 7
 
 
@@ -97,8 +98,8 @@ def compute_expiry(job: dict[str, Any]) -> datetime | None:
     if mode == "delete":
         downloaded = parse_ts(job.get("downloaded_at"))
         if downloaded is not None:
-            return downloaded + timedelta(minutes=_float_env("VTT_DELETE_GRACE_MINUTES", 15))
-        return finished + timedelta(hours=_float_env("VTT_DELETE_UNDOWNLOADED_HOURS", 24))
+            return downloaded + timedelta(minutes=float_env("VTT_DELETE_GRACE_MINUTES", 15))
+        return finished + timedelta(hours=float_env("VTT_DELETE_UNDOWNLOADED_HOURS", 24))
     days = job.get("retention_days") or default_retention_days()
     return finished + timedelta(days=days)
 
