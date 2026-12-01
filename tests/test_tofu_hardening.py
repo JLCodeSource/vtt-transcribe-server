@@ -3,7 +3,7 @@
 import base64
 import re
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, HARDENING_FILES
 
 MAIN = (AWS_TEST_DIR / "tofu" / "main.tf").read_text()
 
@@ -47,15 +47,6 @@ def test_the_hardening_script_installs_the_security_packages() -> None:
         assert package in install
 
 
-HARDEN_FILES = [
-    "harden-host.sh",
-    "sshd-hardening.conf",
-    "docker-daemon.json",
-    "20auto-upgrades",
-    "fail2ban-sshd.local",
-]
-
-
 def user_data() -> str:
     return group(r"user_data\s*=\s*<<-EOT\n(.*?)\n\s*EOT", MAIN)
 
@@ -69,7 +60,7 @@ def test_user_data_embeds_every_file_the_script_reads_and_deploy_sh_ships_the_sa
     """The script reads its config from its own folder, so a fresh box needs all of them next to it."""
     embedded = group(r"harden_files\s*=\s*\[(.*?)\]", MAIN)
     deploy = (AWS_TEST_DIR / "deploy.sh").read_text()
-    for name in HARDEN_FILES:
+    for name in HARDENING_FILES:
         assert f'"{name}"' in embedded, name
         assert f"$HERE/{name}" in deploy, name
 
@@ -84,6 +75,6 @@ def test_user_data_does_not_carry_its_own_copy_of_the_hardening() -> None:
 
 def test_user_data_stays_under_the_cloud_init_size_limit() -> None:
     """EC2 user_data is limited to 16 KB; the script and config files are embedded base64-encoded."""
-    encoded = sum(len(base64.b64encode((AWS_TEST_DIR / name).read_bytes())) for name in HARDEN_FILES)
+    encoded = sum(len(base64.b64encode((AWS_TEST_DIR / name).read_bytes())) for name in HARDENING_FILES)
 
     assert encoded + len(user_data()) < 14_000

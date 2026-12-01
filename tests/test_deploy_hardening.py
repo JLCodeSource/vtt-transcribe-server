@@ -9,10 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, HARDENING_FILES
 
 CIDR = "203.0.113.4/32"  # documentation address (RFC 5737)
-HARDENING_FILES = ("harden-host.sh", "docker-daemon.json", "20auto-upgrades", "fail2ban-sshd.local")
 
 
 class Deploy:
