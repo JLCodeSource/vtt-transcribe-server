@@ -11,6 +11,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
+from vtt_server.access import RateLimiter
 from vtt_server.auth import (
     get_password_hash,
     get_user_by_email,
@@ -21,6 +22,7 @@ from vtt_server.database import get_db
 from vtt_server.models import User
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
+oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # stub: not wired to the routes yet
 logger = logging.getLogger(__name__)
 
 # Initialize OAuth

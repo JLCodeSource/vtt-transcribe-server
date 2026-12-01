@@ -9,11 +9,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.test_api.conftest import PASSWORD
 from vtt_server.access import job_address_limiter, job_user_limiter
 from vtt_server.app import app
+from vtt_server.routes.oauth import oauth_limiter
 
 SUBMISSIONS = [
     ("/api/transcribe", {"engine": "openai"}),  # no key anywhere, so each one is refused with 422 once it passes the limit
     ("/api/diarize", {"num_speakers": "99"}),  # an impossible speaker count: 422 as well
 ]
+# Routes that call a paid API with an upload or transcript but queue no job: same budget. Without a file or form they are 422.
+CALLS = ["/api/detect-language", "/api/translate"]
 
 
 @pytest.fixture
@@ -70,3 +73,21 @@ def test_the_limits_can_be_switched_off(client: TestClient, monkeypatch: pytest.
     path, data = SUBMISSIONS[0]
     alice = login(client, "alice")
     assert {submit(client, alice, path, data) for _ in range(5)} == {422}
+
+
+@pytest.mark.parametrize("path", CALLS)
+def test_detect_language_and_translate_share_the_job_budget(client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    monkeypatch.setenv("VTT_JOB_RATE_LIMIT", "2")
+    monkeypatch.setenv("VTT_JOB_ADDRESS_RATE_LIMIT", "0")
+    alice = login(client, "alice")
+    assert [client.post(path, headers=alice).status_code for _ in range(3)] == [422, 422, 429]
+    assert client.post(path, headers=login(client, "bob")).status_code == 422
+
+
+def test_oauth_sign_in_is_limited_per_address(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_OAUTH_RATE_LIMIT", "2")
+    oauth_limiter.hits.clear()
+    codes = [client.get("/oauth/login/nowhere").status_code for _ in range(3)]
+    assert codes == [400, 400, 429]
+    assert client.get("/oauth/callback/nowhere").status_code == 429  # login and callback share the address budget
+    oauth_limiter.hits.clear()
