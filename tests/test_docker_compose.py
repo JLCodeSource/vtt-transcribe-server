@@ -8,6 +8,7 @@ This module tests the docker-compose.yml configuration to ensure:
 - Networks and volumes are configured correctly
 """
 
+import ipaddress
 import re
 from pathlib import Path
 
@@ -251,3 +252,23 @@ class TestDatabaseSchema:
         assert {"users", "transcription_jobs", "api_keys"} <= set(User.metadata.tables)
 
         assert "create_all" in inspect.getsource(database.init_db)
+
+
+class TestProxyHeaders:
+    """uvicorn must trust ``X-Forwarded-For`` from the bundled frontend proxy only, never from anywhere."""
+
+    def test_the_image_runs_uvicorn_with_proxy_headers_and_trusts_only_localhost_by_default(self) -> None:
+        dockerfile = (ROOT / "Dockerfile").read_text()
+        assert '"--proxy-headers"' in dockerfile
+        assert "FORWARDED_ALLOW_IPS=127.0.0.1" in dockerfile
+
+    def test_compose_trusts_only_the_frontend_proxys_fixed_address(self, docker_compose_config: dict) -> None:
+        proxy_ip = docker_compose_config["services"]["frontend"]["networks"]["vtt-network"]["ipv4_address"]
+        allowed = docker_compose_config["services"]["api"]["environment"]["FORWARDED_ALLOW_IPS"]
+        assert allowed == f"${{FORWARDED_ALLOW_IPS:-{proxy_ip}}}"
+        assert "*" not in allowed
+
+    def test_the_network_has_a_fixed_subnet_holding_the_proxy_address(self, docker_compose_config: dict) -> None:
+        subnet = docker_compose_config["networks"]["vtt-network"]["ipam"]["config"][0]["subnet"]
+        proxy_ip = docker_compose_config["services"]["frontend"]["networks"]["vtt-network"]["ipv4_address"]
+        assert ipaddress.ip_address(proxy_ip) in ipaddress.ip_network(subnet)
