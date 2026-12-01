@@ -137,21 +137,18 @@ check_fail2ban() {
     "brute-force protection is off:" "fail2ban is running the sshd jail"
 }
 
-# check_ufw "<allowed ports>": stdin is `ufw status verbose`. The host firewall must be active and deny incoming by
-# default; only allowed ports may have rules; SSH (22) and the edge port (8000) must be limited to an address range,
-# never "Anywhere". (Docker publishes ports around ufw: check_listeners covers what is actually exposed.)
+# check_ufw "<documented ports>": stdin is `ufw status verbose`. The host firewall must be active and deny incoming by
+# default, rate-limit SSH (22 LIMIT, from anywhere: the AWS security group is the only IP allow-list) and have rules for
+# no other ports than the documented ones. Docker publishes ports around ufw, so there is no 8000 rule here: the
+# security group gates it, and check_listeners covers what is actually exposed.
 check_ufw() {
   rules=$(cat)
   bad=""
   has_line "$rules" -x 'Status: active' || bad="$bad ufw is inactive;"
   has_line "$rules" -E '^Default: deny \(incoming\)' || bad="$bad default for incoming is not deny;"
-  # "<port>/tcp [(v6)] ALLOW IN <source> [(v6)]": print "<port> <source>" for every allow rule
-  for rule in $(printf '%s\n' "$rules" | awk '/ALLOW/ { sub(/\/.*/, "", $1); print $1 "@" ($(NF) == "(v6)" ? $(NF-1) : $NF) }'); do
-    port=${rule%@*}
-    in_list "$1" "$port" || bad="$bad port $port is allowed but not documented;"
-    case "$port@${rule#*@}" in
-      22@Anywhere | 8000@Anywhere) bad="$bad port $port is open to Anywhere;" ;;
-    esac
-  done
-  verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, 22 and 8000 limited to an address range"
+  # one "<port> <ALLOW|LIMIT>" per rule ("<port>/tcp [(v6)] ALLOW IN <source>")
+  actions=$(printf '%s\n' "$rules" | awk '/ (ALLOW|LIMIT) / { sub(/\/.*/, "", $1); for (i = 2; i <= NF; i++) if ($i == "ALLOW" || $i == "LIMIT") print $1, $i }')
+  bad="$bad$(not_allowed "$1" "$(printf '%s\n' "$actions" | awk '{ print $1 }' | sort -un)" | sed 's/ \([0-9]*\)/ port \1 is open but not documented;/g')"
+  printf '%s\n' "$actions" | grep -qx '22 LIMIT' || bad="$bad port 22 is not rate limited (want ufw limit 22/tcp);"
+  verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, SSH rate limited, only documented ports"
 }
