@@ -14,6 +14,7 @@
   interface Props {
     token: string;
     onaccountdeleted?: () => void;
+    ontokenchange?: (token: string) => void;
   }
 
   const { token, onaccountdeleted }: Props = $props();
