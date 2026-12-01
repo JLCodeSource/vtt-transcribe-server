@@ -7,7 +7,7 @@ cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 sudo sshd -T | check_sshd
 ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS" "80 443" # Caddy must be up
 
-# Containers: every running one on the host, edge or (later) production.
+# Containers: every running one on the host, edge or production.
 # shellcheck disable=SC2046
 docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}} pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' | check_containers
 

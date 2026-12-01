@@ -1,5 +1,5 @@
 # Edge stack on the AWS test box: the latest main of vtt-transcribe (core, inside the server image),
-# vtt-transcribe-server (web is a static app on GitHub Pages, not here). TEST DATA ONLY. Not production (that is a separate stack, beside this one).
+# vtt-transcribe-server (web is a static app on GitHub Pages, not here). TEST DATA ONLY. Not production (that is compose.prod.yml, a separate stack beside this one).
 #
 # Lives in its own compose project ("vtt-edge"), with its own volumes, so a pinned-release production stack can sit
 # beside it; both are reached through the one Caddy below, which owns 80/443.
@@ -52,7 +52,7 @@ services:
 
   # The HTTPS front (bead vtt-c7f): Let's Encrypt certificates for the hostnames in ./Caddyfile, HTTP redirected to
   # HTTPS. It owns the host's 80/443 and the fixed address the server trusts for X-Forwarded-For; production's server
-  # will sit behind this same Caddy. caddy_data holds the certificates and their private keys: keep it across redeploys.
+  # (compose.prod.yml) sits behind this same Caddy on the "prod" network. caddy_data holds the certificates and their private keys: keep it across redeploys.
   # Caddy's reverse_proxy discards any X-Forwarded-For sent by a client and sets it to the client's address
   # (trusted_proxies is unset). Pinned: the poller never pulls it.
   caddy:
