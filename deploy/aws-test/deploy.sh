@@ -26,13 +26,9 @@ docker compose -f compose.yml create --quiet-pull >/dev/null
 docker run --rm -v vtt-edge_data:/data -v vtt-edge_models:/m -v vtt-edge_jobs:/j -v vtt-edge_uploads:/u alpine \
   chown -R 1000:1000 /data /m /j /u
 sudo cp vtt-edge-update.service vtt-edge-update.timer /etc/systemd/system/
-# key-only ssh, no root login; validate before reloading so a bad file can never lock us out
-sudo install -m 644 sshd-hardening.conf /etc/ssh/sshd_config.d/10-vtt-hardening.conf
-sudo sshd -t || { sudo rm -f /etc/ssh/sshd_config.d/10-vtt-hardening.conf; echo 'sshd -t rejected the drop-in; removed it' >&2; exit 1; }
-sudo systemctl reload ssh
 sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
-# host hardening last among the host changes: ssh is already key-only, and the rule for this session's CIDR goes in before ufw is enabled
+# all on-box hardening (sshd drop-in, ufw, fail2ban, swap, updates, Docker logs): the same script OpenTofu's user_data runs
 sudo ./harden-host.sh '$SSH_CIDR'
 ./update.sh
 "
