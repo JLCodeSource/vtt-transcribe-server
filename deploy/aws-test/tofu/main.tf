@@ -1,0 +1,185 @@
+# Throwaway AWS host for the vtt-transcribe server stack.
+# Everything is tagged project=vtt-temp and removed with `tofu destroy`.
+
+terraform {
+  required_version = ">= 1.6"
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "~> 5.0"
+    }
+  }
+}
+
+provider "aws" {
+  region = var.region
+  default_tags {
+    tags = {
+      project = "vtt-temp"
+    }
+  }
+}
+
+variable "region" {
+  type    = string
+  default = "eu-west-2" # London
+}
+
+variable "instance_type" {
+  type    = string
+  default = "t3.small" # 2 GB; use t3.medium (4 GB) for the local Whisper engine
+}
+
+variable "disk_gb" {
+  type    = number
+  default = 30
+}
+
+variable "public_key_path" {
+  type        = string
+  description = "SSH public key to install on the instance"
+}
+
+variable "ssh_cidr" {
+  type        = string
+  default     = "0.0.0.0/0"
+  description = "Who may reach SSH. Narrow this to your IP (x.x.x.x/32) if you can."
+}
+
+variable "alert_email" {
+  type        = string
+  description = "Where budget alerts go"
+}
+
+variable "monthly_budget_usd" {
+  type    = number
+  default = 15
+}
+
+data "aws_vpc" "default" {
+  default = true
+}
+
+data "aws_ami" "ubuntu" {
+  most_recent = true
+  owners      = ["099720109477"] # Canonical
+  filter {
+    name   = "name"
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-amd64-server-*"]
+  }
+}
+
+resource "aws_key_pair" "vtt" {
+  key_name   = "vtt-temp"
+  public_key = file(pathexpand(var.public_key_path))
+}
+
+resource "aws_security_group" "vtt" {
+  name        = "vtt-temp"
+  description = "vtt temp host: ssh, http, https"
+  vpc_id      = data.aws_vpc.default.id
+
+  ingress {
+    description = "ssh"
+    from_port   = 22
+    to_port     = 22
+    protocol    = "tcp"
+    cidr_blocks = [var.ssh_cidr]
+  }
+  ingress {
+    description = "http"
+    from_port   = 80
+    to_port     = 80
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  ingress {
+    description = "https"
+    from_port   = 443
+    to_port     = 443
+    protocol    = "tcp"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_instance" "vtt" {
+  ami                    = data.aws_ami.ubuntu.id
+  instance_type          = var.instance_type
+  key_name               = aws_key_pair.vtt.key_name
+  vpc_security_group_ids = [aws_security_group.vtt.id]
+
+  root_block_device {
+    volume_size = var.disk_gb
+    volume_type = "gp3"
+  }
+
+  metadata_options {
+    http_tokens = "required" # IMDSv2 only
+  }
+
+  user_data = <<-EOT
+    #!/bin/bash
+    set -eux
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update
+    apt-get install -y docker.io docker-compose-v2 ufw unattended-upgrades
+    systemctl enable --now docker
+    usermod -aG docker ubuntu
+    # 2 GB of swap so model loading doesn't get OOM-killed on a small instance
+    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+  EOT
+
+  tags = {
+    Name = "vtt-temp"
+  }
+
+  # The Ubuntu AMI data source moves whenever Canonical publishes a new image, and a changed ami (or user_data)
+  # would REPLACE the running box, losing its data. Upgrade the OS in place (unattended-upgrades) instead; to
+  # deliberately rebuild the box, run: ./tofu.sh apply -replace=aws_instance.vtt
+  lifecycle {
+    ignore_changes = [ami, user_data]
+  }
+}
+
+resource "aws_eip" "vtt" {
+  instance = aws_instance.vtt.id
+  domain   = "vpc"
+}
+
+resource "aws_budgets_budget" "monthly" {
+  name         = "vtt-temp-monthly"
+  budget_type  = "COST"
+  limit_amount = tostring(var.monthly_budget_usd)
+  limit_unit   = "USD"
+  time_unit    = "MONTHLY"
+
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 50
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "FORECASTED"
+    subscriber_email_addresses = [var.alert_email]
+  }
+}
+
+output "public_ip" {
+  value = aws_eip.vtt.public_ip
+}
+
+output "ssh" {
+  value = "ssh ubuntu@${aws_eip.vtt.public_ip}"
+}
