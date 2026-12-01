@@ -1,0 +1,150 @@
+"""Accounts and authentication audit: pins what already holds (admin gating, token checks, OAuth state, login errors).
+
+Gaps the audit found have their own test modules next to this one.
+"""
+
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import jwt
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from tests import TEST_SECRET_KEY
+from tests.test_api.conftest import PASSWORD
+from vtt_server import auth
+from vtt_server.app import app
+from vtt_server.models import User
+
+ADMIN, ALICE = 1, 2
+OTHER = 3  # bob: the user the requests act on
+
+# Every route under /admin: (method, path, json body). The test below fails when a new one is added without a row here.
+ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
+    ("GET", "/admin/users", None),
+    ("GET", f"/admin/users/{OTHER}", None),
+    ("POST", f"/admin/users/{OTHER}/deactivate", None),
+    ("POST", f"/admin/users/{OTHER}/activate", None),
+    ("POST", f"/admin/users/{OTHER}/reset-password", {"temporary_password": "temporary-password"}),
+    ("POST", f"/admin/users/{OTHER}/make-admin", None),
+    ("POST", f"/admin/users/{OTHER}/remove-admin", None),
+    ("DELETE", f"/admin/users/{OTHER}", None),
+]
+
+
+@pytest.fixture
+def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa: ARG001
+    return TestClient(app)
+
+
+def login(client: TestClient, username: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def token_for(sub: str, key: str = TEST_SECRET_KEY, **claims: Any) -> dict[str, str]:
+    payload = {"sub": sub, "exp": datetime.now(UTC) + timedelta(minutes=5), **claims}
+    return {"Authorization": f"Bearer {jwt.encode(payload, key, algorithm='HS512')}"}
+
+
+def snapshot(maker: async_sessionmaker[AsyncSession]) -> list[tuple[Any, ...]]:
+    import asyncio
+
+    async def read() -> list[tuple[Any, ...]]:
+        async with maker() as db:
+            rows = (await db.execute(select(User).order_by(User.id))).scalars().all()
+            return [(u.id, u.is_active, u.is_superuser, u.must_change_password, u.hashed_password) for u in rows]
+
+    return asyncio.run(read())
+
+
+def test_admin_route_table_covers_every_admin_route() -> None:
+    declared = {(m, p.replace(str(OTHER), "{user_id}")) for m, p, _ in ADMIN_ROUTES}
+    actual = {
+        (method.upper(), path)
+        for path, operations in app.openapi()["paths"].items()
+        if path.startswith("/admin")
+        for method in operations
+    }
+    assert declared == actual
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ADMIN_ROUTES)
+def test_admin_route_refuses_anonymous_and_ordinary_users(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession], method: str, path: str, body: dict[str, Any] | None
+) -> None:
+    before = snapshot(three_users)
+    anonymous = client.request(method, path, json=body)
+    assert anonymous.status_code == 401
+    ordinary = client.request(method, path, json=body, headers=login(client, "alice"))
+    assert ordinary.status_code == 403
+    assert snapshot(three_users) == before  # neither attempt changed anything
+
+
+@pytest.mark.parametrize(("method", "path", "body"), ADMIN_ROUTES)
+def test_admin_route_refuses_deactivated_administrator(
+    client: TestClient, method: str, path: str, body: dict[str, Any] | None
+) -> None:
+    headers = login(client, "admin")
+    assert client.post(f"/admin/users/{OTHER}/make-admin", headers=headers).status_code == 200  # a second admin to act
+    other = login(client, "bob")
+    assert client.post(f"/admin/users/{ADMIN}/deactivate", headers=other).status_code == 200
+    assert client.request(method, path, json=body, headers=headers).status_code == 400  # "Inactive user"
+
+
+def test_forged_and_malformed_tokens_are_refused(client: TestClient) -> None:
+    expired = token_for("alice", exp=datetime.now(UTC) - timedelta(minutes=1))
+    wrong_key = token_for("alice", key="x" * 80)
+    unsigned = {"Authorization": "Bearer " + jwt.encode({"sub": "alice"}, key=None, algorithm="none")}
+    other_algorithm = {"Authorization": "Bearer " + jwt.encode({"sub": "alice"}, TEST_SECRET_KEY, algorithm="HS256")}
+    for headers in (expired, wrong_key, unsigned, other_algorithm, {"Authorization": "Bearer nonsense"}):
+        assert client.get("/auth/me", headers=headers).status_code == 401
+    assert client.get("/auth/me", headers=token_for("alice")).status_code == 200  # the control: the same shape, valid
+
+
+def test_token_of_a_deleted_account_is_refused(client: TestClient) -> None:
+    alice = login(client, "alice")
+    assert client.delete("/admin/users/2", headers=login(client, "admin")).status_code == 204
+    assert client.get("/auth/me", headers=alice).status_code == 401
+
+
+def test_token_of_a_deactivated_account_is_refused(client: TestClient) -> None:
+    alice = login(client, "alice")
+    assert client.post("/admin/users/2/deactivate", headers=login(client, "admin")).status_code == 200
+    assert client.get("/auth/me", headers=alice).status_code == 400
+    assert client.get("/api/profile", headers=alice).status_code == 400
+
+
+def test_login_errors_are_the_same_for_unknown_users_and_wrong_passwords(client: TestClient) -> None:
+    unknown = client.post("/auth/token", data={"username": "nobody", "password": PASSWORD})
+    wrong = client.post("/auth/token", data={"username": "alice", "password": "wrong-password"})
+    assert (unknown.status_code, unknown.json()) == (wrong.status_code, wrong.json())
+    assert unknown.status_code == 401
+
+
+def test_password_login_is_refused_for_oauth_accounts_with_the_same_error(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    import asyncio
+
+    async def make_oauth() -> None:
+        async with three_users() as db:
+            (await db.get(User, ALICE)).oauth_provider = "google"  # type: ignore[union-attr]
+            await db.commit()
+
+    asyncio.run(make_oauth())
+    refused = client.post("/auth/token", data={"username": "alice", "password": PASSWORD})
+    unknown = client.post("/auth/token", data={"username": "nobody", "password": PASSWORD})
+    assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
+
+
+def test_tokens_expire_and_carry_an_expiry() -> None:
+    assert auth.ACCESS_TOKEN_EXPIRE_MINUTES == 30
+    token = auth.create_access_token({"sub": "alice"}, timedelta(minutes=30))
+    claims = jwt.decode(token, TEST_SECRET_KEY, algorithms=[auth.ALGORITHM])
+    assert 0 < claims["exp"] - datetime.now(UTC).timestamp() <= 30 * 60
+    assert auth.create_access_token({"sub": "alice"}).count(".") == 2  # no expiry given: still gets the 15 minute default
+    assert jwt.decode(auth.create_access_token({"sub": "alice"}), TEST_SECRET_KEY, algorithms=[auth.ALGORITHM])["exp"]
