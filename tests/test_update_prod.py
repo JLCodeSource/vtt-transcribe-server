@@ -60,7 +60,13 @@ class Box:
         if remote is not None:
             self.remote.write_text(remote)
         url = f"file://{self.remote}" if remote is not None else "file:///nonexistent/prod-release.env"
-        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), "VTT_RELEASE_URL": url, **env}
+        full_env = {
+            **os.environ,
+            "PATH": f"{self.bin}:{os.environ['PATH']}",
+            "LOG": str(self.log),
+            "VTT_RELEASE_URL": url,
+            **env,
+        }
         return subprocess.run([str(self.dir / "update-prod.sh")], capture_output=True, text=True, env=full_env, check=False)
 
     @property
@@ -92,7 +98,17 @@ def test_a_new_tag_in_the_repo_is_pulled_recorded_and_brought_up(box: Box) -> No
 
 
 @pytest.mark.parametrize(
-    "bad", ["edge", "latest", "0.2.2", "0.2.2-local\nVTT_SERVER_TAG=edge-local", "0.2.2-local; reboot", "../x-local", "$(id)-local", ""]
+    "bad",
+    [
+        "edge",
+        "latest",
+        "0.2.2",
+        "0.2.2-local\nVTT_SERVER_TAG=edge-local",
+        "0.2.2-local; reboot",
+        "../x-local",
+        "$(id)-local",
+        "",
+    ],
 )
 def test_anything_that_is_not_a_plain_release_tag_is_refused_and_nothing_changes(box: Box, bad: str) -> None:
     (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
@@ -194,4 +210,3 @@ def test_deploy_ships_the_production_files_and_makes_the_updater_executable() ->
     for name in ("compose.prod.yml", "update-prod.sh", "prod-release.env"):
         assert name in stack_files[1].split(), name
     assert re.search(r"chmod \+x .*update-prod\.sh", deploy)
-

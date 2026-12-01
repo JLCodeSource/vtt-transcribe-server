@@ -40,7 +40,9 @@ def test_the_ufw_check_gets_its_own_port_list_without_the_edge_port() -> None:
     assert ': "${AUDIT_UFW_PORTS:=22 80 443}"' in (AWS_TEST_DIR / "audit-lib.sh").read_text()
 
 
-@pytest.mark.parametrize("key", ["PROD_SECRET_KEY", "PROD_SESSION_SECRET", "PROD_ENCRYPTION_KEY", "PROD_POSTGRES_PASSWORD", "PROD_SMTP_PASSWORD"])
+@pytest.mark.parametrize(
+    "key", ["PROD_SECRET_KEY", "PROD_SESSION_SECRET", "PROD_ENCRYPTION_KEY", "PROD_POSTGRES_PASSWORD", "PROD_SMTP_PASSWORD"]
+)
 def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
     assert key in AUDIT_BOX
 
