@@ -88,5 +88,11 @@ check_modes() {
   verdict modes "$bad" "too open:" "secrets and keys are private, nothing is world-writable"
 }
 
-# check_swap: stdin is `swapon --show --noheadings --bytes` (NAME TYPE SIZE USED PRIO). Stub: not implemented yet.
-check_swap() { :; }
+# check_swap [min bytes]: stdin is `swapon --show --noheadings --bytes` (NAME TYPE SIZE USED PRIO). The box has 2 GB of
+# RAM, so model loading needs swap to survive: at least ~2 GB (default) of active swap in total.
+check_swap() {
+  total=$(awk '{ sum += $3 } END { print sum + 0 }')
+  min="${1:-2000000000}"
+  verdict swap "$([ "$total" -ge "$min" ] || echo "$((total / 1048576)) MiB active, want at least $((min / 1048576)) MiB")" \
+    "not enough swap:" "swap active ($((total / 1048576)) MiB)"
+}
