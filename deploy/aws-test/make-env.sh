@@ -1,3 +1,33 @@
 #!/bin/sh
-# Stub: written by the failing test's commit so the test can load. Implemented in the next commit.
-exit 0
+# Create or top up the edge stack's .env ON THE HOST. Secrets are generated here and never leave the box.
+# Idempotent: existing values (the secrets above all) are kept; only missing keys are added, and the
+# host-derived URLs follow the host you pass.
+#   usage: make-env.sh <public-host-or-ip> [directory containing .env, default .]
+set -eu
+HOST="${1:?usage: make-env.sh <public-host-or-ip> [dir]}"
+DIR="${2:-.}"
+ENV_FILE="$DIR/.env"
+
+umask 077
+touch "$ENV_FILE"
+chmod 600 "$ENV_FILE"
+
+has() { grep -q "^$1=" "$ENV_FILE"; }
+add() { has "$1" || printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; }
+set_value() { # always follows the host
+  grep -v "^$1=" "$ENV_FILE" > "$ENV_FILE.tmp" || true
+  printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE.tmp"
+  mv "$ENV_FILE.tmp" "$ENV_FILE"
+}
+
+add ENVIRONMENT staging
+add SECRET_KEY "$(openssl rand -hex 32)"
+add SESSION_SECRET "$(openssl rand -hex 32)"
+add ENCRYPTION_KEY "$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+# Mail goes to the Mailpit sink in this stack; nothing is ever delivered anywhere.
+add SMTP_HOST mailpit
+add SMTP_PORT 1025
+add SMTP_STARTTLS false
+add SMTP_FROM noreply@vtt.test
+set_value FRONTEND_URL "http://$HOST:8000"
+set_value VTT_PUBLIC_URL "http://$HOST:8000"
