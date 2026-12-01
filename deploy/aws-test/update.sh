@@ -15,3 +15,6 @@ for s in server; do
   img=$($C ps -q "$s" | xargs docker inspect --format '{{.Config.Image}} {{.Image}}')
   echo "running $s: $img"
 done
+# Production: the release pinned in the repo (prod-release.env), applied by its own script so edge and production
+# fail separately. Its exit status is this poller's, so a failed production update shows in the unit's status.
+./update-prod.sh

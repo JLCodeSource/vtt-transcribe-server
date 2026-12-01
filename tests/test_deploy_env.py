@@ -93,3 +93,46 @@ def test_an_existing_box_moves_from_its_address_to_the_hostname_and_back_is_stab
     assert second["FRONTEND_URL"] == third["FRONTEND_URL"] == "https://edge.vtt-transcribe.co.uk"
     assert third["SECRET_KEY"] == first["SECRET_KEY"]
     assert (tmp_path / ".env").read_text().count("FRONTEND_URL=") == 1
+
+
+def test_production_gets_its_own_generated_secrets_distinct_from_edges(tmp_path: Path) -> None:
+    env = run(tmp_path)
+
+    assert (len(env["PROD_SECRET_KEY"]), len(env["PROD_SESSION_SECRET"]), len(env["PROD_POSTGRES_PASSWORD"])) == (64, 64, 64)
+    assert len(base64.urlsafe_b64decode(env["PROD_ENCRYPTION_KEY"])) == 32
+    edge_secrets = {env["SECRET_KEY"], env["SESSION_SECRET"], env["ENCRYPTION_KEY"]}
+    prod_secrets = {
+        env["PROD_SECRET_KEY"],
+        env["PROD_SESSION_SECRET"],
+        env["PROD_ENCRYPTION_KEY"],
+        env["PROD_POSTGRES_PASSWORD"],
+    }
+    assert len(prod_secrets) == 4
+    assert not edge_secrets & prod_secrets
+
+
+def test_production_smtp_is_a_placeholder_for_the_operator_never_mailpit(tmp_path: Path) -> None:
+    """The host and sender stay empty (production will not start until they are set); nothing real is in the repo."""
+    env = run(tmp_path)
+
+    assert env["PROD_SMTP_HOST"] == ""
+    assert env["PROD_SMTP_FROM"] == ""
+    assert env["PROD_SMTP_PORT"] == "587"
+    assert env["PROD_SMTP_STARTTLS"] == "true"
+    assert "mailpit" not in "".join(v for k, v in env.items() if k.startswith("PROD_"))
+
+
+def test_rerun_keeps_what_the_operator_filled_in_and_the_production_secrets(tmp_path: Path) -> None:
+    first = run(tmp_path)
+    text = (tmp_path / ".env").read_text()
+    text = text.replace("PROD_SMTP_HOST=\n", "PROD_SMTP_HOST=smtp.example.test\n").replace(
+        "PROD_SMTP_USER=\n", "PROD_SMTP_USER=mailer\n"
+    )
+    (tmp_path / ".env").write_text(text)
+
+    second = run(tmp_path)
+
+    assert second["PROD_SMTP_HOST"] == "smtp.example.test"
+    assert second["PROD_SMTP_USER"] == "mailer"
+    assert second["PROD_SECRET_KEY"] == first["PROD_SECRET_KEY"]
+    assert (tmp_path / ".env").read_text().count("PROD_SMTP_USER=") == 1

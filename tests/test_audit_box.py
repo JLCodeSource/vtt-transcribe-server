@@ -16,6 +16,8 @@ PROBES = [
     ("check_fail2ban", "sudo fail2ban-client status"),
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
+    ("check_prod_smtp", "s/^PROD_SMTP_HOST=//p"),
+    ("check_prod_images", "docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images"),
 ]
 
 
@@ -43,3 +45,17 @@ def test_the_ufw_check_gets_its_own_port_list() -> None:
 def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> None:
     """Edge is reached through Caddy: a message offering http://<ip>:8000 sends the operator to a closed port."""
     assert not re.search(r"http://[^\s\"]*:8000", (AWS_TEST_DIR / name).read_text())
+
+
+@pytest.mark.parametrize(
+    "key", ["PROD_SECRET_KEY", "PROD_SESSION_SECRET", "PROD_ENCRYPTION_KEY", "PROD_POSTGRES_PASSWORD", "PROD_SMTP_PASSWORD"]
+)
+def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
+    assert key in AUDIT_BOX
+
+
+def test_the_modes_check_covers_the_production_files() -> None:
+    stat_line = next(line for line in AUDIT_BOX.splitlines() if line.lstrip().startswith("stat -c '%a %n' .env"))
+
+    for name in (".release.env", "compose.prod.yml", "update-prod.sh", "prod-release.env"):
+        assert name in stat_line.split(), name

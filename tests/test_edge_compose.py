@@ -46,7 +46,7 @@ def test_the_proxy_address_sits_in_a_fixed_subnet_shared_with_the_server(stack: 
 
 
 def test_caddy_is_the_https_front_on_the_hosts_80_and_443(stack: dict) -> None:
-    """Edge and (later) production both sit behind this one Caddy, so it owns 80/443 and is always on."""
+    """Edge and production both sit behind this one Caddy, so it owns 80/443 and is always on."""
     caddy = stack["services"]["caddy"]
 
     assert "profiles" not in caddy

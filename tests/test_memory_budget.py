@@ -4,11 +4,12 @@ Numbers come from the 2026-12-01 measurement (bead vtt-prod-sizing, docs/AWS_EDG
 """
 
 import re
+from pathlib import Path
 
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, EDGE_COMPOSE
+from tests import AWS_TEST_DIR, EDGE_COMPOSE, PROD_COMPOSE
 
 BUDGET = AWS_TEST_DIR / "memory-budget.yml"
 
@@ -24,11 +25,12 @@ def _megabytes(limit: str) -> int:
     return int(match[1])
 
 
-def test_every_edge_container_is_capped_at_its_budgeted_size(budget: dict) -> None:
-    services = yaml.safe_load(EDGE_COMPOSE.read_text())["services"]
+@pytest.mark.parametrize(("compose", "prefix"), [(EDGE_COMPOSE, "edge"), (PROD_COMPOSE, "prod")])
+def test_every_container_is_capped_at_its_budgeted_size(budget: dict, compose: Path, prefix: str) -> None:
+    services = yaml.safe_load(compose.read_text())["services"]
 
     for name, service in services.items():
-        assert _megabytes(service["mem_limit"]) == budget["limits_mb"].get(f"edge-{name}"), name
+        assert _megabytes(service["mem_limit"]) == budget["limits_mb"].get(f"{prefix}-{name}"), name
 
 
 def test_production_server_may_hold_the_peak_of_a_ten_minute_local_job(budget: dict) -> None:

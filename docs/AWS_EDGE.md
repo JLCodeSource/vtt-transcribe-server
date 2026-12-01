@@ -13,9 +13,12 @@ Everything is in `deploy/aws-test/`:
 | File | What it does |
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
-| `Caddyfile` | Caddy's sites: edge proxied to the server, the production hostname a placeholder, `www` redirected (see "DNS and certificates"). |
-| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
-| `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
+| `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"). |
+| `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
+| `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
+| `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
+| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
+| `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, then run `update-prod.sh`. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
@@ -35,7 +38,7 @@ The box's address is `tofu output public_ip` (an Elastic IP, so it survives rest
 | What | URL | Notes |
 | --- | --- | --- |
 | Server (API + UI), HTTPS | `https://edge.vtt-transcribe.co.uk` | Once DNS and certificates are in (below). |
-| Production hostname | `https://vtt-transcribe.co.uk` | A 503 "coming soon" placeholder until `vtt-prod-stack`; `www` redirects to it. |
+| Production hostname | `https://vtt-transcribe.co.uk` | The production stack (see "Production"); 502 until it is configured and running. `www` redirects to it. |
 | Server health | `https://edge.vtt-transcribe.co.uk/health` | `GET /health` reports `version`, `core_version` and `build.server_sha` / `build.core_sha`. |
 | Server, debug | `http://localhost:8000` through an ssh tunnel | See "Debugging through an ssh tunnel". |
 | Mailpit (every email the server sends) | `http://127.0.0.1:8025` **on the box** | Loopback only: `ssh -L 8025:127.0.0.1:8025 ubuntu@<ip>`, then open `http://localhost:8025`. |
@@ -68,7 +71,7 @@ config or the state. Don't print or copy that file.
    `FRONTEND_URL` and `VTT_PUBLIC_URL` at `https://edge.vtt-transcribe.co.uk` (see "First deploy / refresh") and
    starts Caddy. It orders a certificate for each of the three names (the SG already lets 80/443 in from anywhere).
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
-   answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 503 and
+   answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
 4. Run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH).
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
@@ -282,6 +285,63 @@ re-runs there). It is idempotent and the only way these are set (never by hand).
 | Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
 | Docker logs | `/etc/docker/daemon.json`: `json-file`, 10 MB x 3 files per container. Docker restarts once, when the file changes; the setting reaches existing containers when they are recreated. |
 
+## Production
+
+The production stack runs **beside** edge on the same box, from `deploy/aws-test/`: its own compose project (`vtt-prod`,
+`compose.prod.yml`), its own volumes (`vtt-prod_pgdata`, `_data`, `_models`, `_jobs`, `_uploads`), its own generated secrets
+and a pinned **release** image, not `edge`. `https://vtt-transcribe.co.uk` goes to it through the same Caddy; `www`
+redirects there. Edge and its data are untouched.
+
+- **PostgreSQL, not SQLite.** The server supports it (asyncpg is a dependency, and the main `docker-compose.yml` runs the
+  same URL), it keeps the data off the application volume, and it is what the backup bead (`vtt-o7j`) dumps. It sits on the
+  stack's default network, publishes no port, and is capped at 192m (`memory-budget.yml`).
+- **Image:** `ghcr.io/jlcodesource/vtt-transcribe-server:<version>-local` (the `-local` variant carries the transcription
+  model; model `base`, server capped at 1100m). The tag is `VTT_SERVER_TAG` in `prod-release.env`, the only place it is written.
+- **Secrets and mail:** `make-env.sh` generates `PROD_SECRET_KEY`, `PROD_SESSION_SECRET`, `PROD_ENCRYPTION_KEY` and
+  `PROD_POSTGRES_PASSWORD` in the box's `.env`, different from edge's, and adds empty placeholders `PROD_SMTP_HOST`,
+  `PROD_SMTP_USER`, `PROD_SMTP_PASSWORD`, `PROD_SMTP_FROM` (port 587 and STARTTLS preset). The container gets only these `PROD_*`
+  values (no `env_file`), never edge's secrets or Mailpit.
+- **Network:** Caddy has a second fixed address (`172.31.41.10` on the `prod` network, subnet `172.31.41.0/24`); the
+  production server is the only other member, under the alias `prod-server`, and its `FORWARDED_ALLOW_IPS` is exactly that
+  address. Edge's server is not on this network, so it cannot reach production's.
+- **Not started until configured.** `update-prod.sh` prints `SKIP production: set in .env: ...` (and exits 0) while
+  `PROD_SMTP_HOST` or `PROD_SMTP_FROM` is empty, so Caddy answers 502 for the apex and nothing runs on made-up mail settings.
+
+### First time (you run these)
+
+1. `deploy/aws-test/deploy.sh <ip>` as for edge (see "First deploy / refresh"). It ships the production files and adds the
+   `PROD_*` lines to the box's `.env`. Production is skipped, as above.
+2. On the box, fill in real SMTP in `~/vtt-edge/.env` (`PROD_SMTP_HOST`, `PROD_SMTP_FROM`, and `PROD_SMTP_USER` /
+   `PROD_SMTP_PASSWORD` if the relay needs a login). Nothing in the repo holds them.
+3. `cd ~/vtt-edge && ./update.sh` (or wait up to 5 minutes for the timer). It pulls the pinned release, creates the volumes
+   (handing them to the server's user), and starts the database and server, waiting for their health checks.
+4. Check: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env ps`,
+   `curl -s https://vtt-transcribe.co.uk/health` (`version` is the pinned release), then `deploy/aws-test/audit.sh <ip>`.
+
+### Upgrading and rolling back
+
+**Upgrade** = a PR that changes the one line in `deploy/aws-test/prod-release.env` (for example to `0.3.0-local`), merged to
+`main`. **Rollback** = revert that PR. Either way the box applies it with no manual step: every 5 minutes `update.sh`
+runs `update-prod.sh`, which
+
+1. fetches that one line from `main` (`raw.githubusercontent.com`) and accepts only `<version>-local`: a bad or hostile file
+   can name nothing but a release of our own image, because the repository part is fixed in `compose.prod.yml`;
+2. pulls the image **before** replacing anything, so a missing or broken tag leaves the running production untouched
+   (the run fails, the unit shows it in `journalctl -u vtt-edge-update.service`);
+3. records it in `.release.env` and runs `up -d --wait` for `db` and `server`.
+
+If GitHub cannot be reached, the last applied tag keeps running. Why this mechanism: the box needs no git checkout, no
+credentials and no new daemon, the trust is the same as for edge (what is merged to `main` is applied), and a PR on one
+line is the review and the audit trail. A release tag is not strictly immutable on GHCR; for that, pin a digest by hand
+(`@sha256:...` is accepted by the audit but not by the updater).
+
+**Data and upgrades.** A release that migrates the database changes it forward; a rollback of the image does **not** roll
+the data back. Until backups with a tested restore exist (`vtt-o7j`), treat an upgrade that includes a schema change as
+one-way, and take a dump first: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env exec db pg_dump -U vtt vtt > backup.sql`.
+
+**Stop production** without touching edge: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env down`
+(add `-v` to delete its data). The poller starts it again within 5 minutes: to keep it down, also empty `PROD_SMTP_HOST`.
+
 ## Security audit
 
 ```bash
@@ -302,13 +362,15 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `listeners` (box) | Beyond loopback, only the documented ports listen, so Mailpit's UI is on `127.0.0.1` only; and 80 and 443 **do** listen (a stopped Caddy fails). |
 | `containers` (box) | No running container is privileged, on the host network or PID namespace, given extra capabilities, or mounts the Docker socket. |
 | `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit or Caddy. The poller (`update.sh`) pulls `server` only. |
-| `modes` (box) | `.env` and `authorized_keys` are 600, `~/.ssh` is 700, every certificate private key (`*.key`) in the `caddy_data` volume is 600, nothing in the stack, the `Caddyfile` or that volume is world-writable. |
-| `secrets` (box) | No `.env` secret value appears in a running image's config or history. |
+| `modes` (box) | `.env`, `.release.env` and `authorized_keys` are 600, `~/.ssh` is 700, every certificate private key (`*.key`) in the `caddy_data` volume is 600, nothing in the stack, the `Caddyfile` or that volume is world-writable. |
+| `secrets` (box) | No `.env` secret value (edge's or `PROD_*`) appears in a running image's config or history. |
 | `ufw` (box) | `ufw` is active, denies incoming by default, SSH (22) is rate limited, and only 22, 80 and 443 have rules (`AUDIT_UFW_PORTS`; none for 8000: Docker bypasses ufw, so the security group and the `listeners` check are what close it). |
 | `updates` (box) | `unattended-upgrades` is installed, the daily list refresh and upgrade are on, and `apt-daily-upgrade.timer` is active. |
 | `fail2ban` (box) | `fail2ban` is running the `sshd` jail. |
 | `swap` (box) | At least 2 GB of swap is active. |
 | `docker-logs` (box) | `/etc/docker/daemon.json` sets `json-file` with `max-size` and `max-file`. |
+| `prod-images` (box) | The images production would run: the server is `<version>-local` (or a digest), never `edge`, `latest` or the lean image; the database is the pinned `postgres:16.9-alpine`. |
+| `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
 
@@ -319,8 +381,8 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 - `vtt-edge-close-ports` closed 8000: the default `AUDIT_ALLOWED_PORTS` is `22 80 443` (also the ufw list), so an open
   port 8000 fails `ports` and a listener on 8000 beyond loopback fails `listeners`. The server's loopback-only
   `127.0.0.1:8000` is ignored by `listeners` on purpose. `banner` reads the public page and `http-redirect` checks that
-  port 80 only redirects. `banner` fails until the 'test data only' text is in the UI's HTML.
-- Production runs real SMTP: its `.env` must not point `SMTP_HOST` at Mailpit (add a check once that stack exists).
+  port 80 only redirects.
+- Production (`vtt-prod-stack`) is covered too: see "Production" below for `prod-images` and `prod-smtp`.
 
 ## What fits in 2 GB
 
@@ -338,12 +400,13 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
 | After the job | the container still held ~620 MiB (restarting the server gives it back) |
 | Not measured | models other than `base`, files over 10 minutes, two jobs at once |
 
-**The budget** (each `mem_limit` is a ceiling, not a reservation; limits total 1900 MB plus ~550 MB for the OS, so up to
+**The budget** (each `mem_limit` is a ceiling, not a reservation; limits total 2092 MB plus ~550 MB for the OS, so up to
 ~550 MB can sit in swap and nothing reaches the host's OOM killer):
 
 | Container | `mem_limit` | Why |
 | --- | --- | --- |
 | production server | 1100m | holds the 1067 MiB peak of a 10-minute local job (model `base`) |
+| production PostgreSQL | 192m | idles at a few tens of MB; the cap leaves room for queries |
 | edge server | 600m (was 1500m) | edge idles at ~100 MB; the model is `tiny` since edge is test data |
 | Caddy (HTTPS front) | 100m | |
 | Mailpit (edge only) | 100m | |
@@ -371,5 +434,6 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
 ## Tear down
 
 - **Edge only** (keeps the box and its data): `ssh ubuntu@<ip> 'cd vtt-edge && sudo systemctl disable --now vtt-edge-update.timer && docker compose down'`.
-  Add `-v` to `docker compose down` to delete the edge volumes too.
+  Add `-v` to `docker compose down` to delete the edge volumes too. The timer also applies production's release, so disabling
+  it stops production upgrades (production keeps running).
 - **Everything** (box, Elastic IP, security group, budget): `deploy/aws-test/tofu/tofu.sh destroy`. This deletes all data on the box.

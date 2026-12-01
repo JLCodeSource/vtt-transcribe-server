@@ -7,27 +7,32 @@ cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 sudo sshd -T | check_sshd
 ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS" "80 443" # Caddy must be up
 
-# Containers: every running one on the host, edge or (later) production.
+# Containers: every running one on the host, edge or production.
 # shellcheck disable=SC2046
 docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}} pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' | check_containers
 
 # Images the update timer could pull: what compose runs, plus a SERVER_IMAGE override in .env (the rollback pin).
 { docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
 
+# Production: pinned release and database images, and real SMTP (never the Mailpit sink edge uses).
+docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
+sed -n 's/^PROD_SMTP_HOST=//p' .env | check_prod_smtp
+
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)
 {
-  stat -c '%a %n' .env compose.yml Caddyfile update.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
+  stat -c '%a %n' .env .release.env compose.yml compose.prod.yml prod-release.env Caddyfile update.sh update-prod.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
   sudo stat -c '%a %n' "$caddy_data"
   sudo find "$caddy_data" -name '*.key' -exec stat -c '%a %n' {} +
 } | check_modes
 
 # Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
+secret_keys="SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD"
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
-  for key in SECRET_KEY SESSION_SECRET ENCRYPTION_KEY; do
-    value=$(sed -n "s/^$key=//p" .env)
+  for key in $secret_keys; do
+    value=$(sed -n "s/^$key=//p" .env | tail -1) # the last line wins, as for compose
     [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
   done
 done
