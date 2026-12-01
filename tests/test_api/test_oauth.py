@@ -233,6 +233,8 @@ class TestOAuthCallback:
 
         with (
             patch("vtt_server.routes.oauth.oauth") as mock_oauth,
+            # A subject with no email is looked up by subject first; here that finds no account
+            patch("vtt_server.routes.oauth.get_or_create_oauth_user", return_value=None),
             patch.dict("os.environ", {"FRONTEND_URL": "http://localhost:3000"}, clear=False),
         ):
             mock_oauth.create_client.return_value = mock_oauth_client
@@ -307,7 +309,7 @@ class TestOAuthCallback:
             assert "#token=" in response.headers["location"]
 
     def test_callback_github_api_failure(self, client, mock_oauth_client):
-        """Should handle GitHub API failures gracefully."""
+        """A GitHub API failure gives no identity at all, so it is a failed sign-in rather than a missing email."""
         mock_oauth_client.authorize_access_token = AsyncMock(return_value={"access_token": "test-token"})
 
         # Mock GitHub API returning error status
@@ -322,7 +324,7 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             response = client.get("/oauth/callback/github", follow_redirects=False)
             assert response.status_code == 307
-            assert "error=no_email" in response.headers["location"]
+            assert "error=oauth_failed" in response.headers["location"]
 
     def test_callback_existing_oauth_user_logs_in(self, client, mock_oauth_client, mock_user_factory):
         """Should log in existing OAuth user."""
