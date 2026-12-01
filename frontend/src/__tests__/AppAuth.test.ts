@@ -242,3 +242,34 @@ describe('App with Auth Integration', () => {
     });
   });
 });
+
+describe('Privacy notice links', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('opens the privacy notice from the sign-in page and returns', async () => {
+    fetchMock.mockResolvedValue(noProviders);
+    render(App);
+
+    await fireEvent.click(screen.getByRole('button', { name: /privacy notice/i }));
+    expect(screen.getByRole('heading', { name: /privacy notice/i })).toBeTruthy();
+
+    await fireEvent.click(screen.getByRole('button', { name: /back/i }));
+    expect(screen.getByRole('heading', { name: /sign in/i })).toBeTruthy();
+  });
+
+  it('links the privacy notice from the footer when signed in', async () => {
+    localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('username', 'alice');
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ is_superuser: false, must_change_password: false, providers: [] }),
+    });
+    render(App);
+
+    await fireEvent.click(await screen.findByRole('button', { name: /privacy notice/i }));
+    expect(await screen.findByRole('heading', { name: /privacy notice/i })).toBeTruthy();
+  });
+});
