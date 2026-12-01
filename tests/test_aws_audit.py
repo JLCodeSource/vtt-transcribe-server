@@ -7,6 +7,8 @@ status is 0 for a pass and 1 for a fail. The probes themselves (nc, ssh, docker)
 import subprocess
 from pathlib import Path
 
+import pytest
+
 LIB = Path(__file__).parent.parent / "deploy" / "aws-test" / "audit-lib.sh"
 ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
 
@@ -145,11 +147,16 @@ def test_containers_fail_when_the_docker_socket_is_mounted() -> None:
     assert "docker.sock" in out
 
 
-def test_containers_fail_on_host_network_host_pid_or_added_capabilities() -> None:
-    for bad in ("net=host", "pid=host", "capadd=[SYS_ADMIN]"):
-        key = bad.split("=")[0]
-        replaced = CONTAINER_OK.replace({"net": "net=vtt-edge_default", "pid": "pid=", "capadd": "capadd=[]"}[key], bad, 1)
-        status, out = check("check_containers", replaced)
+@pytest.mark.parametrize(
+    ("good", "bad", "reported"),
+    [
+        ("net=vtt-edge_default", "net=host", "net=host"),
+        ("pid=", "pid=host", "pid=host"),
+        ("capadd=[]", "capadd=[SYS_ADMIN]", "capadd=[SYS_ADMIN]"),
+    ],
+)
+def test_containers_fail_on_host_network_host_pid_or_added_capabilities(good: str, bad: str, reported: str) -> None:
+    status, out = check("check_containers", CONTAINER_OK.replace(good, bad, 1))
 
-        assert status == 1, bad
-        assert key in out
+    assert status == 1
+    assert reported in out
