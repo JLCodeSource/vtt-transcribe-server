@@ -41,20 +41,26 @@ def run(folder: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str
     )
 
 
+def docker_args(folder: Path) -> list[str]:
+    """The arguments the fake docker received, or [] if tofu.sh never reached it."""
+    recorded = folder.parent / "docker-args"
+    return recorded.read_text().split() if recorded.exists() else []
+
+
 @pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
 def test_refuses_state_changing_commands_without_state(tofu_dir: Path, command: str) -> None:
     result = run(tofu_dir, command)
 
     assert result.returncode != 0
     assert "vtt-prod-tofu-state" in result.stderr
-    assert not (tofu_dir.parent / "docker-args").exists()
+    assert docker_args(tofu_dir) == []
 
 
 def test_new_box_overrides_the_guard(tofu_dir: Path) -> None:
     result = run(tofu_dir, "plan", NEW_BOX="1")
 
     assert result.returncode == 0
-    assert (tofu_dir.parent / "docker-args").read_text().split()[-1] == "plan"
+    assert docker_args(tofu_dir)[-1] == "plan"
 
 
 def test_runs_when_state_is_present(tofu_dir: Path) -> None:
@@ -86,7 +92,7 @@ def test_runs_when_an_s3_backend_is_configured(tofu_dir: Path, command: str) -> 
     result = run(tofu_dir, command)
 
     assert result.returncode == 0
-    assert (tofu_dir.parent / "docker-args").read_text().split()[-1] == command
+    assert docker_args(tofu_dir)[-1] == command
 
 
 def test_a_local_backend_marker_is_not_remote_state(tofu_dir: Path) -> None:
@@ -95,7 +101,7 @@ def test_a_local_backend_marker_is_not_remote_state(tofu_dir: Path) -> None:
     result = run(tofu_dir, "apply")
 
     assert result.returncode != 0
-    assert not (tofu_dir.parent / "docker-args").exists()
+    assert docker_args(tofu_dir) == []
 
 
 def test_an_empty_backend_marker_is_not_remote_state(tofu_dir: Path) -> None:
