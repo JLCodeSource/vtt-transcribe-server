@@ -70,6 +70,11 @@
       'This email is already registered with a different login method. Please use your original login method.',
   };
 
+  function clearStoredSession() {
+    localStorage.removeItem('access_token');
+    localStorage.removeItem('username');
+  }
+
   // Restore and validate session from localStorage on mount
   onMount(() => {
     (async () => {
@@ -140,8 +145,7 @@
 
         if (!response.ok) {
           // Token is invalid or expired; clear stored credentials
-          localStorage.removeItem('access_token');
-          localStorage.removeItem('username');
+          clearStoredSession();
           return;
         }
 
@@ -151,8 +155,7 @@
         isAuthenticated = true;
       } catch {
         // On network or other errors, clear potentially stale credentials
-        localStorage.removeItem('access_token');
-        localStorage.removeItem('username');
+        clearStoredSession();
       }
     })();
   });
@@ -275,8 +278,7 @@
     isAdmin = false;
     mustChangePassword = false;
     currentPage = 'home';
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('username');
+    clearStoredSession();
     currentJob = null;
     transcript = [];
   }
