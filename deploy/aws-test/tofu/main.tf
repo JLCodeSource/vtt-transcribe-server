@@ -86,6 +86,21 @@ resource "aws_security_group" "vtt" {
     protocol    = "tcp"
     cidr_blocks = [var.ssh_cidr]
   }
+  # Edge stack (docs/AWS_EDGE.md). Temporary: removed again once Caddy/HTTPS lands (vtt-c7f).
+  ingress {
+    description = "edge server"
+    from_port   = 8000
+    to_port     = 8000
+    protocol    = "tcp"
+    cidr_blocks = [var.ssh_cidr]
+  }
+  ingress {
+    description = "edge web"
+    from_port   = 8080
+    to_port     = 8080
+    protocol    = "tcp"
+    cidr_blocks = [var.ssh_cidr]
+  }
   ingress {
     description = "http"
     from_port   = 80
