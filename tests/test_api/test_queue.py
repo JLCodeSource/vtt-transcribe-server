@@ -584,6 +584,21 @@ def test_storage_cap_refuses_a_submit_that_would_pass_it_and_allows_exactly_the_
         submit(client, bob)  # the cap is per user
 
 
+def test_storage_cap_message_names_usage_and_cap_in_mb(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mib = 1024 * 1024
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", str(10 * mib))
+    tx.jobs["big"] = make_job("big", user_id=1, status="completed", file_size=10 * mib)
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        refused = client.post(
+            "/api/transcribe",
+            headers=login(client, "alice"),
+            files={"file": ("a.mp3", b"audio", "audio/mpeg")},
+            data={"engine": "local"},
+        )
+    assert refused.status_code == 413
+    assert "10 MB of 10 MB" in refused.json()["detail"]
+
+
 def test_storage_cap_is_off_when_unset(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
     alice = login(client, "alice")
