@@ -136,7 +136,7 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
 
-    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106
+    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
 
 
 @router.get("/me", response_model=UserResponse)
@@ -178,4 +178,4 @@ async def change_password(
     current_user.must_change_password = False
     db.add(current_user)
     await db.commit()
-    return Token(access_token=issue_token(current_user), token_type="bearer")  # noqa: S106
+    return Token(access_token=issue_token(current_user), token_type="bearer")  # noqa: S106 -- "bearer" is the OAuth token type, not a password

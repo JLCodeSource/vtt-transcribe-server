@@ -13,7 +13,7 @@
 # Diarization is sherpa-onnx (CPU, ~46 MB models fetched on first use, no torch, no token).
 
 # Build stage: resolve and install dependencies into /opt/venv
-FROM python:3.12-slim AS builder
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS builder
 
 WORKDIR /app
 
@@ -46,7 +46,7 @@ RUN if [ -n "${CORE_REF}" ]; then \
     fi
 
 # Runtime stage: minimal image with only runtime dependencies
-FROM python:3.12-slim AS base
+FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016 AS base
 
 # Configurable UID for non-root user (default 1000 for typical Linux desktops)
 ARG USER_UID=1000
@@ -100,7 +100,7 @@ CMD ["uvicorn", "vtt_server.app:app", "--host", "0.0.0.0", "--port", "8000", "--
 # ============================================================================
 # Frontend build (only used by the api-ui target)
 # ============================================================================
-FROM node:26-alpine AS web-builder
+FROM node:26-alpine@sha256:0b8e30cad39525bc7475b098af04fae90f37a981945a51bc129288087ec9129f AS web-builder
 WORKDIR /web
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci

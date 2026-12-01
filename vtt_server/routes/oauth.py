@@ -63,7 +63,7 @@ if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
         client_secret=os.getenv("GITHUB_CLIENT_SECRET"),
         authorize_url="https://github.com/login/oauth/authorize",
         authorize_params=None,
-        access_token_url="https://github.com/login/oauth/access_token",  # noqa: S106
+        access_token_url="https://github.com/login/oauth/access_token",  # noqa: S106 -- URL, not a secret
         access_token_params=None,
         client_kwargs={"scope": "user:email"},
     )

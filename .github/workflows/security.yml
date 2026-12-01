@@ -1,0 +1,70 @@
+name: Security
+
+# Runs on every PR (deliberately not path-filtered) so a dependency or workflow change can't skip it.
+# Tools are pinned: Python tools in uv.lock, frontend audit via the lockfile, gitleaks by version + sha256.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  schedule:
+    - cron: '17 5 * * 1'   # weekly, so new advisories surface even when nobody is pushing
+
+jobs:
+  scans:
+    name: Security scans
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+    steps:
+      - name: Checkout (full history for the secret scan)
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: '3.12'
+
+      - name: Set up Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Install dev tools (pinned in uv.lock)
+        run: uv sync --frozen --only-group dev
+
+      - name: Python dependency audit (pip-audit)
+        run: uv run --frozen --no-sync pip-audit --skip-editable
+
+      - name: Frontend dependency audit (npm audit)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+      - name: Static security rules (ruff S / bandit)
+        run: uv run --frozen --no-sync ruff check --select S --ignore S101 .
+
+      - name: Workflow lint (actionlint)
+        run: uv run --frozen --no-sync actionlint -shellcheck "$(uv run --frozen --no-sync which shellcheck)"
+
+      - name: Secret scan of git history (gitleaks)
+        run: |
+          curl -sSfL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gitleaks.tar.gz" | sha256sum --check --strict
+          mkdir "$RUNNER_TEMP/gitleaks"
+          tar -xzf gitleaks.tar.gz -C "$RUNNER_TEMP/gitleaks" gitleaks
+          "$RUNNER_TEMP/gitleaks/gitleaks" git --redact --no-banner --verbose .
