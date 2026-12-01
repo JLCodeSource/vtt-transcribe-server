@@ -107,12 +107,15 @@ MAX_FILE_SIZE = _configured_max_upload()
 UPLOAD_CHUNK = 1024 * 1024
 
 
+def _size_label(size: int) -> str:
+    return f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{size // (1024 * 1024)} MB"
+
+
 def _too_large(size_so_far: int) -> HTTPException:
     limit = MAX_FILE_SIZE
-    shown = f"{limit / 1024**3:.1f} GB" if limit >= 1024**3 else f"{limit // (1024 * 1024)} MB"
     return HTTPException(
         status_code=413,
-        detail=f"File too large (over {size_so_far} bytes). Maximum size: {limit} bytes ({shown})",
+        detail=f"File too large (over {size_so_far} bytes). Maximum size: {limit} bytes ({_size_label(limit)})",
     )
 
 
