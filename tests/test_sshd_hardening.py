@@ -1,8 +1,6 @@
 """The box's sshd hardening drop-in (deploy/aws-test/sshd-hardening.conf) and its installation by deploy.sh."""
 
-from pathlib import Path
-
-FOLDER = Path(__file__).parent.parent / "deploy" / "aws-test"
+from tests import AWS_TEST as FOLDER
 
 
 def deploy_script() -> str:

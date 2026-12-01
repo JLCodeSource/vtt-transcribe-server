@@ -11,7 +11,9 @@ from pathlib import Path
 
 import pytest
 
-SCRIPT = Path(__file__).parent.parent / "deploy" / "aws-test" / "tofu" / "tofu.sh"
+from tests import AWS_TEST
+
+SCRIPT = AWS_TEST / "tofu" / "tofu.sh"
 
 
 @pytest.fixture

@@ -5,7 +5,9 @@ import os
 import subprocess
 from pathlib import Path
 
-SCRIPT = Path(__file__).parent.parent / "deploy" / "aws-test" / "make-env.sh"
+from tests import AWS_TEST
+
+SCRIPT = AWS_TEST / "make-env.sh"
 
 
 def run(directory: Path, host: str = "203.0.113.7") -> dict[str, str]:
