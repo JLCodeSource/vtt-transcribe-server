@@ -1,4 +1,4 @@
-"""The Caddyfile: edge is proxied to the server, production is a placeholder until its stack exists, HTTPS everywhere."""
+"""The Caddyfile: edge is proxied to the server, production is proxied to its own server, HTTPS everywhere."""
 
 import re
 
@@ -22,9 +22,10 @@ def test_edge_is_proxied_to_the_server_container(sites: dict[str, str]) -> None:
     assert "reverse_proxy server:8000" in sites[f"edge.{DOMAIN}"]
 
 
-def test_production_is_a_503_placeholder_until_its_stack_exists(sites: dict[str, str]) -> None:
-    assert re.search(r"respond .*503", sites[DOMAIN])
-    assert "reverse_proxy" not in sites[DOMAIN]
+def test_production_is_proxied_to_the_prod_server_on_its_own_network(sites: dict[str, str]) -> None:
+    """The apex used to answer a 503 'coming soon'; now it reaches the release server (alias prod-server, compose.prod.yml)."""
+    assert "reverse_proxy prod-server:8000" in sites[DOMAIN]
+    assert "503" not in sites[DOMAIN]
 
 
 def test_www_redirects_permanently_to_the_apex(sites: dict[str, str]) -> None:
