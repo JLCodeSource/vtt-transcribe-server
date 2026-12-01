@@ -36,3 +36,9 @@ def test_the_ufw_check_gets_its_own_port_list() -> None:
     """The ufw check reads its own list, so a change to the exposure list cannot silently loosen the firewall check."""
     assert 'check_ufw "$AUDIT_UFW_PORTS"' in AUDIT_BOX
     assert ': "${AUDIT_UFW_PORTS:=22 80 443}"' in (AWS_TEST_DIR / "audit-lib.sh").read_text()
+
+
+@pytest.mark.parametrize("name", ["deploy.sh", "update.sh"])
+def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> None:
+    """Edge is reached through Caddy: a message offering http://<ip>:8000 sends the operator to a closed port."""
+    assert ":8000" not in (AWS_TEST_DIR / name).read_text()
