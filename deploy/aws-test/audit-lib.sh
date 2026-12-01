@@ -3,9 +3,9 @@
 # prints one "PASS|FAIL <id> <detail>" line; the exit status is 0 for a pass, 1 for a fail.
 
 # What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
-: "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
+: "${AUDIT_ALLOWED_PORTS:=22 80 443}" # edge (8000) is reachable only through Caddy: a listener or open port there fails
 : "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21 caddy:2.8.4-alpine}" # keep in step with compose.yml (tests check)
-: "${AUDIT_UFW_PORTS:=22 80 443}" # the host firewall has no 8000 rule: Docker bypasses ufw, the security group gates it
+: "${AUDIT_UFW_PORTS:=22 80 443}" # the same list; kept apart so a ufw rule for any other port still fails on its own
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
 verdict() {
@@ -146,8 +146,8 @@ check_fail2ban() {
 
 # check_ufw "<documented ports>": stdin is `ufw status verbose`. The host firewall must be active and deny incoming by
 # default, rate-limit SSH (22 LIMIT, from anywhere: the AWS security group is the only IP allow-list) and have rules for
-# no other ports than the documented ones. Docker publishes ports around ufw, so there is no 8000 rule here: the
-# security group gates it, and check_listeners covers what is actually exposed.
+# no other ports than the documented ones. Docker publishes ports around ufw, so ufw never sees the published ones:
+# the security group gates those, and check_listeners covers what is actually exposed.
 check_ufw() {
   rules=$(cat)
   bad=""

@@ -2,9 +2,9 @@
 # Exposure audit for the AWS box. Run from your laptop; safe to re-run (read-only: it changes nothing).
 #   deploy/aws-test/audit.sh <box-ip-or-host> [ssh-key]
 # Prints PASS/FAIL per check and exits 1 if any failed. See docs/AWS_EDGE.md ("Security audit") for the check list.
-# Run it from an allow-listed address: the port scan then sees 22 and 8000 as well as 80/443. From elsewhere only
-# 80/443 should answer.
-# Overrides: AUDIT_ALLOWED_PORTS (default "22 80 443 8000"), AUDIT_UFW_PORTS (default "22 80 443"), AUDIT_PINNED_IMAGES, AUDIT_SCAN_PORTS (extra ports to probe).
+# Run it from an allow-listed address: the port scan then sees 22 as well as 80/443. From elsewhere only 80/443 should
+# answer. Edge is reachable only through Caddy: 8000 (and 8080) must be closed.
+# Overrides: AUDIT_ALLOWED_PORTS (default "22 80 443"), AUDIT_UFW_PORTS (default "22 80 443"), AUDIT_PINNED_IMAGES, AUDIT_SCAN_PORTS (extra ports to probe).
 set -u
 HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
