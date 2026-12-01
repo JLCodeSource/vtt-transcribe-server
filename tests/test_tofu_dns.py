@@ -4,9 +4,8 @@ import re
 
 from tests import TOFU_DIR
 
-TOFU = TOFU_DIR
-MAIN = (TOFU / "main.tf").read_text()
-LOCK = (TOFU / ".terraform.lock.hcl").read_text()
+MAIN = (TOFU_DIR / "main.tf").read_text()
+LOCK = (TOFU_DIR / ".terraform.lock.hcl").read_text()
 DOMAIN = "vtt-transcribe.co.uk"
 
 
