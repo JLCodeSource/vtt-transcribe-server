@@ -1,5 +1,6 @@
 """deploy/aws-test/audit-box.sh wires every hardening check of audit-lib.sh to the probe that feeds it on the box."""
 
+import re
 import subprocess
 
 import pytest
@@ -41,4 +42,4 @@ def test_the_ufw_check_gets_its_own_port_list() -> None:
 @pytest.mark.parametrize("name", ["deploy.sh", "update.sh"])
 def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> None:
     """Edge is reached through Caddy: a message offering http://<ip>:8000 sends the operator to a closed port."""
-    assert ":8000" not in (AWS_TEST_DIR / name).read_text()
+    assert not re.search(r"http://[^\s\"]*:8000", (AWS_TEST_DIR / name).read_text())
