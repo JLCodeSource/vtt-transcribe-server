@@ -17,7 +17,7 @@ def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
     """Run one library function with stdin; return (exit status, stdout)."""
     quoted = " ".join(f"'{a}'" for a in args)
     result = subprocess.run(
-        ["sh", "-c", f". '{LIB}'; {function} {quoted}"], input=stdin, capture_output=True, text=True, check=False
+        ["/bin/sh", "-c", f". '{LIB}'; {function} {quoted}"], input=stdin, capture_output=True, text=True, check=False
     )
     return result.returncode, result.stdout
 
