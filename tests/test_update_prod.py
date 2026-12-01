@@ -183,3 +183,15 @@ def test_the_poller_runs_the_production_update_after_edge_and_fails_if_it_fails(
     assert "./update-prod.sh" in update
     assert update.index("./update-prod.sh") > update.index("up -d")
     assert stat.S_IMODE(SCRIPT.stat().st_mode) & 0o100
+
+
+def test_deploy_ships_the_production_files_and_makes_the_updater_executable() -> None:
+    """deploy.sh copies STACK_FILES to the box: production's compose, updater and shipped pin must be among them."""
+    deploy = (AWS_TEST_DIR / "deploy.sh").read_text()
+    stack_files = re.search(r'^STACK_FILES="([^"]*)"', deploy, flags=re.MULTILINE)
+
+    assert stack_files
+    for name in ("compose.prod.yml", "update-prod.sh", "prod-release.env"):
+        assert name in stack_files[1].split(), name
+    assert re.search(r"chmod \+x .*update-prod\.sh", deploy)
+
