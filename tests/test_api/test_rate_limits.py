@@ -79,7 +79,9 @@ def test_the_limits_can_be_switched_off(client: TestClient, monkeypatch: pytest.
 
 
 @pytest.mark.parametrize("path", CALLS)
-def test_detect_language_and_translate_share_the_job_budget(client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+def test_detect_language_and_translate_share_the_job_budget(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, path: str
+) -> None:
     monkeypatch.setenv("VTT_JOB_RATE_LIMIT", "2")
     monkeypatch.setenv("VTT_JOB_ADDRESS_RATE_LIMIT", "0")
     alice = login(client, "alice")

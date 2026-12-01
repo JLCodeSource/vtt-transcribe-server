@@ -271,6 +271,8 @@ class TestProxyHeaders:
         assert allowed == f"${{FORWARDED_ALLOW_IPS:-{proxy_ip}}}"
         assert "*" not in allowed
 
-    def test_the_network_has_a_fixed_subnet_holding_the_proxy_address(self, docker_compose_config: dict, proxy_ip: str) -> None:
+    def test_the_network_has_a_fixed_subnet_holding_the_proxy_address(
+        self, docker_compose_config: dict, proxy_ip: str
+    ) -> None:
         subnet = docker_compose_config["networks"]["vtt-network"]["ipam"]["config"][0]["subnet"]
         assert ipaddress.ip_address(proxy_ip) in ipaddress.ip_network(subnet)
