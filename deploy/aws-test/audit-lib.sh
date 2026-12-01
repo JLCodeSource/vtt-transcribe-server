@@ -124,5 +124,9 @@ check_unattended_upgrades() {
   verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
 }
 
-# check_fail2ban: stdin is `fail2ban-client status`. Stub: not implemented yet.
-check_fail2ban() { :; }
+# check_fail2ban: stdin is `fail2ban-client status`; the sshd jail must be listed. A stopped daemon prints nothing.
+check_fail2ban() {
+  jails=$(sed -n 's/.*Jail list:[[:space:]]*//p')
+  verdict fail2ban "$(in_list "$(printf '%s' "$jails" | tr -d ',')" sshd || echo " sshd jail not running (jails: ${jails:-none})")" \
+    "brute-force protection is off:" "fail2ban is running the sshd jail"
+}
