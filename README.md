@@ -229,8 +229,12 @@ Before exposing an instance to the internet:
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
   `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.
 - Changing a password (yourself, or an administrator's reset) signs that account out everywhere: older tokens stop working.
-- The rate limits use the address the server sees. Behind a reverse proxy that is the proxy unless uvicorn is told to trust it
-  (`FORWARDED_ALLOW_IPS`), in which case every user shares one address budget.
+- The rate limits use the client's address. Behind a reverse proxy the server only sees the proxy, so uvicorn must read
+  `X-Forwarded-For` from it: the image runs uvicorn with `--proxy-headers` and trusts the addresses in `FORWARDED_ALLOW_IPS`
+  (default `127.0.0.1`). Set it to your proxy's address only, never `*`: a trusted address can name any client, so anything
+  wider lets users pick their own address and dodge the limits. The proxy must also overwrite or append to `X-Forwarded-For`
+  (Caddy and the bundled nginx do). `docker-compose.yml` fixes the frontend proxy at `172.30.0.10` and trusts only that;
+  if the API port is also published to the internet, those direct clients are seen at their own address and are not trusted.
 - Jobs and uploads are held on the server's disk and in memory; there is no automatic retention yet, so delete jobs you no longer
   need and size the host for the local engines (`engine=local` wants 2 GB or more).
 - Rate limits are per process and in memory, so they reset on restart and are not shared between replicas.
