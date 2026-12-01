@@ -320,3 +320,32 @@ def test_unattended_upgrades_fail_when_the_apt_settings_are_absent() -> None:
 
     assert status == 1
     assert "Unattended-Upgrade" in out
+
+
+F2B_STATUS = """Status
+|- Number of jail:	1
+`- Jail list:	sshd
+"""
+
+
+def test_fail2ban_passes_when_the_sshd_jail_is_running() -> None:
+    status, out = check("check_fail2ban", F2B_STATUS)
+
+    assert status == 0
+    assert out.startswith("PASS fail2ban")
+
+
+def test_fail2ban_fails_when_sshd_is_not_among_the_jails() -> None:
+    status, out = check("check_fail2ban", F2B_STATUS.replace("sshd", "recidive"))
+
+    assert status == 1
+    assert out.startswith("FAIL fail2ban")
+    assert "sshd" in out
+
+
+def test_fail2ban_fails_when_the_daemon_does_not_answer() -> None:
+    """`fail2ban-client status` prints nothing on stdout when the daemon is down."""
+    status, out = check("check_fail2ban", "")
+
+    assert status == 1
+    assert out.startswith("FAIL fail2ban")

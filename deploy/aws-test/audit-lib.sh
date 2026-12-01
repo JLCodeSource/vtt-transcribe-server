@@ -123,3 +123,6 @@ check_unattended_upgrades() {
   has -x 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
   verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
 }
+
+# check_fail2ban: stdin is `fail2ban-client status`. Stub: not implemented yet.
+check_fail2ban() { :; }
