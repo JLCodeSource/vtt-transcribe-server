@@ -349,3 +349,61 @@ def test_fail2ban_fails_when_the_daemon_does_not_answer() -> None:
 
     assert status == 1
     assert out.startswith("FAIL fail2ban")
+
+
+UFW_OK = """Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+22/tcp                     ALLOW IN    203.0.113.4
+8000/tcp                   ALLOW IN    203.0.113.4
+80/tcp                     ALLOW IN    Anywhere
+443/tcp                    ALLOW IN    Anywhere
+80/tcp (v6)                ALLOW IN    Anywhere (v6)
+443/tcp (v6)               ALLOW IN    Anywhere (v6)
+"""
+
+
+def test_ufw_passes_when_deny_by_default_and_only_documented_ports_are_allowed() -> None:
+    status, out = check("check_ufw", UFW_OK, ALLOWED_PORTS)
+
+    assert status == 0
+    assert out.startswith("PASS ufw")
+
+
+def test_ufw_fails_when_inactive() -> None:
+    status, out = check("check_ufw", "Status: inactive\n", ALLOWED_PORTS)
+
+    assert status == 1
+    assert "inactive" in out
+
+
+def test_ufw_fails_when_incoming_is_not_denied_by_default() -> None:
+    status, out = check("check_ufw", UFW_OK.replace("deny (incoming)", "allow (incoming)"), ALLOWED_PORTS)
+
+    assert status == 1
+    assert "default" in out
+
+
+def test_ufw_fails_when_ssh_is_open_to_everyone() -> None:
+    status, out = check("check_ufw", UFW_OK.replace("22/tcp                     ALLOW IN    203.0.113.4", "22/tcp  ALLOW IN  Anywhere"), ALLOWED_PORTS)
+
+    assert status == 1
+    assert "22" in out
+
+
+def test_ufw_fails_when_the_edge_port_is_open_to_everyone() -> None:
+    status, out = check("check_ufw", UFW_OK.replace("8000/tcp                   ALLOW IN    203.0.113.4", "8000/tcp  ALLOW IN  Anywhere"), ALLOWED_PORTS)
+
+    assert status == 1
+    assert "8000" in out
+
+
+def test_ufw_fails_on_a_port_that_is_not_documented() -> None:
+    status, out = check("check_ufw", UFW_OK + "2375/tcp  ALLOW IN  203.0.113.4\n", ALLOWED_PORTS)
+
+    assert status == 1
+    assert "2375" in out

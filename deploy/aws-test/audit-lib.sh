@@ -136,3 +136,6 @@ check_fail2ban() {
   verdict fail2ban "$(in_list "$(printf '%s' "$jails" | tr -d ',')" sshd || echo " sshd jail not running (jails: ${jails:-none})")" \
     "brute-force protection is off:" "fail2ban is running the sshd jail"
 }
+
+# check_ufw "<allowed ports>": stdin is `ufw status verbose`. Stub: not implemented yet.
+check_ufw() { :; }
