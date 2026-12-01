@@ -40,3 +40,17 @@ case "$HOST" in
 esac
 set_value FRONTEND_URL "$PUBLIC_URL"
 set_value VTT_PUBLIC_URL "$PUBLIC_URL"
+
+# Production (compose.prod.yml) has its own secrets, never edge's, generated here like the rest.
+add PROD_SECRET_KEY "$(openssl rand -hex 32)"
+add PROD_SESSION_SECRET "$(openssl rand -hex 32)"
+add PROD_ENCRYPTION_KEY "$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+add PROD_POSTGRES_PASSWORD "$(openssl rand -hex 32)" # hex: safe inside the database URL
+# Real outgoing mail for production: the OPERATOR fills these in on the box (never in the repo). Production does not
+# start until PROD_SMTP_HOST and PROD_SMTP_FROM are set; it never uses the Mailpit sink.
+add PROD_SMTP_HOST ""
+add PROD_SMTP_PORT 587
+add PROD_SMTP_USER ""
+add PROD_SMTP_PASSWORD ""
+add PROD_SMTP_STARTTLS true
+add PROD_SMTP_FROM ""
