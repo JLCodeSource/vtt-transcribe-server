@@ -18,9 +18,9 @@ SCRIPT = AWS_TEST_DIR / "update-prod.sh"
 STUB_DOCKER = """#!/bin/sh
 echo "$*" >> "$LOG"
 case "$*" in
-  "network inspect"*) [ -z "${STUB_NO_NET:-}" ] ;;
-  "volume inspect"*) [ -z "${STUB_FRESH:-}" ] ;;
-  *" pull "*) [ -z "${STUB_PULL_FAIL:-}" ] ;;
+  "network inspect"*) [ -z "${STUB_NO_NET:-}" ]; exit $? ;;
+  "volume inspect"*) [ -z "${STUB_FRESH:-}" ]; exit $? ;;
+  *" pull "*) [ -z "${STUB_PULL_FAIL:-}" ]; exit $? ;;
   *"ps -q"*) echo abc ;;
   *"inspect --format"*) echo "image-in-use sha256:0" ;;
 esac
