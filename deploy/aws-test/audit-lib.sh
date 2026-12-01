@@ -56,10 +56,8 @@ check_sshd() {
 check_listeners() {
   exposed=$(awk '{ n = split($4, p, ":"); a = substr($4, 1, length($4) - length(p[n]) - 1)
                    if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
-  missing=""
-  for port in ${2:-}; do
-    in_list "$(echo $exposed)" "$port" || missing="$missing $port"
-  done
+  # shellcheck disable=SC2086
+  missing=$(not_allowed "$(echo $exposed)" "${2:-}") # the required ports nothing listens on
   problems="$(not_allowed "$1" "$exposed")"
   [ -n "$problems" ] && problems="listening beyond loopback but not documented:$problems"
   [ -n "$missing" ] && problems="$problems${problems:+; }not listening:$missing"
