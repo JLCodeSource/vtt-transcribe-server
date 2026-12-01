@@ -6,7 +6,7 @@ import re
 import pytest
 import yaml
 
-from tests import EDGE_COMPOSE
+from tests import EDGE_COMPOSE, PROD_COMPOSE
 
 
 @pytest.fixture
@@ -81,3 +81,10 @@ def test_the_edge_server_is_capped_so_it_leaves_room_for_production_on_2_gb(stac
 
     assert server["mem_limit"] == "600m"
     assert server["environment"]["VTT_LOCAL_MODEL"] == "tiny"  # test data: the cheapest model is enough on edge
+
+
+def test_production_publishes_no_host_port() -> None:
+    """Characterisation: the production stack is reached only through Caddy (its `prod` network), like edge."""
+    stack = yaml.safe_load(PROD_COMPOSE.read_text())
+
+    assert all("ports" not in service for service in stack["services"].values())
