@@ -16,6 +16,7 @@ from vtt_server import jobqueue
 from vtt_server._version import __version__
 from vtt_server.database import init_db
 from vtt_server.routes import admin, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
+from vtt_server.upload_limit import UploadSizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
 try:
@@ -68,6 +69,13 @@ app = FastAPI(
     version=__version__,
     description="REST API for transcribing audio and video files using OpenAI Whisper",
     lifespan=lifespan,
+)
+
+# Upload bodies over MAX_UPLOAD_SIZE are refused before the multipart parser spools them to disk (and before auth runs).
+app.add_middleware(
+    UploadSizeLimit,
+    limit=lambda: transcription.MAX_FILE_SIZE,
+    paths=frozenset({"/api/transcribe", "/api/diarize", "/api/detect-language"}),
 )
 
 # Session middleware for OAuth state management (CSRF protection)
