@@ -16,6 +16,8 @@ Everything is in `deploy/aws-test/`:
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it. Idempotent. |
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
+| `sshd-hardening.conf` | sshd drop-in installed by `deploy.sh`: key-only logins, no root login. |
+| `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert). |
 
@@ -82,6 +84,41 @@ The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker 
   `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
 The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untracked. Back them up yourself.
+
+## Security audit
+
+```bash
+deploy/aws-test/audit.sh <ip> [path-to-ssh-key]
+```
+
+Read-only; prints `PASS`/`FAIL` per check and exits 1 if any fails. Run it from your allow-listed address (then the
+port scan sees 22 and 8000 as well as 80/443) and re-run it after every `deploy.sh`, `tofu apply` or change of
+the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py`.
+
+| Check | Passes when |
+| --- | --- |
+| `ports` (laptop) | Of ports 1-1024 and a list of common service ports, only 22, 80, 443 and 8000 answer. Mailpit (8025, 1025) and Docker (2375) must not. |
+| `banner` (laptop) | The page at `:8000` says "test data". |
+| `repo-secrets` (laptop) | `deploy/aws-test/.env` is git-ignored and no tracked file assigns a long `SECRET_KEY`/`SESSION_SECRET`/`ENCRYPTION_KEY`. |
+| `ssh` (box) | `sshd -T` shows password and keyboard-interactive logins off, root login off, public keys on. |
+| `listeners` (box) | Beyond loopback, only the documented ports listen, so Mailpit's UI is on `127.0.0.1` only. |
+| `containers` (box) | No running container is privileged, on the host network or PID namespace, given extra capabilities, or mounts the Docker socket. |
+| `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit. The poller (`update.sh`) pulls `server` only. |
+| `modes` (box) | `.env` and `authorized_keys` are 600, `~/.ssh` is 700, nothing in the stack is world-writable. |
+| `secrets` (box) | No `.env` secret value appears in a running image's config or history. |
+| `timer` (box) | `vtt-edge-update.timer` is active. |
+| `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
+
+**What changes when HTTPS lands (`vtt-c7f`, `vtt-edge-close-ports`):**
+
+- Caddy listens on 80/443, so the scan will see them open: `AUDIT_ALLOWED_PORTS` already allows both. Once the `8000`
+  rule is gone from the security group (and `EDGE_BIND=127.0.0.1`), set `AUDIT_ALLOWED_PORTS="22 80 443"` (or drop
+  8000 from the default in `audit-lib.sh`) so a reopened 8000 fails the audit.
+- `banner` and the other web probes should then use `https://<host>/`, and `audit.sh` should check that port 80 only
+  redirects to HTTPS.
+- Caddy's container image joins the `images` check (add it to `AUDIT_PINNED_IMAGES` or publish it under our GHCR),
+  and its data volume (certificates, private keys) joins `modes`.
+- Production runs real SMTP: its `.env` must not point `SMTP_HOST` at Mailpit (add a check once that stack exists).
 
 ## Tear down
 

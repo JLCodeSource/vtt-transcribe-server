@@ -1,0 +1,89 @@
+#!/bin/sh
+# Parsing logic for the AWS box exposure audit (audit.sh). Pure functions: each reads a probe's raw output on stdin and
+# prints one "PASS|FAIL <id> <detail>" line; the exit status is 0 for a pass, 1 for a fail.
+
+# What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
+: "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
+: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21}"
+
+# verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
+verdict() {
+  if [ -n "$2" ]; then
+    echo "FAIL $1: $3$2"
+    return 1
+  fi
+  echo "PASS $1: $4"
+}
+
+# in_list "<space separated list>" "<item>": succeeds when the item is in the list.
+in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+
+# not_allowed "<allowed ports>" "<ports, one per line or space separated>": print the ports that are not allowed, each
+# with a leading space (ready to append to a message).
+not_allowed() {
+  for port in $2; do
+    in_list "$1" "$port" || printf ' %s' "$port"
+  done
+}
+
+# check_open_ports "<allowed ports, space separated>": stdin is the open ports found by the scan, one per line.
+check_open_ports() {
+  verdict ports "$(not_allowed "$1" "$(cat)")" "open but not documented:" "only documented ports are open (allowed: $1)"
+}
+
+# check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
+check_sshd() {
+  settings=$(cat)
+  bad=""
+  for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no" \
+      "pubkeyauthentication yes" "permitemptypasswords no"; do
+    printf '%s\n' "$settings" | grep -qx "$want" || bad="$bad ${want% *} (want ${want#* })"
+  done
+  verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
+}
+
+# check_listeners "<allowed ports>": stdin is `ss -ltnH` on the box. Loopback listeners (mailpit's UI on 127.0.0.1:8025,
+# the resolver) are fine; any other listener must be on an allowed port.
+check_listeners() {
+  exposed=$(awk '{ n = split($4, p, ":"); a = substr($4, 1, length($4) - length(p[n]) - 1)
+                   if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
+  verdict listeners "$(not_allowed "$1" "$exposed")" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
+}
+
+# check_containers: stdin has one line per running container, from
+#   docker inspect --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}}
+#     pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}'
+check_containers() {
+  bad=$(awk '{ for (i = 2; i <= NF; i++) {
+                 if ($i == "priv=true") printf " %s privileged;", $1
+                 else if ($i == "net=host" || $i == "pid=host") printf " %s %s;", $1, $i
+                 else if ($i ~ /^capadd=\[[^]]/) printf " %s %s;", $1, $i
+                 else if ($i ~ /docker\.sock/) printf " %s mounts docker.sock;", $1 } }')
+  verdict containers "$bad" "unsafe settings:" "none privileged, host-networked or with the Docker socket or extra capabilities"
+}
+
+# check_images "<pinned third-party images, space separated>": stdin is the images the stack would run
+# (`docker compose config --images`, plus any SERVER_IMAGE override in .env), one per line. Ours must come from
+# ghcr.io/jlcodesource/; anything else must be one of the explicitly pinned images.
+check_images() {
+  bad=""
+  while read -r image; do
+    [ -n "$image" ] || continue
+    case "$image" in
+      ghcr.io/jlcodesource/*) ;;
+      *) in_list "$1" "$image" || bad="$bad $image" ;;
+    esac
+  done
+  verdict images "$bad" "not ours and not pinned:" "only ghcr.io/jlcodesource/* images plus the pinned: $1"
+}
+
+# check_modes: stdin is `stat -c '%a %n'` for the files that matter on the box. Secrets and keys must be private
+# (.env and authorized_keys 600, .ssh 700); everything else must not be world-writable.
+check_modes() {
+  bad=$(awk '{ want = ""
+               if ($2 ~ /\.env$/ || $2 ~ /authorized_keys$/) want = "600"
+               else if ($2 ~ /\.ssh$/) want = "700"
+               if (want != "") { if ($1 != want) printf " %s is %s (want %s);", $2, $1, want }
+               else if ($1 ~ /[2367]$/) printf " %s is world-writable (%s);", $2, $1 }')
+  verdict modes "$bad" "too open:" "secrets and keys are private, nothing is world-writable"
+}

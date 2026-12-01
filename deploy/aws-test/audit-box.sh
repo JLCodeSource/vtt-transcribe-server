@@ -1,0 +1,36 @@
+#!/bin/sh
+# The box half of the exposure audit. Not run directly: audit.sh pipes audit-lib.sh and this file into `sh -s` over ssh.
+# Prints one "PASS|FAIL <id>: <detail>" line per check. Secret values are read but never printed.
+DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
+cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
+
+sudo sshd -T | check_sshd
+ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS"
+
+# Containers: every running one on the host, edge or (later) production.
+# shellcheck disable=SC2046
+docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}} pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' | check_containers
+
+# Images the update timer could pull: what compose runs, plus a SERVER_IMAGE override in .env (the rollback pin).
+{ docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
+
+stat -c '%a %n' .env compose.yml update.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys" | check_modes
+
+# Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
+leaked=""
+for image in $(docker ps --format '{{.Image}}'); do
+  dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
+  for key in SECRET_KEY SESSION_SECRET ENCRYPTION_KEY; do
+    value=$(sed -n "s/^$key=//p" .env)
+    [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
+  done
+done
+verdict secrets "$leaked" "secret value found in an image:" "no .env secret appears in a running image or its history"
+
+# The timer is what keeps edge current: it must be on.
+state=$(systemctl is-active vtt-edge-update.timer)
+verdict timer "$([ "$state" = active ] || echo "vtt-edge-update.timer is $state")" "update timer not active: " "update timer active"
+
+# IMDSv2 only: a plain (token-less) metadata request must be refused.
+code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/meta-data/)
+verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"

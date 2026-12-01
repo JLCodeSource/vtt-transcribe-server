@@ -1,0 +1,51 @@
+#!/bin/sh
+# Exposure audit for the AWS box. Run from your laptop; safe to re-run (read-only: it changes nothing).
+#   deploy/aws-test/audit.sh <box-ip-or-host> [ssh-key]
+# Prints PASS/FAIL per check and exits 1 if any failed. See docs/AWS_EDGE.md ("Security audit") for the check list.
+# Run it from an allow-listed address: the port scan then sees 22 and 8000 as well as 80/443. From elsewhere only
+# 80/443 should answer.
+# Overrides: AUDIT_ALLOWED_PORTS (default "22 80 443 8000"), AUDIT_PINNED_IMAGES, AUDIT_SCAN_PORTS (extra ports to probe).
+set -u
+HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
+KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+REPO="$(cd "$HERE/../.." && pwd)"
+. "$HERE/audit-lib.sh" # sets the AUDIT_ALLOWED_PORTS / AUDIT_PINNED_IMAGES defaults
+
+out=$(mktemp)
+trap 'rm -f "$out"' EXIT
+
+echo "== from here: what the internet can reach"
+# 1-1024, plus the usual database / docker / dev-server / mail ports (mailpit 1025 and 8025 among them).
+EXTRA="${AUDIT_SCAN_PORTS:-1025 2375 2376 3000 3306 5000 5432 6379 8000 8025 8080 8443 9000 9090 11434 27017}"
+{ seq 1 1024; for p in $EXTRA; do echo "$p"; done; } |
+  xargs -P 64 -I{} sh -c 'nc -z -w2 "$1" "$2" >/dev/null 2>&1 && echo "$2"' _ "$HOST" {} | sort -un | check_open_ports "$AUDIT_ALLOWED_PORTS" >>"$out"
+
+# The edge page must say it is test data. It is served by the server image; a failure here means the banner is missing.
+if curl -s -m10 "http://$HOST:8000/" | grep -qi 'test data'; then
+  echo "PASS banner: the edge page says it is test data" >>"$out"
+else
+  echo "FAIL banner: the edge page at :8000 does not say 'test data only' (needs a banner in the server UI)" >>"$out"
+fi
+
+# Secrets are never in the repo: .env is ignored and no tracked file assigns a long secret. Excluded: tests, docs,
+# .env.example (placeholders) and CI workflows (throwaway values for the test container, not the box's).
+if ! git -C "$REPO" check-ignore -q deploy/aws-test/.env; then
+  echo "FAIL repo-secrets: deploy/aws-test/.env is not git-ignored" >>"$out"
+elif git -C "$REPO" grep -nEi '(SECRET_KEY|SESSION_SECRET|ENCRYPTION_KEY)[=:] *[A-Za-z0-9_=+/-]{32,}' -- . ':!tests' ':!*.md' ':!.env.example' ':!.github/workflows' >/dev/null; then
+  echo "FAIL repo-secrets: a tracked file assigns a long secret value" >>"$out"
+else
+  echo "PASS repo-secrets: .env is git-ignored and no tracked file holds a secret value" >>"$out"
+fi
+cat "$out"
+
+echo "== on the box"
+{ cat "$HERE/audit-lib.sh" "$HERE/audit-box.sh"; } |
+  ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
+    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" | tee -a "$out"
+
+echo "== summary"
+fails=$(grep -c '^FAIL' "$out")
+passes=$(grep -c '^PASS' "$out")
+echo "$passes passed, $fails failed"
+[ "$fails" -eq 0 ]

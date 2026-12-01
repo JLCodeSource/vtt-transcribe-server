@@ -1,0 +1,229 @@
+"""Tests for the parsing logic in deploy/aws-test/audit-lib.sh (the AWS box exposure audit).
+
+Each check function reads the raw output of a probe on stdin and prints one `PASS|FAIL <id> <detail>` line; its exit
+status is 0 for a pass and 1 for a fail. The probes themselves (nc, ssh, docker) are not run here.
+"""
+
+import subprocess
+from pathlib import Path
+
+import pytest
+
+LIB = Path(__file__).parent.parent / "deploy" / "aws-test" / "audit-lib.sh"
+ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
+
+
+def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
+    """Run one library function with stdin; return (exit status, stdout)."""
+    result = subprocess.run(
+        ["/bin/sh", "-c", '. "$0"; "$@"', str(LIB), function, *args],
+        input=stdin,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return result.returncode, result.stdout
+
+
+def test_open_ports_pass_when_only_the_documented_ports_are_open() -> None:
+    status, out = check("check_open_ports", "22\n8000\n", ALLOWED_PORTS)
+
+    assert status == 0
+    assert out.startswith("PASS ports")
+
+
+def test_open_ports_pass_when_a_documented_port_is_closed() -> None:
+    status, out = check("check_open_ports", "22\n", ALLOWED_PORTS)
+
+    assert status == 0
+    assert out.startswith("PASS ports")
+
+
+def test_open_ports_fail_and_name_every_unexpected_port() -> None:
+    status, out = check("check_open_ports", "22\n8025\n2375\n8000\n", ALLOWED_PORTS)
+
+    assert status == 1
+    assert out.startswith("FAIL ports")
+    assert "8025" in out
+    assert "2375" in out
+    assert "8000" not in out
+
+
+SSHD_HARDENED = """usepam yes
+permitrootlogin no
+pubkeyauthentication yes
+passwordauthentication no
+kbdinteractiveauthentication no
+permitemptypasswords no
+"""
+
+
+def test_sshd_passes_when_key_only_and_root_login_is_off() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED)
+
+    assert status == 0
+    assert out.startswith("PASS ssh")
+
+
+def test_sshd_fails_when_passwords_are_allowed() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED.replace("passwordauthentication no", "passwordauthentication yes"))
+
+    assert status == 1
+    assert out.startswith("FAIL ssh")
+    assert "passwordauthentication" in out
+
+
+def test_sshd_fails_when_root_may_log_in_with_a_key() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED.replace("permitrootlogin no", "permitrootlogin without-password"))
+
+    assert status == 1
+    assert "permitrootlogin" in out
+
+
+def test_sshd_fails_when_a_required_setting_is_missing() -> None:
+    status, out = check("check_sshd", "usepam yes\n")
+
+    assert status == 1
+    assert "kbdinteractiveauthentication" in out
+
+
+SS_LISTEN = """LISTEN 0      4096      127.0.0.54:53    0.0.0.0:*
+LISTEN 0      4096         0.0.0.0:8000  0.0.0.0:*
+LISTEN 0      4096   127.0.0.53%lo:53    0.0.0.0:*
+LISTEN 0      4096         0.0.0.0:22    0.0.0.0:*
+LISTEN 0      4096       127.0.0.1:8025  0.0.0.0:*
+LISTEN 0      4096            [::]:22       [::]:*
+LISTEN 0      4096           [::1]:631      [::]:*
+"""
+
+
+def test_listeners_pass_when_only_documented_ports_face_the_network() -> None:
+    status, out = check("check_listeners", SS_LISTEN, "22 80 443 8000")
+
+    assert status == 0
+    assert out.startswith("PASS listeners")
+
+
+def test_listeners_fail_when_mailpit_is_bound_to_every_interface() -> None:
+    status, out = check("check_listeners", SS_LISTEN.replace("127.0.0.1:8025", "0.0.0.0:8025"), "22 80 443 8000")
+
+    assert status == 1
+    assert out.startswith("FAIL listeners")
+    assert "8025" in out
+
+
+def test_listeners_fail_on_a_wildcard_ipv6_listener() -> None:
+    status, out = check("check_listeners", SS_LISTEN + "LISTEN 0 4096 [::]:2375 [::]:*\n", "22 80 443 8000")
+
+    assert status == 1
+    assert "2375" in out
+
+
+CONTAINER_OK = (
+    "/vtt-edge-server-1 priv=false net=vtt-edge_default pid= capadd=[] "
+    "mounts=/var/lib/docker/volumes/vtt-edge_data/_data->/data \n"
+    "/vtt-edge-mailpit-1 priv=false net=vtt-edge_default pid= capadd=[] mounts=\n"
+)
+
+
+def test_containers_pass_when_unprivileged_and_without_the_docker_socket() -> None:
+    status, out = check("check_containers", CONTAINER_OK)
+
+    assert status == 0
+    assert out.startswith("PASS containers")
+
+
+def test_containers_fail_when_privileged() -> None:
+    status, out = check("check_containers", CONTAINER_OK.replace("priv=false", "priv=true", 1))
+
+    assert status == 1
+    assert "vtt-edge-server-1" in out
+    assert "privileged" in out
+
+
+def test_containers_fail_when_the_docker_socket_is_mounted() -> None:
+    bad = CONTAINER_OK.replace("mounts=\n", "mounts=/var/run/docker.sock->/var/run/docker.sock \n")
+    status, out = check("check_containers", bad)
+
+    assert status == 1
+    assert "vtt-edge-mailpit-1" in out
+    assert "docker.sock" in out
+
+
+@pytest.mark.parametrize(
+    ("good", "bad", "reported"),
+    [
+        ("net=vtt-edge_default", "net=host", "net=host"),
+        ("pid=", "pid=host", "pid=host"),
+        ("capadd=[]", "capadd=[SYS_ADMIN]", "capadd=[SYS_ADMIN]"),
+    ],
+)
+def test_containers_fail_on_host_network_host_pid_or_added_capabilities(good: str, bad: str, reported: str) -> None:
+    status, out = check("check_containers", CONTAINER_OK.replace(good, bad, 1))
+
+    assert status == 1
+    assert reported in out
+
+
+PINNED = "axllent/mailpit:v1.21"
+
+
+def test_images_pass_for_our_ghcr_images_and_the_pinned_mailpit() -> None:
+    images = "ghcr.io/jlcodesource/vtt-transcribe-server:edge-local\naxllent/mailpit:v1.21\n"
+    status, out = check("check_images", images, PINNED)
+
+    assert status == 0
+    assert out.startswith("PASS images")
+
+
+def test_images_pass_for_a_digest_pinned_rollback() -> None:
+    status, out = check("check_images", "ghcr.io/jlcodesource/vtt-transcribe-server@sha256:" + "a" * 64 + "\n", PINNED)
+
+    assert status == 0
+    assert out.startswith("PASS images")
+
+
+def test_images_fail_for_a_foreign_or_unpinned_image() -> None:
+    for image in ("evil/vtt-transcribe-server:edge", "axllent/mailpit:latest", "ghcr.io/jlcodesource.evil.io/x:1"):
+        status, out = check("check_images", f"{image}\n", PINNED)
+
+        assert status == 1, image
+        assert image in out
+
+
+MODES_OK = """600 /home/ubuntu/vtt-edge/.env
+664 /home/ubuntu/vtt-edge/compose.yml
+775 /home/ubuntu/vtt-edge/update.sh
+700 /home/ubuntu/.ssh
+600 /home/ubuntu/.ssh/authorized_keys
+"""
+
+
+def test_modes_pass_when_secrets_are_private_and_nothing_is_world_writable() -> None:
+    status, out = check("check_modes", MODES_OK)
+
+    assert status == 0
+    assert out.startswith("PASS modes")
+
+
+def test_modes_fail_when_the_env_file_is_readable_by_others() -> None:
+    status, out = check("check_modes", MODES_OK.replace("600 /home/ubuntu/vtt-edge/.env", "644 /home/ubuntu/vtt-edge/.env"))
+
+    assert status == 1
+    assert "/home/ubuntu/vtt-edge/.env" in out
+
+
+def test_modes_fail_when_the_update_script_is_world_writable() -> None:
+    status, out = check(
+        "check_modes", MODES_OK.replace("775 /home/ubuntu/vtt-edge/update.sh", "777 /home/ubuntu/vtt-edge/update.sh")
+    )
+
+    assert status == 1
+    assert "update.sh" in out
+
+
+def test_modes_fail_when_the_ssh_directory_is_open() -> None:
+    status, out = check("check_modes", MODES_OK.replace("700 /home/ubuntu/.ssh\n", "755 /home/ubuntu/.ssh\n"))
+
+    assert status == 1
+    assert "/home/ubuntu/.ssh" in out
