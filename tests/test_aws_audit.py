@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 LIB = Path(__file__).parent.parent / "deploy" / "aws-test" / "audit-lib.sh"
+ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
 
 
 def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
@@ -20,21 +21,21 @@ def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
 
 
 def test_open_ports_pass_when_only_the_documented_ports_are_open() -> None:
-    status, out = check("check_open_ports", "22\n8000\n", "22 80 443 8000")
+    status, out = check("check_open_ports", "22\n8000\n", ALLOWED_PORTS)
 
     assert status == 0
     assert out.startswith("PASS ports")
 
 
 def test_open_ports_pass_when_a_documented_port_is_closed() -> None:
-    status, out = check("check_open_ports", "22\n", "22 80 443 8000")
+    status, out = check("check_open_ports", "22\n", ALLOWED_PORTS)
 
     assert status == 0
     assert out.startswith("PASS ports")
 
 
 def test_open_ports_fail_and_name_every_unexpected_port() -> None:
-    status, out = check("check_open_ports", "22\n8025\n2375\n8000\n", "22 80 443 8000")
+    status, out = check("check_open_ports", "22\n8025\n2375\n8000\n", ALLOWED_PORTS)
 
     assert status == 1
     assert out.startswith("FAIL ports")
