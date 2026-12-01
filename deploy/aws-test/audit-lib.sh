@@ -11,14 +11,17 @@ verdict() {
   echo "PASS $1: $4"
 }
 
+# not_allowed "<allowed ports>" "<ports, one per line or space separated>": print the ports that are not allowed, each
+# with a leading space (ready to append to a message).
+not_allowed() {
+  for port in $2; do
+    case " $1 " in *" $port "*) ;; *) printf ' %s' "$port" ;; esac
+  done
+}
+
 # check_open_ports "<allowed ports, space separated>": stdin is the open ports found by the scan, one per line.
 check_open_ports() {
-  unexpected=""
-  while read -r port; do
-    [ -n "$port" ] || continue
-    case " $1 " in *" $port "*) ;; *) unexpected="$unexpected $port" ;; esac
-  done
-  verdict ports "$unexpected" "open but not documented:" "only documented ports are open (allowed: $1)"
+  verdict ports "$(not_allowed "$1" "$(cat)")" "open but not documented:" "only documented ports are open (allowed: $1)"
 }
 
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
@@ -37,9 +40,5 @@ check_sshd() {
 check_listeners() {
   exposed=$(awk '{ n = split($4, p, ":"); a = substr($4, 1, length($4) - length(p[n]) - 1)
                    if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
-  unexpected=""
-  for port in $exposed; do
-    case " $1 " in *" $port "*) ;; *) unexpected="$unexpected $port" ;; esac
-  done
-  verdict listeners "$unexpected" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
+  verdict listeners "$(not_allowed "$1" "$exposed")" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
 }
