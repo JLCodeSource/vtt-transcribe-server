@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -190,8 +191,33 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
+def _orphan_grace_minutes() -> float:
+    try:
+        return max(0.0, float(os.environ.get("VTT_ORPHAN_GRACE_MINUTES") or 60))
+    except ValueError:
+        return 60.0
+
+
+def _remove_orphans(cutoff: float) -> list[str]:
+    root = _job_dir("")
+    if not root.is_dir():
+        return []
+    removed = []
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and entry.name not in jobs and entry.stat().st_mtime < cutoff:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed.append(entry.name)
+    return removed
+
+
 async def sweep_orphans(now: Any = None) -> list[str]:
-    return []
+    """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
+
+    The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    """
+    now = now or retention.utcnow()
+    cutoff = (now - timedelta(minutes=_orphan_grace_minutes())).timestamp()
+    return await asyncio.to_thread(_remove_orphans, cutoff)
 
 
 def _check_engine(engine: str, api_key: str | None) -> None:

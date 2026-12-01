@@ -57,6 +57,9 @@ async def _sweep_loop() -> None:
             removed = await transcription.sweep_expired()
             if removed:
                 logger.info("Retention sweep removed %d job(s)", len(removed))
+            orphans = await transcription.sweep_orphans()
+            if orphans:
+                logger.info("Orphan sweep removed %d leftover folder(s)", len(orphans))
         except asyncio.CancelledError:
             raise
         except Exception:
