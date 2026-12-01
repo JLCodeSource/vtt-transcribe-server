@@ -1,6 +1,5 @@
 """Authentication routes for user registration and login."""
 
-from datetime import timedelta
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -11,13 +10,12 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server import mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
     authenticate_user,
-    create_access_token,
     get_current_user_allow_reset,
     get_password_hash,
     get_user_by_email,
     get_user_by_username,
+    issue_token,
     password_problem,
     verify_password,
 )
@@ -133,10 +131,7 @@ async def login(
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
 
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(data={"sub": user.username}, expires_delta=access_token_expires)
-
-    return Token(access_token=access_token, token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106
+    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106
 
 
 @router.get("/me", response_model=UserResponse)
@@ -145,13 +140,16 @@ async def read_users_me(current_user: User = Depends(get_current_user_allow_rese
     return current_user
 
 
-@router.post("/change-password", status_code=status.HTTP_204_NO_CONTENT)
+@router.post("/change-password", response_model=Token)
 async def change_password(
     data: PasswordChange,
     current_user: User = Depends(get_current_user_allow_reset),
     db: AsyncSession = Depends(get_db),
-) -> None:
-    """Change your own password. Clears a pending administrator-forced reset."""
+) -> Token:
+    """Change your own password. Clears a pending administrator-forced reset.
+
+    Every token issued before the change stops working, so the response carries a new one for the caller to keep using.
+    """
     if current_user.oauth_provider is not None:
         raise HTTPException(status_code=400, detail="Password sign-in is not available for this account")
     if not verify_password(data.current_password, current_user.hashed_password):
@@ -164,3 +162,4 @@ async def change_password(
     current_user.must_change_password = False
     db.add(current_user)
     await db.commit()
+    return Token(access_token=issue_token(current_user), token_type="bearer")  # noqa: S106

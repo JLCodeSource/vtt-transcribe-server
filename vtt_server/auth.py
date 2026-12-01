@@ -1,5 +1,7 @@
 """Authentication and authorization utilities."""
 
+import hashlib
+import hmac
 import os
 from datetime import UTC, datetime, timedelta
 
@@ -77,6 +79,21 @@ def create_access_token(data: dict[str, str | datetime], expires_delta: timedelt
     return jwt.encode(to_encode, SECRET_KEY, algorithm=ALGORITHM)  # type: ignore[arg-type]
 
 
+def password_version(user: User) -> str:
+    """A short fingerprint of the user's current password hash, carried in their tokens.
+
+    Changing the password changes the hash and so the fingerprint, which cancels every token issued before. The hash
+    itself never leaves the server: this is a one-way digest of it.
+    """
+    return hashlib.sha256(user.hashed_password.encode()).hexdigest()[:16]
+
+
+def issue_token(user: User) -> str:
+    """A signed access token for ``user``, valid for ``ACCESS_TOKEN_EXPIRE_MINUTES`` or until their password changes."""
+    claims = {"sub": user.username, "pwv": password_version(user)}
+    return create_access_token(data=claims, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
+
+
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
     """Get user by email."""
     result = await db.execute(select(User).where(User.email == email))
@@ -126,6 +143,11 @@ async def user_from_token(token: str | None, db: AsyncSession) -> User:
 
     user = await get_user_by_username(db, username)
     if user is None:
+        raise credentials_exception
+    # Tokens issued before the password last changed are dead. (A token with no "pwv" predates this check and is
+    # accepted until its 30 minutes run out.)
+    version = payload.get("pwv")
+    if version is not None and not hmac.compare_digest(str(version), password_version(user)):
         raise credentials_exception
     return user
 

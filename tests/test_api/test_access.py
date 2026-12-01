@@ -68,10 +68,9 @@ def test_websocket_requires_login(client: TestClient) -> None:
 
 
 def test_user_who_must_change_password_is_blocked(client: TestClient) -> None:
-    bob = login(client, "bob")  # a token issued before the reset
-    assert client.get("/api/engines", headers=bob).status_code == 200
-    client.post("/admin/users/3/reset-password", headers=login(client, "admin"))
-    assert client.get("/api/engines", headers=bob).status_code == 403
+    temporary = client.post("/admin/users/3/reset-password", headers=login(client, "admin")).json()["temporary_password"]
+    token = client.post("/auth/token", data={"username": "bob", "password": temporary}).json()["access_token"]
+    assert client.get("/api/engines", headers={"Authorization": f"Bearer {token}"}).status_code == 403
 
 
 # ---- ownership ---------------------------------------------------------------------------------------------------

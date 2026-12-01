@@ -54,6 +54,7 @@ def mock_user_factory():
         mock_user.username = username
         mock_user.email = email
         mock_user.oauth_provider = oauth_provider
+        mock_user.hashed_password = "not-a-real-hash"  # tokens carry a fingerprint of it
         return mock_user
 
     return _create_mock_user

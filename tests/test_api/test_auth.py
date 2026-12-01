@@ -702,7 +702,7 @@ class TestAuthRoutes:
         mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash", is_active=True)
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
-            with patch("vtt_server.routes.auth.create_access_token") as mock_token:
+            with patch("vtt_server.routes.auth.issue_token") as mock_token:
                 mock_auth.return_value = mock_user
                 mock_token.return_value = "fake-jwt-token"
 

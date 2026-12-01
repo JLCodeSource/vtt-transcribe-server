@@ -3,7 +3,6 @@
 import logging
 import os
 import secrets
-from datetime import timedelta
 from urllib.parse import urlparse
 
 import httpx
@@ -13,11 +12,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
 from vtt_server.auth import (
-    ACCESS_TOKEN_EXPIRE_MINUTES,
-    create_access_token,
     get_password_hash,
     get_user_by_email,
     get_user_by_username,
+    issue_token,
 )
 from vtt_server.database import get_db
 from vtt_server.models import User
@@ -310,8 +308,7 @@ async def oauth_callback(
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_mismatch")
 
     # Create JWT token
-    access_token_expires = timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES)
-    access_token = create_access_token(data={"sub": user.username}, expires_delta=access_token_expires)
+    access_token = issue_token(user)
 
     # Redirect to frontend with token in URL fragment (more secure than query params)
     return RedirectResponse(url=f"{FRONTEND_URL}#token={access_token}&username={user.username}")
