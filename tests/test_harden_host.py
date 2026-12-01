@@ -34,6 +34,10 @@ class Box:
         log = self.root / "calls.log"
         return log.read_text().splitlines() if log.exists() else []
 
+    @property
+    def ufw_calls(self) -> list[str]:
+        return [call for call in self.calls if call.startswith("ufw")]
+
     def forget_calls(self) -> None:
         (self.root / "calls.log").unlink(missing_ok=True)
 
@@ -70,7 +74,7 @@ def test_it_refuses_to_run_without_the_ssh_cidr(box: Box) -> None:
     result = box.run()
 
     assert result.returncode != 0
-    assert not any(call.startswith("ufw") for call in box.calls)
+    assert box.ufw_calls == []
 
 
 @pytest.mark.parametrize("cidr", ["203.0.113.4", "0.0.0.0/0", "not-an-address", "203.0.113.4/32; rm -rf /"])
@@ -78,14 +82,14 @@ def test_it_refuses_a_cidr_that_is_malformed_or_open_to_everyone(box: Box, cidr:
     result = box.run(cidr)
 
     assert result.returncode != 0
-    assert not any(call.startswith("ufw") for call in box.calls)
+    assert box.ufw_calls == []
 
 
 def test_ufw_denies_incoming_and_lets_ssh_in_from_the_cidr_before_it_is_enabled(box: Box) -> None:
     result = box.run(CIDR)
 
     assert result.returncode == 0, result.stderr
-    ufw = [call for call in box.calls if call.startswith("ufw")]
+    ufw = box.ufw_calls
     assert "ufw default deny incoming" in ufw
     assert f"ufw allow from {CIDR} to any port 22 proto tcp" in ufw
     assert f"ufw allow from {CIDR} to any port 8000 proto tcp" in ufw
@@ -157,7 +161,7 @@ def test_it_removes_the_drop_in_and_stops_when_sshd_rejects_it(box: Box) -> None
     assert result.returncode != 0
     assert not (box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf").exists()
     assert "systemctl reload ssh" not in box.calls
-    assert not any(call.startswith("ufw") for call in box.calls)
+    assert box.ufw_calls == []
 
 
 def test_it_refreshes_the_package_lists_before_installing(box: Box) -> None:
