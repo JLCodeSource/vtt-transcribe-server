@@ -4,9 +4,9 @@
 #   sudo ./harden-host.sh
 # Idempotent: safe to run again at any time. It takes no address: the AWS security group (OpenTofu `ssh_cidr`) is the
 # only IP allow-list, so a changed home IP is fixed with one `tofu apply` and ufw can never lock the user out.
-#   - ufw: deny incoming; SSH rate limited (`ufw limit`, fail2ban behind it); 80/443 open for Caddy. No 8000 rule: Docker
-#     publishes ports around ufw, so the security group gates it, and compose binds only the intended ports beyond
-#     loopback (the audit's `listeners` check proves it).
+#   - ufw: deny incoming; SSH rate limited (`ufw limit`, fail2ban behind it); 80/443 open for Caddy. Edge (8000) is reachable only
+#     through Caddy and is bound to loopback. Docker publishes ports around ufw, so the security group gates anything
+#     published, and compose binds only 80/443 beyond loopback (the audit's `listeners` check proves it).
 #   - sshd: key-only logins, no root login (sshd-hardening.conf).
 #   - unattended-upgrades: daily list refresh + security updates (20auto-upgrades).
 #   - fail2ban: sshd jail (fail2ban-sshd.local).
