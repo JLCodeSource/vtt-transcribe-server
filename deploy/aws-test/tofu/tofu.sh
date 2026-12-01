@@ -16,5 +16,11 @@ case "${1:-}" in
     ;;
 esac
 mkdir -p "$HOME/.aws"
-exec docker run --rm -t -v "$PWD":/w -w /w -v "$HOME/.aws":/root/.aws:ro -v "$HOME/.ssh":/root/.ssh:ro \
+# The Cloudflare API token (CLOUDFLARE_API_TOKEN) lives in ~/.config/vtt/.env, outside the repo; it reaches tofu as
+# container environment only, never as a file in this folder.
+TOKEN_FILE="$HOME/.config/vtt/.env"
+ENV_FILE_ARGS=""
+if [ -f "$TOKEN_FILE" ]; then ENV_FILE_ARGS="--env-file $TOKEN_FILE"; fi
+# shellcheck disable=SC2086
+exec docker run --rm -t $ENV_FILE_ARGS -v "$PWD":/w -w /w -v "$HOME/.aws":/root/.aws:ro -v "$HOME/.ssh":/root/.ssh:ro \
   -e AWS_PROFILE -e AWS_REGION ghcr.io/opentofu/opentofu:1.13.9 "$@"

@@ -4,7 +4,7 @@
 
 # What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
 : "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
-: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21}"
+: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21 caddy:2.8.4-alpine}" # keep in step with compose.yml (tests check)
 : "${AUDIT_UFW_PORTS:=22 80 443}" # the host firewall has no 8000 rule: Docker bypasses ufw, the security group gates it
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
@@ -50,12 +50,18 @@ check_sshd() {
   verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
 }
 
-# check_listeners "<allowed ports>": stdin is `ss -ltnH` on the box. Loopback listeners (mailpit's UI on 127.0.0.1:8025,
-# the resolver) are fine; any other listener must be on an allowed port.
+# check_listeners "<allowed ports>" ["<required ports>"]: stdin is `ss -ltnH` on the box. Loopback listeners (mailpit's UI
+# on 127.0.0.1:8025, the resolver) are fine; any other listener must be on an allowed port, and every required port
+# (Caddy's 80 and 443) must have one.
 check_listeners() {
   exposed=$(awk '{ n = split($4, p, ":"); a = substr($4, 1, length($4) - length(p[n]) - 1)
                    if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
-  verdict listeners "$(not_allowed "$1" "$exposed")" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
+  # shellcheck disable=SC2086
+  missing=$(not_allowed "$(echo $exposed)" "${2:-}") # the required ports nothing listens on
+  problems="$(not_allowed "$1" "$exposed")"
+  [ -n "$problems" ] && problems="listening beyond loopback but not documented:$problems"
+  [ -n "$missing" ] && problems="$problems${problems:+; }not listening:$missing"
+  verdict listeners "$problems" "" "only documented ports listen beyond loopback (mailpit is loopback only)"
 }
 
 # check_containers: stdin has one line per running container, from
@@ -86,10 +92,10 @@ check_images() {
 }
 
 # check_modes: stdin is `stat -c '%a %n'` for the files that matter on the box. Secrets and keys must be private
-# (.env and authorized_keys 600, .ssh 700); everything else must not be world-writable.
+# (.env, authorized_keys and Caddy's certificate .key files 600, .ssh 700); everything else must not be world-writable.
 check_modes() {
   bad=$(awk '{ want = ""
-               if ($2 ~ /\.env$/ || $2 ~ /authorized_keys$/) want = "600"
+               if ($2 ~ /\.env$/ || $2 ~ /authorized_keys$/ || $2 ~ /\.key$/) want = "600"
                else if ($2 ~ /\.ssh$/) want = "700"
                if (want != "") { if ($1 != want) printf " %s is %s (want %s);", $2, $1, want }
                else if ($1 ~ /[2367]$/) printf " %s is world-writable (%s);", $2, $1 }')

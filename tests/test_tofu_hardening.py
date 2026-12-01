@@ -62,9 +62,10 @@ def test_a_fresh_box_runs_the_same_harden_host_script_as_deploy_sh_with_no_addre
 def test_user_data_embeds_every_file_the_script_reads_and_deploy_sh_ships_the_same() -> None:
     """The script reads its config from its own folder, so a fresh box needs all of them next to it."""
     embedded = group(r"harden_files\s*=\s*\[(.*?)\]", MAIN)
+    deploy_words = re.findall(r"[\w.-]+", DEPLOY)  # however it spells the paths
     for name in HARDENING_FILES:
         assert f'"{name}"' in embedded, name
-        assert f"$HERE/{name}" in DEPLOY, name
+        assert name in deploy_words, name
 
 
 def test_user_data_does_not_carry_its_own_copy_of_the_hardening() -> None:

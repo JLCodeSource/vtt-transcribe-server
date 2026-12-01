@@ -62,3 +62,20 @@ def test_rerun_follows_a_changed_host_but_keeps_secrets(tmp_path: Path) -> None:
 
     assert second["FRONTEND_URL"] == "http://198.51.100.9:8000"
     assert second["SECRET_KEY"] == first["SECRET_KEY"]
+
+
+def test_acme_email_defaults_to_a_role_address_on_the_domain_not_a_personal_one(tmp_path: Path) -> None:
+    env = run(tmp_path)
+
+    assert env["ACME_EMAIL"] == "admin@vtt-transcribe.co.uk"
+
+
+def test_acme_email_can_be_set_at_creation_and_is_kept_afterwards(tmp_path: Path) -> None:
+    subprocess.run(
+        [str(SCRIPT), "203.0.113.7", str(tmp_path)],
+        check=True,
+        capture_output=True,
+        env={**os.environ, "ACME_EMAIL": "ops@example.test"},
+    )
+
+    assert run(tmp_path)["ACME_EMAIL"] == "ops@example.test"
