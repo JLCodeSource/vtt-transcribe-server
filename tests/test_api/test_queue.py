@@ -521,6 +521,35 @@ def test_run_diarizer_hands_the_callback_to_the_backend() -> None:
     assert backend.progress_callback is cb
 
 
+def test_storage_cap_refuses_a_submit_that_would_pass_it_and_allows_exactly_the_cap(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "10")  # each upload below is 5 bytes
+    alice, bob = login(client, "alice"), login(client, "bob")
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        submit(client, alice)
+        submit(client, alice)  # 5 + 5 == the cap: still allowed
+        refused = client.post(
+            "/api/transcribe",
+            headers=alice,
+            files={"file": ("a.mp3", b"audio", "audio/mpeg")},
+            data={"engine": "local"},
+        )
+        assert refused.status_code == 413
+        assert "storage" in refused.json()["detail"].lower()
+        assert len(list(tmp_path.glob("*/input.mp3"))) == 2  # the refused upload left nothing behind
+        assert len(list(tmp_path.iterdir())) == 2
+        submit(client, bob)  # the cap is per user
+
+
+def test_storage_cap_is_off_when_unset(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
+    alice = login(client, "alice")
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        for _ in range(3):
+            submit(client, alice)
+
+
 def test_oversized_upload_is_refused_while_streaming_and_leaves_nothing_behind(
     client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
