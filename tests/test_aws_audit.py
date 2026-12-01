@@ -282,3 +282,41 @@ def test_docker_logs_fail_when_there_is_no_daemon_config() -> None:
 
     assert status == 1
     assert out.startswith("FAIL docker-logs")
+
+
+UNATTENDED_OK = """APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+apt-daily-upgrade.timer active
+unattended-upgrades installed
+"""
+
+
+def test_unattended_upgrades_pass_when_enabled_installed_and_scheduled() -> None:
+    status, out = check("check_unattended_upgrades", UNATTENDED_OK)
+
+    assert status == 0
+    assert out.startswith("PASS updates")
+
+
+@pytest.mark.parametrize(
+    ("good", "bad", "reported"),
+    [
+        ('Unattended-Upgrade "1"', 'Unattended-Upgrade "0"', "Unattended-Upgrade"),
+        ('Update-Package-Lists "1"', 'Update-Package-Lists "0"', "Update-Package-Lists"),
+        ("timer active", "timer inactive", "apt-daily-upgrade.timer"),
+        ("unattended-upgrades installed", "unattended-upgrades not-installed", "unattended-upgrades package"),
+    ],
+)
+def test_unattended_upgrades_fail_when_a_part_is_off(good: str, bad: str, reported: str) -> None:
+    status, out = check("check_unattended_upgrades", UNATTENDED_OK.replace(good, bad))
+
+    assert status == 1
+    assert out.startswith("FAIL updates")
+    assert reported in out
+
+
+def test_unattended_upgrades_fail_when_the_apt_settings_are_absent() -> None:
+    status, out = check("check_unattended_upgrades", "apt-daily-upgrade.timer active\nunattended-upgrades installed\n")
+
+    assert status == 1
+    assert "Unattended-Upgrade" in out

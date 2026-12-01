@@ -107,3 +107,6 @@ check_docker_logs() {
   done
   verdict docker-logs "$bad" "Docker daemon log rotation is missing:" "json-file logs rotate (max-size and max-file set)"
 }
+
+# check_unattended_upgrades: stdin is `apt-config dump APT::Periodic` followed by two probe lines. Stub: not implemented yet.
+check_unattended_upgrades() { :; }
