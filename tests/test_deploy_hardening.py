@@ -67,6 +67,6 @@ def test_it_copies_the_hardening_files_to_the_box(deploy: Deploy) -> None:
 def test_it_hardens_the_host_with_the_cidr_before_the_stack_is_updated(deploy: Deploy) -> None:
     deploy.run(SSH_CIDR=CIDR)
 
-    remote = next(call for call in deploy.calls("ssh") if "sshd -t" in call)
+    remote = next(call for call in deploy.calls("ssh") if "harden-host.sh" in call)
     assert f"sudo ./harden-host.sh '{CIDR}'" in remote
     assert remote.index("harden-host.sh") < remote.index("./update.sh")
