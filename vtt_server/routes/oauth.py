@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
@@ -110,18 +111,6 @@ async def oauth_login(provider: str, request: Request) -> RedirectResponse:
     return await client.authorize_redirect(request, str(redirect_uri))  # type: ignore[no-any-return]
 
 
-async def _email_from_userinfo(token: dict[str, object], *, require_verified: bool) -> str | None:
-    """The ``email`` in an OpenID ``userinfo`` claim set, if it is a string and (when required) marked verified."""
-    user_info = token.get("userinfo")
-    if not isinstance(user_info, dict):
-        return None
-    verified = user_info.get("email_verified")
-    if verified is False or (require_verified and verified is not True):
-        return None
-    email = user_info.get("email")
-    return email if isinstance(email, str) else None
-
-
 @dataclass(frozen=True)
 class OAuthIdentity:
     """Who a provider says is signing in: a stable ``subject`` plus an ``email`` that is only a contact address.
@@ -143,7 +132,7 @@ def identity_from_google(token: dict[str, object]) -> OAuthIdentity | None:
     if not isinstance(sub, str):
         return None
     trusted_email = email if isinstance(email, str) and user_info.get("email_verified") is True else None
-    return OAuthIdentity(sub, trusted_email, True)
+    return OAuthIdentity(sub, trusted_email, email_trusted=True)
 
 
 async def identity_from_github(client: object, token: dict[str, object]) -> OAuthIdentity | None:
@@ -158,7 +147,7 @@ async def identity_from_github(client: object, token: dict[str, object]) -> OAut
             logger.warning("GitHub user API returned no user id")
             return None
         email = await _github_email(client, token, user_data)
-        return OAuthIdentity(str(user_data["id"]), email, True)
+        return OAuthIdentity(str(user_data["id"]), email, email_trusted=True)
     except httpx.HTTPError as e:
         logger.error("HTTP error fetching GitHub user info: %s", e)
         return None
@@ -196,64 +185,7 @@ def identity_from_microsoft(token: dict[str, object]) -> OAuthIdentity | None:
     if not isinstance(oid, str) or not isinstance(tid, str) or not oid or not tid:
         return None
     email = user_info.get("email")
-    return OAuthIdentity(f"{tid}:{oid}", email if isinstance(email, str) else None, False)
-
-
-async def get_user_info_from_google(token: dict[str, object]) -> str | None:
-    """Extract the email from a Google OAuth token, only when Google says it is verified."""
-    return await _email_from_userinfo(token, require_verified=True)
-
-
-async def get_user_info_from_github(client: object, token: dict[str, object]) -> str | None:
-    """Fetch email from GitHub API (handles private emails)."""
-    try:
-        # Get user data
-        user_response = await client.get("https://api.github.com/user", token=token)  # type: ignore
-        if user_response.status_code not in (200, 201):
-            logger.warning("GitHub user API returned status %s", user_response.status_code)
-            return None
-
-        user_data = user_response.json()
-        if not isinstance(user_data, dict):
-            logger.warning("GitHub user API returned non-dict response")
-            return None
-
-        email = user_data.get("email")
-
-        # If email is private, fetch from emails endpoint
-        if not email:
-            emails_response = await client.get(  # type: ignore
-                "https://api.github.com/user/emails",
-                token=token,
-            )
-            if emails_response.status_code not in (200, 201):
-                logger.warning("GitHub emails API returned status %s", emails_response.status_code)
-                return None
-
-            emails = emails_response.json()
-            if not isinstance(emails, list):
-                logger.warning("GitHub emails API returned non-list response")
-                return None
-
-            primary_email = next(
-                (e for e in emails if isinstance(e, dict) and e.get("primary") and e.get("verified") is True),
-                None,
-            )
-            if primary_email and isinstance(primary_email, dict):
-                email = primary_email.get("email")
-
-        return email if isinstance(email, str) else None
-    except httpx.HTTPError as e:
-        logger.error("HTTP error fetching GitHub user info: %s", e)
-        return None
-    except Exception as e:
-        logger.error("Unexpected error fetching GitHub user info: %s", e)
-        return None
-
-
-async def get_user_info_from_microsoft(token: dict[str, object]) -> str | None:
-    """Extract email from a Microsoft OAuth token (refused when the token says it is not verified)."""
-    return await _email_from_userinfo(token, require_verified=False)
+    return OAuthIdentity(f"{tid}:{oid}", email if isinstance(email, str) else None, email_trusted=False)
 
 
 async def generate_unique_username(
@@ -281,47 +213,58 @@ async def generate_unique_username(
     return None
 
 
+async def _user_by_subject(db: AsyncSession, provider: str, subject: str) -> User | None:
+    result = await db.execute(select(User).where(User.oauth_provider == provider, User.oauth_subject == subject))
+    return result.scalar_one_or_none()
+
+
 async def get_or_create_oauth_user(
     db: AsyncSession,
-    email: str,
+    identity: OAuthIdentity,
     provider: str,
 ) -> User | None:
     """
-    Get existing user or create new OAuth user.
+    Find the account for a provider identity, linking or creating it as needed.
 
-    Only allows OAuth login for users originally created via OAuth to prevent account takeover.
+    Accounts are keyed on provider + subject. An email is only a contact address: it may link a legacy account
+    (one with no subject yet) when the provider vouches for it, and it never reaches an account bound to another subject.
     """
-    user = await get_user_by_email(db, email)
-
+    user = await _user_by_subject(db, provider, identity.subject)
     if user:
-        # Security: only the provider the account was created through may sign in to it
-        if user.oauth_provider != provider:
-            logger.warning(
-                "Attempted OAuth login to %s account for %s via %s",
-                user.oauth_provider or "password",
-                email,
-                provider,
-            )
-            return None
         return user
 
+    if not identity.email:
+        return None
+    existing = await get_user_by_email(db, identity.email)
+    if existing:
+        # Only a legacy row from this provider, and only on an email the provider verified, may be claimed
+        legacy = existing.oauth_provider == provider and existing.oauth_subject is None
+        if not (legacy and identity.email_trusted):
+            logger.warning("Refused OAuth login via %s for %s: subject does not match", provider, identity.email)
+            return None
+        existing.oauth_subject = identity.subject
+        await db.commit()
+        await db.refresh(existing)
+        return existing
+
     # Create new OAuth user
-    local_part = email.split("@", 1)[0]
+    local_part = identity.email.split("@", 1)[0]
     username = await generate_unique_username(db, local_part, provider)
 
     if not username:
-        logger.error("Could not generate unique username for %s", email)
+        logger.error("Could not generate unique username for %s", identity.email)
         return None
 
     user = User(
         username=username,
-        email=email,
+        email=identity.email,
         # Random password for OAuth users (they can ONLY log in via OAuth)
         # Password-based login is intentionally disabled for OAuth users
         hashed_password=get_password_hash(secrets.token_hex(32)),
         is_active=True,
         is_superuser=False,
         oauth_provider=provider,
+        oauth_subject=identity.subject,
     )
     db.add(user)
     await db.commit()
@@ -344,13 +287,13 @@ ERROR_MESSAGES = {
 }
 
 
-async def _provider_email(provider: str, client: object, token: dict[str, object]) -> str | None:
-    """The verified email the provider vouches for, or None."""
+async def _provider_identity(provider: str, client: object, token: dict[str, object]) -> OAuthIdentity | None:
+    """Who the provider says is signing in, or None when it gives no stable subject."""
     if provider == "github":
-        return await get_user_info_from_github(client, token)
+        return await identity_from_github(client, token)
     if provider == "microsoft":
-        return await get_user_info_from_microsoft(token)
-    return await get_user_info_from_google(token)
+        return identity_from_microsoft(token)
+    return identity_from_google(token)
 
 
 @router.get("/callback/{provider}", dependencies=[Depends(oauth_limiter)])
@@ -380,16 +323,16 @@ async def oauth_callback(
         logger.error("Unexpected error during OAuth authorization for %s: %s", provider, e)
         return RedirectResponse(url=f"{FRONTEND_URL}#error=oauth_failed")
 
-    email = await _provider_email(provider, client, token)
-    if not email:
-        return RedirectResponse(url=f"{FRONTEND_URL}#error=no_email")
+    identity = await _provider_identity(provider, client, token)
+    if not identity:
+        return RedirectResponse(url=f"{FRONTEND_URL}#error=oauth_failed")
 
-    # Find or create user
-    user = await get_or_create_oauth_user(db, email, provider)
+    user = await get_or_create_oauth_user(db, identity, provider)
 
     if not user:
-        # This happens when a non-OAuth user tries to log in via OAuth
-        return RedirectResponse(url=f"{FRONTEND_URL}#error=account_mismatch")
+        # No account for this subject, and the email is missing or belongs to someone else
+        error = "account_mismatch" if identity.email else "no_email"
+        return RedirectResponse(url=f"{FRONTEND_URL}#error={error}")
 
     if not user.is_active:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")
