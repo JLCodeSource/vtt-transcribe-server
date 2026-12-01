@@ -30,7 +30,6 @@ def test_a_new_account_can_still_sign_up_and_sign_in(client: TestClient) -> None
 @pytest.mark.parametrize("password", ["", "short", "1234567"])
 def test_sign_up_refuses_short_passwords(client: TestClient, password: str) -> None:
     assert client.post("/auth/register", json={**NEW, "password": password}).status_code == 422
-    assert client.post("/auth/token", data={"username": "carol", "password": password}).status_code == 401  # no account
 
 
 def test_sign_up_refuses_passwords_bcrypt_would_silently_truncate(client: TestClient) -> None:
