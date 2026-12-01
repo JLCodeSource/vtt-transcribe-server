@@ -62,7 +62,8 @@ config or the state. Don't print or copy that file.
 
 1. `./tofu.sh apply` (from the folder holding the state): creates the three records. They are DNS only, so the names
    resolve straight to the box. Check: `dig +short edge.vtt-transcribe.co.uk` shows the Elastic IP.
-2. `deploy/aws-test/deploy.sh <ip>`: copies the `Caddyfile` and compose file, adds `ACME_EMAIL` to the box's `.env` and
+2. `deploy/aws-test/deploy.sh <ip>`: copies the `Caddyfile` and compose file, adds `ACME_EMAIL` to the box's `.env`, points
+   `FRONTEND_URL` and `VTT_PUBLIC_URL` at `https://edge.vtt-transcribe.co.uk` (see "First deploy / refresh") and
    starts Caddy. It orders a certificate for each of the three names (the SG already lets 80/443 in from anywhere).
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 503 and
@@ -85,6 +86,12 @@ Don't delete it: Let's Encrypt rate-limits new orders.
 ```bash
 deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
 ```
+
+The argument is only where to ssh to (an address is fine). The links the server puts in emails use the public hostname
+instead: `PUBLIC_HOST` (default `edge.vtt-transcribe.co.uk`), so `.env` gets `https://edge.vtt-transcribe.co.uk` with no port
+and no address. The values are rewritten on every run, so an older box that still has `http://<ip>:8000` is fixed by
+the next deploy. Before DNS and the certificate work (see "DNS and certificates"), links point at a name that does not
+answer yet: do the DNS step first.
 
 The deploy takes no IP address: the AWS security group (`ssh_cidr` in the OpenTofu config) is the only IP allow-list.
 

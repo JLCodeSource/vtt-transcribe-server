@@ -2,7 +2,7 @@
 # Create or top up the edge stack's .env ON THE HOST. Secrets are generated here and never leave the box.
 # Idempotent: existing values (the secrets above all) are kept; only missing keys are added, and the
 # host-derived URLs follow the host you pass.
-#   usage: make-env.sh <public-host-or-ip> [directory containing .env, default .]
+#   usage: make-env.sh <public-hostname-or-ip> [directory containing .env, default .]
 set -eu
 HOST="${1:?usage: make-env.sh <public-host-or-ip> [dir]}"
 DIR="${2:-.}"
@@ -32,5 +32,11 @@ add SMTP_FROM noreply@vtt.test
 # Contact address for Let's Encrypt expiry notices (Caddyfile). A role address on the domain, so no personal address is
 # in the repo; pass ACME_EMAIL=... when the file is first created, or edit .env, to use another.
 add ACME_EMAIL "${ACME_EMAIL:-admin@vtt-transcribe.co.uk}"
-set_value FRONTEND_URL "http://$HOST:8000"
-set_value VTT_PUBLIC_URL "http://$HOST:8000"
+# Links the server emails and builds. A hostname is served by Caddy over HTTPS (443, no port); a bare IPv4 address has
+# no certificate, so it keeps the direct http://<ip>:8000 address.
+case "$HOST" in
+  *[!0-9.]*) PUBLIC_URL="https://$HOST" ;;
+  *) PUBLIC_URL="http://$HOST:8000" ;;
+esac
+set_value FRONTEND_URL "$PUBLIC_URL"
+set_value VTT_PUBLIC_URL "$PUBLIC_URL"
