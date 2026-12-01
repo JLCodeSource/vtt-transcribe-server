@@ -79,3 +79,22 @@ def test_acme_email_can_be_set_at_creation_and_is_kept_afterwards(tmp_path: Path
     )
 
     assert run(tmp_path)["ACME_EMAIL"] == "ops@example.test"
+
+
+def test_a_hostname_gets_https_links_without_a_port(tmp_path: Path) -> None:
+    """Caddy terminates TLS on 443: the links the server emails must not point at :8000 or plain http."""
+    env = run(tmp_path, "edge.vtt-transcribe.co.uk")
+
+    assert env["FRONTEND_URL"] == "https://edge.vtt-transcribe.co.uk"
+    assert env["VTT_PUBLIC_URL"] == "https://edge.vtt-transcribe.co.uk"
+
+
+def test_an_existing_box_moves_from_its_address_to_the_hostname_and_back_is_stable(tmp_path: Path) -> None:
+    first = run(tmp_path, "203.0.113.7")
+    second = run(tmp_path, "edge.vtt-transcribe.co.uk")
+    third = run(tmp_path, "edge.vtt-transcribe.co.uk")
+
+    assert first["FRONTEND_URL"] == "http://203.0.113.7:8000"
+    assert second["FRONTEND_URL"] == third["FRONTEND_URL"] == "https://edge.vtt-transcribe.co.uk"
+    assert third["SECRET_KEY"] == first["SECRET_KEY"]
+    assert (tmp_path / ".env").read_text().count("FRONTEND_URL=") == 1
