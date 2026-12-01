@@ -279,7 +279,10 @@ class _OverQuota(Exception):  # noqa: N818
 def _over_quota(used: int, cap: int) -> HTTPException:
     return HTTPException(
         status_code=413,
-        detail=f"Storage limit reached: you are using {used} of {cap} bytes. Delete finished jobs to free space.",
+        detail=(
+            f"Storage limit reached: you are using {_size_label(used)} of {_size_label(cap)} ({used} of {cap} bytes). "
+            "Delete finished jobs to free space."
+        ),
     )
 
 
