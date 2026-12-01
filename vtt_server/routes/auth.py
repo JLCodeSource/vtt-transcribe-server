@@ -12,14 +12,13 @@ from vtt_server import mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
     ACCESS_TOKEN_EXPIRE_MINUTES,
-    MAX_PASSWORD_BYTES,
-    MIN_PASSWORD_LENGTH,
     authenticate_user,
     create_access_token,
     get_current_user_allow_reset,
     get_password_hash,
     get_user_by_email,
     get_user_by_username,
+    password_problem,
     verify_password,
 )
 from vtt_server.database import get_db
@@ -43,13 +42,9 @@ class UserCreate(BaseModel):
 
     @field_validator("password")
     @classmethod
-    def _password_length(cls, value: str) -> str:
-        if len(value) < MIN_PASSWORD_LENGTH:
-            msg = f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
-            raise ValueError(msg)
-        if len(value.encode()) > MAX_PASSWORD_BYTES:
-            msg = f"Password must be at most {MAX_PASSWORD_BYTES} bytes (longer ones are silently cut short by bcrypt)"
-            raise ValueError(msg)
+    def _password_acceptable(cls, value: str) -> str:
+        if problem := password_problem(value):
+            raise ValueError(problem)
         return value
 
 
@@ -161,10 +156,8 @@ async def change_password(
         raise HTTPException(status_code=400, detail="Password sign-in is not available for this account")
     if not verify_password(data.current_password, current_user.hashed_password):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    if len(data.new_password) < MIN_PASSWORD_LENGTH:
-        raise HTTPException(status_code=400, detail=f"New password must be at least {MIN_PASSWORD_LENGTH} characters")
-    if len(data.new_password.encode()) > MAX_PASSWORD_BYTES:
-        raise HTTPException(status_code=400, detail=f"New password must be at most {MAX_PASSWORD_BYTES} bytes")
+    if problem := password_problem(data.new_password):
+        raise HTTPException(status_code=400, detail=problem)
     if data.new_password == data.current_password:
         raise HTTPException(status_code=400, detail="New password must differ from the current one")
     current_user.hashed_password = get_password_hash(data.new_password)
