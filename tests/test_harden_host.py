@@ -14,7 +14,6 @@ import pytest
 from tests import AWS_TEST_DIR
 
 SCRIPT = AWS_TEST_DIR / "harden-host.sh"
-CIDR = "203.0.113.4/32"  # documentation address (RFC 5737), not a real one
 
 
 @dataclass
@@ -70,37 +69,23 @@ def box(tmp_path: Path) -> Box:
     return Box(tmp_path)
 
 
-def test_it_refuses_to_run_without_the_ssh_cidr(box: Box) -> None:
+def test_ufw_denies_incoming_rate_limits_ssh_from_anywhere_and_opens_the_web_ports(box: Box) -> None:
+    """The security group is the only IP allow-list: ufw names no address, so a changed home IP cannot lock us out."""
     result = box.run()
 
-    assert result.returncode != 0
-    assert box.ufw_calls == []
-
-
-@pytest.mark.parametrize("cidr", ["203.0.113.4", "0.0.0.0/0", "not-an-address", "203.0.113.4/32; rm -rf /"])
-def test_it_refuses_a_cidr_that_is_malformed_or_open_to_everyone(box: Box, cidr: str) -> None:
-    result = box.run(cidr)
-
-    assert result.returncode != 0
-    assert box.ufw_calls == []
-
-
-def test_ufw_denies_incoming_and_lets_ssh_in_from_the_cidr_before_it_is_enabled(box: Box) -> None:
-    result = box.run(CIDR)
-
     assert result.returncode == 0, result.stderr
-    ufw = box.ufw_calls
-    assert "ufw default deny incoming" in ufw
-    assert f"ufw allow from {CIDR} to any port 22 proto tcp" in ufw
-    assert f"ufw allow from {CIDR} to any port 8000 proto tcp" in ufw
-    assert "ufw allow 80/tcp" in ufw
-    assert "ufw allow 443/tcp" in ufw
-    assert ufw[-1] == "ufw --force enable"
-    assert ufw.index(f"ufw allow from {CIDR} to any port 22 proto tcp") < ufw.index("ufw --force enable")
+    assert box.ufw_calls == [
+        "ufw default deny incoming",
+        "ufw default allow outgoing",
+        "ufw limit 22/tcp",
+        "ufw allow 80/tcp",
+        "ufw allow 443/tcp",
+        "ufw --force enable",
+    ]
 
 
 def test_it_installs_the_packages_and_enables_the_services(box: Box) -> None:
-    box.run(CIDR)
+    box.run()
 
     install = next(call for call in box.calls if call.startswith("apt-get install"))
     for package in ("ufw", "unattended-upgrades", "fail2ban"):
@@ -110,7 +95,7 @@ def test_it_installs_the_packages_and_enables_the_services(box: Box) -> None:
 
 
 def test_it_installs_the_config_files(box: Box) -> None:
-    box.run(CIDR)
+    box.run()
 
     assert (box.etc / "docker/daemon.json").read_text() == (AWS_TEST_DIR / "docker-daemon.json").read_text()
     assert (box.etc / "apt/apt.conf.d/20auto-upgrades").read_text() == (AWS_TEST_DIR / "20auto-upgrades").read_text()
@@ -118,7 +103,7 @@ def test_it_installs_the_config_files(box: Box) -> None:
 
 
 def test_it_makes_a_private_two_gigabyte_swap_file_and_keeps_it_across_reboots(box: Box) -> None:
-    box.run(CIDR)
+    box.run()
 
     assert f"fallocate -l 2G {box.swapfile}" in box.calls
     assert f"swapon {box.swapfile}" in box.calls
@@ -127,26 +112,26 @@ def test_it_makes_a_private_two_gigabyte_swap_file_and_keeps_it_across_reboots(b
 
 
 def test_it_leaves_an_active_swap_file_alone_and_does_not_duplicate_the_fstab_entry(box: Box) -> None:
-    box.run(CIDR)
+    box.run()
     box.forget_calls()
-    box.run(CIDR, swapon=f"{box.swapfile}\n")
+    box.run(swapon=f"{box.swapfile}\n")
 
     assert not any(call.startswith(("fallocate", "mkswap", "swapon /")) for call in box.calls)
     assert (box.etc / "fstab").read_text().count("none swap") == 1
 
 
 def test_docker_restarts_only_when_the_daemon_config_changed(box: Box) -> None:
-    box.run(CIDR)
+    box.run()
     assert "systemctl restart docker" in box.calls
     box.forget_calls()
 
-    box.run(CIDR)
+    box.run()
 
     assert "systemctl restart docker" not in box.calls
 
 
 def test_it_installs_the_sshd_drop_in_and_validates_it_before_reloading_sshd(box: Box) -> None:
-    result = box.run(CIDR)
+    result = box.run()
 
     assert result.returncode == 0, result.stderr
     drop_in = box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf"
@@ -156,7 +141,7 @@ def test_it_installs_the_sshd_drop_in_and_validates_it_before_reloading_sshd(box
 
 def test_it_removes_the_drop_in_and_stops_when_sshd_rejects_it(box: Box) -> None:
     """A drop-in that fails `sshd -t` must not stay installed: the next sshd restart or reboot would lock us out."""
-    result = box.run(CIDR, sshd_ok=False)
+    result = box.run(sshd_ok=False)
 
     assert result.returncode != 0
     assert not (box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf").exists()
@@ -166,7 +151,7 @@ def test_it_removes_the_drop_in_and_stops_when_sshd_rejects_it(box: Box) -> None
 
 def test_it_refreshes_the_package_lists_before_installing(box: Box) -> None:
     """The existing box's lists may be stale, so installing without an update can fail or pick old versions."""
-    box.run(CIDR)
+    box.run()
 
     install = next(i for i, call in enumerate(box.calls) if call.startswith("apt-get install"))
     assert box.calls.index("apt-get update -q") < install
