@@ -42,8 +42,12 @@ variable "public_key_path" {
 
 variable "ssh_cidr" {
   type        = string
-  default     = "0.0.0.0/0"
-  description = "Who may reach SSH. Narrow this to your IP (x.x.x.x/32) if you can."
+  description = "Who may reach SSH and the edge port: your own IP as x.x.x.x/32. Required; 0.0.0.0/0 is refused."
+
+  validation {
+    condition     = var.ssh_cidr != "0.0.0.0/0"
+    error_message = "ssh_cidr must not be 0.0.0.0/0: set it to your own address (x.x.x.x/32)."
+  }
 }
 
 variable "alert_email" {
@@ -136,7 +140,7 @@ resource "aws_instance" "vtt" {
     set -eux
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y docker.io docker-compose-v2 ufw unattended-upgrades
+    apt-get install -y docker.io docker-compose-v2 ufw unattended-upgrades fail2ban
     systemctl enable --now docker
     usermod -aG docker ubuntu
     # 2 GB of swap so model loading doesn't get OOM-killed on a small instance
