@@ -1,5 +1,6 @@
 #!/bin/sh
-# Harden the AWS box. Run as root on the box by deploy.sh (never by hand), from the folder holding the config files:
+# Harden the AWS box. Run as root on the box by OpenTofu's user_data (first boot) and by deploy.sh (existing box), never by
+# hand, from the folder holding the config files:
 #   sudo ./harden-host.sh
 # Idempotent: safe to run again at any time. It takes no address: the AWS security group (OpenTofu `ssh_cidr`) is the
 # only IP allow-list, so a changed home IP is fixed with one `tofu apply` and ufw can never lock the user out.
