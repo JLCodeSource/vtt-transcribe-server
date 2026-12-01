@@ -11,11 +11,14 @@ verdict() {
   echo "PASS $1: $4"
 }
 
+# in_list "<space separated list>" "<item>": succeeds when the item is in the list.
+in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+
 # not_allowed "<allowed ports>" "<ports, one per line or space separated>": print the ports that are not allowed, each
 # with a leading space (ready to append to a message).
 not_allowed() {
   for port in $2; do
-    case " $1 " in *" $port "*) ;; *) printf ' %s' "$port" ;; esac
+    in_list "$1" "$port" || printf ' %s' "$port"
   done
 }
 
@@ -64,7 +67,7 @@ check_images() {
     [ -n "$image" ] || continue
     case "$image" in
       ghcr.io/jlcodesource/*) ;;
-      *) case " $1 " in *" $image "*) ;; *) bad="$bad $image" ;; esac ;;
+      *) in_list "$1" "$image" || bad="$bad $image" ;;
     esac
   done
   verdict images "$bad" "not ours and not pinned:" "only ghcr.io/jlcodesource/* images plus the pinned: $1"
