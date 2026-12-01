@@ -258,12 +258,11 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     path = directory / f"input{file_ext}"
     try:
         size = await _copy_upload(file, path)
+        if size == 0:
+            raise HTTPException(status_code=422, detail="The uploaded file is empty")
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise
-    if size == 0:
-        shutil.rmtree(directory, ignore_errors=True)
-        raise HTTPException(status_code=422, detail="The uploaded file is empty")
     job["audio_path"] = str(path)
     return size
 
