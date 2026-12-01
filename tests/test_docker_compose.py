@@ -14,11 +14,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+ROOT = Path(__file__).parent.parent
+
 
 @pytest.fixture
 def docker_compose_path() -> Path:
     """Path to the docker-compose.yml file."""
-    return Path(__file__).parent.parent / "docker-compose.yml"
+    return ROOT / "docker-compose.yml"
 
 
 @pytest.fixture
@@ -31,7 +33,7 @@ def docker_compose_config(docker_compose_path: Path) -> dict:
 @pytest.fixture
 def env_example_path() -> Path:
     """Path to the .env.example file."""
-    return Path(__file__).parent.parent / ".env.example"
+    return ROOT / ".env.example"
 
 
 class TestDockerComposeStructure:
@@ -180,7 +182,7 @@ class TestEnvExampleFile:
         assert re.search(r"^\w+=", content, re.MULTILINE), "Missing variable assignments"
 
 
-DOCKERFILE = Path(__file__).parent.parent / "Dockerfile"
+DOCKERFILE = ROOT / "Dockerfile"
 
 
 def _dockerfile() -> str:
@@ -240,7 +242,7 @@ class TestDatabaseSchema:
 
     def test_no_sql_init_script_is_mounted_or_shipped(self) -> None:
         assert not (Path(__file__).parent.parent / "docker" / "init-db.sql").exists()
-        compose = (Path(__file__).parent.parent / "docker-compose.yml").read_text()
+        compose = (ROOT / "docker-compose.yml").read_text()
         assert "docker-entrypoint-initdb.d" not in compose
 
     def test_startup_creates_the_tables_from_the_models(self) -> None:
