@@ -96,35 +96,12 @@ class RateLimiter:
         self.hits: dict[str, deque[float]] = defaultdict(deque)
 
     def check(self, key: str) -> None:
-        """Raise 429 when ``key`` has used up its hits in the window (hits are recorded with ``hit``)."""
+        """Raise 429 when ``key`` has used up its hits in the window (record one with ``hit``)."""
         limit = _int_env(self.limit_env, self.default_limit)
-        window = self.hits[key]
-        now = time.monotonic()
-        while window and now - window[0] > self.window:
-            window.popleft()
-        if limit > 0 and len(window) >= limit:
-            retry = max(1, int(self.window - (now - window[0])))
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail="Too many attempts. Try again later.",
-                headers={"Retry-After": str(retry)},
-            )
-
-    def hit(self, key: str) -> None:
-        """Record one attempt for ``key``."""
-        self.hits[key].append(time.monotonic())
-
-    def reset(self, key: str) -> None:
-        """Forget ``key``'s attempts (after a success)."""
-        self.hits.pop(key, None)
-
-    def __call__(self, request: Request) -> None:
-        limit = _int_env(self.limit_env, self.default_limit)
-        if limit <= 0:
+        window = self.hits.get(key)
+        if limit <= 0 or not window:
             return
-        key = request.client.host if request.client else "unknown"
         now = time.monotonic()
-        window = self.hits[key]
         while window and now - window[0] > self.window:
             window.popleft()
         if len(window) >= limit:
@@ -134,10 +111,25 @@ class RateLimiter:
                 detail="Too many attempts. Try again later.",
                 headers={"Retry-After": str(retry)},
             )
-        window.append(now)
-        if len(self.hits) > 10_000:  # bound memory under a spray of addresses
+
+    def hit(self, key: str) -> None:
+        """Record one attempt for ``key`` (not when the limit is off)."""
+        if _int_env(self.limit_env, self.default_limit) <= 0:
+            return
+        now = time.monotonic()
+        self.hits[key].append(now)
+        if len(self.hits) > 10_000:  # bound memory under a spray of addresses or usernames
             for stale in [k for k, v in self.hits.items() if not v or now - v[-1] > self.window]:
                 del self.hits[stale]
+
+    def reset(self, key: str) -> None:
+        """Forget ``key``'s attempts (after a success)."""
+        self.hits.pop(key, None)
+
+    def __call__(self, request: Request) -> None:
+        key = request.client.host if request.client else "unknown"
+        self.check(key)
+        self.hit(key)
 
 
 def registration_open() -> bool:
