@@ -22,11 +22,10 @@ def ingress_rules() -> dict[int, str]:
     return {int(group(r"from_port\s*=\s*(\d+)", block)): group(r"cidr_blocks\s*=\s*\[(.*?)\]", block) for block in blocks}
 
 
-def test_only_ssh_edge_http_and_https_are_open_and_ssh_and_edge_are_limited_to_the_ssh_cidr() -> None:
-    """Characterisation: this is the group today. 8000 goes with vtt-edge-close-ports, once Caddy fronts edge."""
+def test_only_ssh_http_and_https_are_open_and_ssh_is_limited_to_the_ssh_cidr() -> None:
+    """Edge is reachable only through Caddy on 443: no 8000 (or 8080) rule, whoever the source."""
     assert ingress_rules() == {
         22: "var.ssh_cidr",
-        8000: "var.ssh_cidr",
         80: '"0.0.0.0/0"',
         443: '"0.0.0.0/0"',
     }
