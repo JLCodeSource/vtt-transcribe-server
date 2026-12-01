@@ -1,14 +1,11 @@
 #!/bin/sh
 # Install or refresh the edge stack on the AWS box. Idempotent: safe to run again at any time. Run from your machine:
-#   SSH_CIDR=x.x.x.x/32 deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
-# SSH_CIDR is your own address (the same as ssh_cidr in the OpenTofu config): ufw lets SSH and the edge port in from it
-# only. It is read from the environment so it is never written into the repo.
+#   deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
 # Copies this folder's config, has the HOST generate its secrets (they never leave it), starts the stack, hardens the
 # host (harden-host.sh: ufw, fail2ban, swap, unattended-upgrades, Docker log rotation) and enables the 5-minute update
 # timer. Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
 set -eu
-HOST="${1:?usage: SSH_CIDR=x.x.x.x/32 deploy.sh <ip-or-host> [ssh-key]}"
-SSH_CIDR="${SSH_CIDR:?set SSH_CIDR to your own x.x.x.x/32 (the box firewall lets SSH in from it only)}"
+HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
@@ -29,7 +26,7 @@ sudo cp vtt-edge-update.service vtt-edge-update.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
 # all on-box hardening (sshd drop-in, ufw, fail2ban, swap, updates, Docker logs): the same script OpenTofu's user_data runs
-sudo ./harden-host.sh '$SSH_CIDR'
+sudo ./harden-host.sh
 ./update.sh
 "
 echo "edge is up: server http://$HOST:8000  (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
