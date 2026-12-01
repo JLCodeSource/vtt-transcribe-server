@@ -1,12 +1,13 @@
 """The edge box's compose file trusts forwarded headers from the reverse proxy's fixed address and nobody else."""
 
 import ipaddress
-from pathlib import Path
 
 import pytest
 import yaml
 
-COMPOSE = Path(__file__).parent.parent / "deploy" / "aws-test" / "compose.yml"
+from tests import AWS_TEST_DIR
+
+COMPOSE = AWS_TEST_DIR / "compose.yml"
 
 
 @pytest.fixture

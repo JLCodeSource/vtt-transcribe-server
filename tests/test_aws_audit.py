@@ -5,11 +5,12 @@ status is 0 for a pass and 1 for a fail. The probes themselves (nc, ssh, docker)
 """
 
 import subprocess
-from pathlib import Path
 
 import pytest
 
-LIB = Path(__file__).parent.parent / "deploy" / "aws-test" / "audit-lib.sh"
+from tests import AWS_TEST_DIR
+
+LIB = AWS_TEST_DIR / "audit-lib.sh"
 ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
 
 
