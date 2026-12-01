@@ -196,7 +196,7 @@ class TestOAuthCallback:
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
                 "access_token": "test-token",
-                "userinfo": {"email": "test@example.com", "email_verified": True, "name": "Test User"},
+                "userinfo": {"sub": "g-1", "email": "test@example.com", "email_verified": True, "name": "Test User"},
             }
         )
 
@@ -227,7 +227,7 @@ class TestOAuthCallback:
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
                 "access_token": "test-token",
-                "userinfo": {},  # No email
+                "userinfo": {"sub": "g-1"},  # No email
             }
         )
 
@@ -247,7 +247,7 @@ class TestOAuthCallback:
         # Mock GitHub user API response
         user_response = MagicMock()
         user_response.status_code = 200
-        user_response.json.return_value = {"email": "test@example.com", "login": "testuser"}
+        user_response.json.return_value = {"id": 1, "email": "test@example.com", "login": "testuser"}
         mock_oauth_client.get = AsyncMock(return_value=user_response)
 
         # Create mock user
@@ -277,7 +277,7 @@ class TestOAuthCallback:
         # Mock GitHub user API response (no email)
         user_response = MagicMock()
         user_response.status_code = 200
-        user_response.json.return_value = {"login": "testuser"}  # No email
+        user_response.json.return_value = {"id": 1, "login": "testuser"}  # No email
 
         # Mock GitHub emails API response
         emails_response = MagicMock()
@@ -328,7 +328,7 @@ class TestOAuthCallback:
         """Should log in existing OAuth user."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "existing@example.com", "email_verified": True},
+                "userinfo": {"sub": "g-1", "email": "existing@example.com", "email_verified": True},
             }
         )
 
@@ -359,7 +359,7 @@ class TestOAuthCallback:
         """Should prevent OAuth login for non-OAuth users (account takeover protection)."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "regular@example.com", "email_verified": True},
+                "userinfo": {"sub": "g-1", "email": "regular@example.com", "email_verified": True},
             }
         )
 
@@ -381,7 +381,7 @@ class TestOAuthCallback:
         """Should generate unique username when collision occurs."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
-                "userinfo": {"email": "test@example.com", "email_verified": True},
+                "userinfo": {"sub": "g-1", "email": "test@example.com", "email_verified": True},
             }
         )
 
