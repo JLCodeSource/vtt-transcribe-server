@@ -2,9 +2,9 @@
 
 import re
 
-from tests import AWS_TEST
+from tests import AWS_TEST_DIR
 
-MAIN = (AWS_TEST / "tofu" / "main.tf").read_text()
+MAIN = (AWS_TEST_DIR / "tofu" / "main.tf").read_text()
 
 
 def group(pattern: str, text: str) -> str:

@@ -190,6 +190,29 @@ your OpenAI key (stored encrypted, shown only as its last four characters, used 
 password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, new users get a welcome email and job owners
 get a "ready / failed" email linking to the job unless they opt out. There is no email verification step.
 
+## Retention, deletion and backups
+
+What is stored: accounts (hashed passwords; an OpenAI key only if the user saves one, encrypted), uploaded audio under
+`VTT_DATA_DIR`, and each job's transcript with every version (translations, speaker runs) in the database. The web app
+carries a short privacy notice (linked from the sign-in page and the footer) that says the same to users.
+
+- **Retention** applies to a finished (completed, failed or cancelled) job with its audio and all its versions together.
+  Policies are `keep` (until the user deletes it), `hold` (N days after finishing, 1 to 3650) and `delete` (15 minutes
+  after the first download, or 24 hours after finishing if never downloaded). Precedence: the choice on the upload or job,
+  then the user's profile default, then the platform default, which is `hold` for **7 days** (`VTT_DEFAULT_RETENTION_DAYS`;
+  `VTT_DELETE_GRACE_MINUTES` and `VTT_DELETE_UNDOWNLOADED_HOURS` tune `delete`). A background sweep (every
+  `VTT_SWEEP_INTERVAL_SECONDS`, 300 by default) removes expired jobs. Queued and running jobs never expire.
+- **Deletion**: a user can delete a job from the Jobs page, or their whole account from Profile (jobs, audio, versions,
+  saved key). An administrator can delete a user the same way. Account deletion removes the database rows and every job
+  directory the user owned, whether or not the job is held in memory.
+- **Audio leaves the server only for the OpenAI engine**, and only when the user chooses it. The local engine and speaker
+  identification run on the server.
+- **Backups** are not made by this application: the operator makes them (tracked as `vtt-o7j`: PostgreSQL dumps and
+  upload/version files to S3, with a lifecycle rule that expires old backups, plus EBS snapshots). Deleting a job or an
+  account does not reach into backups already taken: its data stays in them until they expire under that S3 lifecycle
+  rule, so the backup retention period is the longest a deleted item can persist. Set the lifecycle expiry to match what
+  the privacy notice promises users.
+
 ## Security
 
 Every `/api` endpoint and the job WebSocket require a signed-in, active user, and each job belongs to the user who

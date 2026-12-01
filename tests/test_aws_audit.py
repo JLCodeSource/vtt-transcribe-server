@@ -8,9 +8,9 @@ import subprocess
 
 import pytest
 
-from tests import AWS_TEST
+from tests import AWS_TEST_DIR
 
-LIB = AWS_TEST / "audit-lib.sh"
+LIB = AWS_TEST_DIR / "audit-lib.sh"
 ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
 
 

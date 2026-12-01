@@ -1,14 +1,14 @@
 """The box's sshd hardening drop-in (deploy/aws-test/sshd-hardening.conf) and its installation by deploy.sh."""
 
-from tests import AWS_TEST
+from tests import AWS_TEST_DIR as FOLDER
 
 
 def deploy_script() -> str:
-    return (AWS_TEST / "deploy.sh").read_text()
+    return (FOLDER / "deploy.sh").read_text()
 
 
 def settings() -> dict[str, str]:
-    lines = (AWS_TEST / "sshd-hardening.conf").read_text().splitlines()
+    lines = (FOLDER / "sshd-hardening.conf").read_text().splitlines()
     return dict(line.split(None, 1) for line in lines if line.strip() and not line.startswith("#"))
 
 

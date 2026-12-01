@@ -12,7 +12,7 @@ Everything is in `deploy/aws-test/`:
 
 | File | What it does |
 | --- | --- |
-| `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit`. |
+| `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit`, and a `caddy` address-holder stub (profile `proxy`, off by default). |
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it. Idempotent. |
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
@@ -69,6 +69,17 @@ then pulls that exact image (which never changes) and stays put.
 
 To go back to following `edge`, delete those lines and run `./update.sh`. Data lives in named volumes
 (`vtt-edge_data`, `_models`, `_jobs`, `_uploads`) and survives all of this.
+
+## Trusted proxy (forwarded headers)
+
+Per-address rate limits key on the client address, so the server must believe `X-Forwarded-For` only from the reverse
+proxy. `compose.yml` puts `server` and `caddy` on the `edge` network (`172.31.40.0/24`), fixes Caddy at `172.31.40.10`
+and sets the server's `FORWARDED_ALLOW_IPS` to exactly that address (never `*`). Clients that reach `:8000` directly are
+seen at their own address, and a forged header from them is ignored. Caddy's `reverse_proxy` discards an incoming
+`X-Forwarded-For` from an untrusted client and sets it to the client's address (it only keeps one from `trusted_proxies`,
+which we leave unset). The `caddy` service is a stub: the domain, certificates and ports come with bead vtt-c7f. Tests:
+`tests/test_edge_compose.py` (the config) and `tests/test_api/test_proxy_address.py` (two clients, separate budgets; a
+spoofed header from a non-proxy address is ignored).
 
 ## SSH and port allow-list
 

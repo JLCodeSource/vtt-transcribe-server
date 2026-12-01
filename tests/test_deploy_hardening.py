@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST
+from tests import AWS_TEST_DIR
 
 CIDR = "203.0.113.4/32"  # documentation address (RFC 5737)
 HARDENING_FILES = ("harden-host.sh", "docker-daemon.json", "20auto-upgrades", "fail2ban-sshd.local")
@@ -31,7 +31,7 @@ class Deploy:
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
         path = f"{self.bindir}{os.pathsep}{os.environ['PATH']}"
         return subprocess.run(
-            [str(AWS_TEST / "deploy.sh"), "box.example.test", "/nonexistent/key"],
+            [str(AWS_TEST_DIR / "deploy.sh"), "box.example.test", "/nonexistent/key"],
             capture_output=True,
             text=True,
             env={"PATH": path, "HOME": str(self.home), **env},

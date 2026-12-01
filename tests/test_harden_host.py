@@ -11,9 +11,9 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST
+from tests import AWS_TEST_DIR
 
-SCRIPT = AWS_TEST / "harden-host.sh"
+SCRIPT = AWS_TEST_DIR / "harden-host.sh"
 CIDR = "203.0.113.4/32"  # documentation address (RFC 5737), not a real one
 
 
@@ -106,9 +106,9 @@ def test_it_installs_the_packages_and_enables_the_services(box: Box) -> None:
 def test_it_installs_the_config_files(box: Box) -> None:
     box.run(CIDR)
 
-    assert (box.etc / "docker/daemon.json").read_text() == (AWS_TEST / "docker-daemon.json").read_text()
-    assert (box.etc / "apt/apt.conf.d/20auto-upgrades").read_text() == (AWS_TEST / "20auto-upgrades").read_text()
-    assert (box.etc / "fail2ban/jail.d/vtt-sshd.local").read_text() == (AWS_TEST / "fail2ban-sshd.local").read_text()
+    assert (box.etc / "docker/daemon.json").read_text() == (AWS_TEST_DIR / "docker-daemon.json").read_text()
+    assert (box.etc / "apt/apt.conf.d/20auto-upgrades").read_text() == (AWS_TEST_DIR / "20auto-upgrades").read_text()
+    assert (box.etc / "fail2ban/jail.d/vtt-sshd.local").read_text() == (AWS_TEST_DIR / "fail2ban-sshd.local").read_text()
 
 
 def test_it_makes_a_private_two_gigabyte_swap_file_and_keeps_it_across_reboots(box: Box) -> None:
