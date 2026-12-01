@@ -51,9 +51,11 @@ def user_data() -> str:
     return group(r"user_data\s*=\s*<<-EOT\n(.*?)\n\s*EOT", MAIN)
 
 
-def test_a_fresh_box_runs_the_same_harden_host_script_as_deploy_sh() -> None:
-    assert "harden-host.sh '${var.ssh_cidr}'" in user_data()
-    assert "harden-host.sh '$SSH_CIDR'" in (AWS_TEST_DIR / "deploy.sh").read_text()
+def test_a_fresh_box_runs_the_same_harden_host_script_as_deploy_sh_with_no_address() -> None:
+    """The security group is the only IP allow-list: the user's IP must not land in user_data (or in ufw)."""
+    assert user_data().rstrip().endswith("./harden-host.sh")
+    assert "ssh_cidr" not in user_data()
+    assert "sudo ./harden-host.sh\n" in (AWS_TEST_DIR / "deploy.sh").read_text()
 
 
 def test_user_data_embeds_every_file_the_script_reads_and_deploy_sh_ships_the_same() -> None:
