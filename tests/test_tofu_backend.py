@@ -5,9 +5,7 @@ Nothing account-specific is committed: bucket, key and region come from an untra
 
 import re
 
-from tests import AWS_TEST_DIR
-
-TOFU = AWS_TEST_DIR / "tofu"
+from tests import TOFU_DIR as TOFU
 BACKEND = (TOFU / "backend.tf").read_text()
 
 

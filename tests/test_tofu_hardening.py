@@ -3,9 +3,9 @@
 import base64
 import re
 
-from tests import AWS_TEST_DIR, HARDENING_FILES
+from tests import AWS_TEST_DIR, HARDENING_FILES, TOFU_DIR
 
-MAIN = (AWS_TEST_DIR / "tofu" / "main.tf").read_text()
+MAIN = (TOFU_DIR / "main.tf").read_text()
 
 
 def group(pattern: str, text: str) -> str:
