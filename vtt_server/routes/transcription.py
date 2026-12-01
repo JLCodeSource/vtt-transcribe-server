@@ -22,7 +22,7 @@ from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import mailer, retention, versions
-from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view
+from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -257,8 +257,22 @@ def _supported_extension(filename: str | None) -> str:
     return file_ext
 
 
-async def _copy_upload(file: UploadFile, path: Path) -> int:
-    """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes the size limit."""
+class _OverQuota(Exception):  # noqa: N818
+    """An upload passed what is left of the user's storage cap."""
+
+
+def _over_quota(used: int, cap: int) -> HTTPException:
+    return HTTPException(
+        status_code=413,
+        detail=f"Storage limit reached: you are using {used} of {cap} bytes. Delete finished jobs to free space.",
+    )
+
+
+async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = None) -> int:
+    """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes a limit.
+
+    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap).
+    """
     size = 0
     with path.open("wb") as out:
         while chunk := await file.read(UPLOAD_CHUNK):
@@ -266,6 +280,9 @@ async def _copy_upload(file: UploadFile, path: Path) -> int:
             if size > MAX_FILE_SIZE:
                 logger.warning("Upload refused: file too large", extra={"file_name": file.filename, "size": size})
                 raise _too_large(size)
+            if quota_left is not None and size > quota_left:
+                logger.warning("Upload refused: storage cap", extra={"file_name": file.filename, "size": size})
+                raise _OverQuota
             await asyncio.to_thread(out.write, chunk)
     return size
 
@@ -279,10 +296,15 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     directory = _job_dir(job["job_id"])
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"input{file_ext}"
+    cap = storage_cap()
+    used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
-        size = await _copy_upload(file, path)
+        size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+    except _OverQuota:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise _over_quota(used, cap or 0) from None
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise

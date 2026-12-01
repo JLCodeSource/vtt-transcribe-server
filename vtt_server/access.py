@@ -24,6 +24,17 @@ def _jobs() -> dict[str, dict[str, Any]]:
     return jobs
 
 
+def storage_cap() -> int | None:
+    """Per-user limit on stored audio in bytes (``VTT_USER_STORAGE_QUOTA_BYTES``); ``None`` (unset or 0) means no limit."""
+    cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0)
+    return cap if cap > 0 else None
+
+
+def storage_used(user_id: int | None) -> int:
+    """Bytes of audio the user's jobs currently hold on disk."""
+    return sum(int(j.get("file_size") or 0) for j in _jobs().values() if j.get("user_id") == user_id)
+
+
 # Internals that are bulky, secret or not JSON-serialisable; speaker data has its own endpoints.
 _HIDDEN = {
     "progress_updates", "segments", "speaker_names", "translations", "diarizations", "dia_seq", "schema",
