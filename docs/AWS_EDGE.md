@@ -17,6 +17,7 @@ Everything is in `deploy/aws-test/`:
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `sshd-hardening.conf` | sshd drop-in installed by `deploy.sh`: key-only logins, no root login. |
+| `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert). |
@@ -40,8 +41,11 @@ deliberately uses neither 80 nor 443: those are kept for the production stack an
 ## First deploy / refresh
 
 ```bash
-deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
+SSH_CIDR=x.x.x.x/32 deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
 ```
+
+`SSH_CIDR` is your own address, the same as `ssh_cidr` in the OpenTofu config. It is required (the deploy refuses
+without it) and is passed in the environment, so it is never written into the repo.
 
 Run it again whenever the config in this folder changes (it copies the files and restarts only what differs). To check:
 
@@ -68,10 +72,12 @@ To go back to following `edge`, delete those lines and run `./update.sh`. Data l
 
 ## SSH and port allow-list
 
-The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker publishes ports around the host's `ufw`.
+The security group `vtt-temp` (see `tofu/main.tf`) is the outer firewall, and `ufw` on the host (see "Host hardening")
+is a second layer. Docker publishes ports around `ufw`, so the group stays the real gate for published ports, and
+compose publishes only the intended ones (everything else, like Mailpit's UI, binds `127.0.0.1`).
 
-- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). The default in the config is
-  `0.0.0.0/0`: always set it. If your IP changes, edit the value and run `./tofu.sh apply`.
+- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). It has no default and
+  `0.0.0.0/0` is refused. If your IP changes, edit the value and run `./tofu.sh apply`.
 - **80 and 443** are open to the world (reserved for production behind Caddy; nothing listens on them for edge).
 - **8000** (edge server) must be allowed from the same CIDR, or reached through an ssh tunnel
   (`ssh -L 8000:localhost:8000 ubuntu@<ip>`).
@@ -84,6 +90,19 @@ The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker 
   `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
 The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untracked. Back them up yourself.
+
+## Host hardening
+
+`deploy.sh` runs `harden-host.sh <SSH_CIDR>` on the box as root after the sshd drop-in. It is idempotent and the
+only way these are set (never by hand):
+
+| What | How |
+| --- | --- |
+| Firewall | `ufw` deny incoming; 22 and 8000 from `SSH_CIDR` only; 80 and 443 open (Caddy, `vtt-c7f`). SSH is allowed in before `ufw` is enabled, and a malformed or `/0` CIDR is refused, so it cannot lock the box or open SSH to the world. The 8000 rule goes with the security-group rule (`vtt-edge-close-ports`). |
+| Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
+| Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
+| Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
+| Docker logs | `/etc/docker/daemon.json`: `json-file`, 10 MB x 3 files per container. Docker restarts once, when the file changes; the setting reaches existing containers when they are recreated. |
 
 ## Security audit
 
@@ -106,6 +125,11 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit. The poller (`update.sh`) pulls `server` only. |
 | `modes` (box) | `.env` and `authorized_keys` are 600, `~/.ssh` is 700, nothing in the stack is world-writable. |
 | `secrets` (box) | No `.env` secret value appears in a running image's config or history. |
+| `ufw` (box) | `ufw` is active, denies incoming by default, allows only documented ports, and 22 and 8000 only from an address range (never Anywhere). |
+| `updates` (box) | `unattended-upgrades` is installed, the daily list refresh and upgrade are on, and `apt-daily-upgrade.timer` is active. |
+| `fail2ban` (box) | `fail2ban` is running the `sshd` jail. |
+| `swap` (box) | At least 2 GB of swap is active. |
+| `docker-logs` (box) | `/etc/docker/daemon.json` sets `json-file` with `max-size` and `max-file`. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
 
