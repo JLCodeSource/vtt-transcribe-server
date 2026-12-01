@@ -64,3 +64,25 @@ def test_detect_language_removes_its_temp_file(monkeypatch: pytest.MonkeyPatch, 
     failed = client.post("/api/detect-language", files={"file": ("a.mp3", b"audio")}, data={"api_key": "k"})
     assert failed.status_code == 500
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("path", ["/api/transcribe", "/api/diarize"])
+def test_empty_upload_is_refused_and_leaves_no_folder(data_dir: Path, path: str) -> None:
+    client = TestClient(app)
+    response = client.post(path, files={"file": ("silence.mp3", b"")}, data={"api_key": "k"})
+    assert response.status_code == 422
+    assert "empty" in response.json()["detail"].lower()
+    assert list(data_dir.iterdir()) == []
+
+
+def test_job_that_cannot_be_saved_leaves_no_folder(data_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def broken_save(_job: dict) -> None:
+        msg = "database is down"
+        raise OSError(msg)
+
+    monkeypatch.setattr(tx.store, "save", broken_save)
+    client = TestClient(app, raise_server_exceptions=False)
+    response = client.post("/api/transcribe", files={"file": ("a.mp3", b"audio")}, data={"api_key": "k"})
+    assert response.status_code == 500
+    assert list(data_dir.iterdir()) == []
+    assert tx.jobs == {}
