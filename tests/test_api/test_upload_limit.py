@@ -39,11 +39,12 @@ def test_declared_oversize_body_is_refused_before_parsing(path: str, parser_call
     assert parser_calls == []
 
 
-def test_oversize_body_without_content_length_is_cut_off_while_streaming(parser_calls: list[int]) -> None:
+@pytest.mark.usefixtures("parser_calls")
+def test_oversize_body_without_content_length_is_cut_off_while_streaming() -> None:
     client = TestClient(app)
 
     def body() -> Iterator[bytes]:  # no Content-Length: sent chunked
-        yield b"--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.mp3\"\r\n\r\n"
+        yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\n\r\n'
         for _ in range(8):
             yield b"x" * (512 * 1024)
 
