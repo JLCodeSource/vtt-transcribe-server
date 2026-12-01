@@ -8,6 +8,10 @@ terraform {
       source  = "hashicorp/aws"
       version = "~> 5.0"
     }
+    cloudflare = {
+      source  = "cloudflare/cloudflare"
+      version = "5.28.1" # exact: DNS changes are not something to upgrade by accident
+    }
   }
 }
 
@@ -19,6 +23,10 @@ provider "aws" {
     }
   }
 }
+
+# The API token (Zone:DNS:Edit on the one zone) is read from CLOUDFLARE_API_TOKEN in the environment: tofu.sh passes
+# ~/.config/vtt/.env to the container. It is never a variable, a file in this folder or in the state.
+provider "cloudflare" {}
 
 variable "region" {
   type    = string
@@ -204,6 +212,39 @@ resource "aws_budgets_budget" "monthly" {
     notification_type          = "FORECASTED"
     subscriber_email_addresses = [var.alert_email]
   }
+}
+
+# DNS (docs/AWS_EDGE.md, "DNS and certificates"). DNS only (proxied = false) so Let's Encrypt can reach Caddy directly;
+# switching to the Cloudflare proxy is an optional later step. The apex and www are production; edge is this stack.
+data "cloudflare_zones" "vtt" {
+  name = "vtt-transcribe.co.uk"
+}
+
+resource "cloudflare_dns_record" "apex" {
+  zone_id = data.cloudflare_zones.vtt.result[0].id
+  name    = "vtt-transcribe.co.uk"
+  type    = "A"
+  content = aws_eip.vtt.public_ip
+  ttl     = 300
+  proxied = false
+}
+
+resource "cloudflare_dns_record" "www" {
+  zone_id = data.cloudflare_zones.vtt.result[0].id
+  name    = "www.vtt-transcribe.co.uk"
+  type    = "A"
+  content = aws_eip.vtt.public_ip
+  ttl     = 300
+  proxied = false
+}
+
+resource "cloudflare_dns_record" "edge" {
+  zone_id = data.cloudflare_zones.vtt.result[0].id
+  name    = "edge.vtt-transcribe.co.uk"
+  type    = "A"
+  content = aws_eip.vtt.public_ip
+  ttl     = 300
+  proxied = false
 }
 
 output "public_ip" {
