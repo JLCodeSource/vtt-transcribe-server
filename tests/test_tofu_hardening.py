@@ -6,6 +6,7 @@ import re
 from tests import AWS_TEST_DIR, HARDENING_FILES
 
 MAIN = (AWS_TEST_DIR / "tofu" / "main.tf").read_text()
+DEPLOY = (AWS_TEST_DIR / "deploy.sh").read_text()
 
 
 def group(pattern: str, text: str) -> str:
@@ -55,13 +56,13 @@ def test_a_fresh_box_runs_the_same_harden_host_script_as_deploy_sh_with_no_addre
     """The security group is the only IP allow-list: the user's IP must not land in user_data (or in ufw)."""
     assert user_data().rstrip().endswith("./harden-host.sh")
     assert "ssh_cidr" not in user_data()
-    assert "sudo ./harden-host.sh\n" in (AWS_TEST_DIR / "deploy.sh").read_text()
+    assert "sudo ./harden-host.sh\n" in DEPLOY
 
 
 def test_user_data_embeds_every_file_the_script_reads_and_deploy_sh_ships_the_same() -> None:
     """The script reads its config from its own folder, so a fresh box needs all of them next to it."""
     embedded = group(r"harden_files\s*=\s*\[(.*?)\]", MAIN)
-    deploy_words = re.findall(r"[\w.-]+", (AWS_TEST_DIR / "deploy.sh").read_text())  # however it spells the paths
+    deploy_words = re.findall(r"[\w.-]+", DEPLOY)  # however it spells the paths
     for name in HARDENING_FILES:
         assert f'"{name}"' in embedded, name
         assert name in deploy_words, name
