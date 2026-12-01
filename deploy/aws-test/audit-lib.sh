@@ -96,3 +96,6 @@ check_swap() {
   verdict swap "$([ "$total" -ge "$min" ] || echo "$((total / 1048576)) MiB active, want at least $((min / 1048576)) MiB")" \
     "not enough swap:" "swap active ($((total / 1048576)) MiB)"
 }
+
+# check_docker_logs: stdin is /etc/docker/daemon.json. Stub: not implemented yet.
+check_docker_logs() { :; }

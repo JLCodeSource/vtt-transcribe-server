@@ -251,3 +251,33 @@ def test_swap_fails_when_the_swap_is_too_small_to_help() -> None:
 
     assert status == 1
     assert "256" in out
+
+
+DAEMON_JSON = """{
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" }
+}
+"""
+
+
+def test_docker_logs_pass_when_the_daemon_rotates_json_file_logs() -> None:
+    status, out = check("check_docker_logs", DAEMON_JSON)
+
+    assert status == 0
+    assert out.startswith("PASS docker-logs")
+
+
+@pytest.mark.parametrize("missing", ["max-size", "max-file", "json-file"])
+def test_docker_logs_fail_when_a_rotation_setting_is_missing(missing: str) -> None:
+    status, out = check("check_docker_logs", DAEMON_JSON.replace(missing, "other"))
+
+    assert status == 1
+    assert out.startswith("FAIL docker-logs")
+    assert missing in out
+
+
+def test_docker_logs_fail_when_there_is_no_daemon_config() -> None:
+    status, out = check("check_docker_logs", "")
+
+    assert status == 1
+    assert out.startswith("FAIL docker-logs")
