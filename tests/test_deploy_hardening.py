@@ -1,4 +1,4 @@
-"""deploy/aws-test/deploy.sh runs harden-host.sh on the box, with the SSH CIDR the operator passes in the environment.
+"""deploy/aws-test/deploy.sh runs harden-host.sh on the box with no address (the security group is the IP allow-list).
 
 deploy.sh is run here against fake `ssh` and `scp` that record what they are asked to do.
 """
@@ -10,8 +10,6 @@ from pathlib import Path
 import pytest
 
 from tests import AWS_TEST_DIR, HARDENING_FILES
-
-CIDR = "203.0.113.4/32"  # documentation address (RFC 5737)
 
 
 class Deploy:
@@ -47,25 +45,19 @@ def deploy(tmp_path: Path) -> Deploy:
     return Deploy(tmp_path)
 
 
-def test_it_refuses_to_deploy_without_the_ssh_cidr_and_touches_nothing(deploy: Deploy) -> None:
-    result = deploy.run()
-
-    assert result.returncode != 0
-    assert "SSH_CIDR" in result.stderr
-    assert deploy.calls("") == []
-
-
 def test_it_copies_the_hardening_files_to_the_box(deploy: Deploy) -> None:
-    deploy.run(SSH_CIDR=CIDR)
+    deploy.run()
 
     scp = deploy.calls("scp")[0]
     for name in HARDENING_FILES:
         assert f"/{name}" in scp
 
 
-def test_it_hardens_the_host_with_the_cidr_before_the_stack_is_updated(deploy: Deploy) -> None:
-    deploy.run(SSH_CIDR=CIDR)
+def test_it_hardens_the_host_with_no_address_before_the_stack_is_updated(deploy: Deploy) -> None:
+    """The security group is the only IP allow-list: the box is told no address, so a changed IP cannot lock it out."""
+    deploy.run()
 
     remote = next(call for call in deploy.calls("ssh") if "harden-host.sh" in call)
-    assert f"sudo ./harden-host.sh '{CIDR}'" in remote
+    assert "sudo ./harden-host.sh\n" in remote
+    assert "CIDR" not in remote
     assert remote.index("harden-host.sh") < remote.index("./update.sh")
