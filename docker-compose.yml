@@ -91,6 +91,10 @@ services:
       # Logging
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       LOG_FORMAT: ${LOG_FORMAT:-json}
+
+      # Trust X-Forwarded-For only from the bundled frontend proxy (fixed address below), so rate limits see each
+      # client's own address and a client cannot choose it. Use your own proxy's address if you front the API directly.
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-172.30.0.10}
     volumes:
       - upload_data:/app/uploads
       - job_data:/app/jobs
@@ -128,7 +132,8 @@ services:
       timeout: 10s
       retries: 3
     networks:
-      - vtt-network
+      vtt-network:
+        ipv4_address: 172.30.0.10  # the one address the API trusts for X-Forwarded-For
     profiles:
       - frontend
 
@@ -143,3 +148,6 @@ volumes:
 networks:
   vtt-network:
     driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24

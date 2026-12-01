@@ -204,6 +204,9 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 | `VTT_ALLOW_REGISTRATION` | `true` | `false` closes self-service sign-up; create users another way and promote with `python -m vtt_server.manage` |
 | `VTT_LOGIN_RATE_LIMIT` / `VTT_REGISTER_RATE_LIMIT` | `10` / `5` | attempts per client address per 5 minutes before `429` (`0` disables) |
 | `VTT_LOGIN_ACCOUNT_RATE_LIMIT` | `5` | failed sign-ins (and wrong "current password" entries in change-password and account deletion) per username per 15 minutes before `429`, from any address; a good one clears the count (`0` disables). Someone who knows a username can lock it out for up to 15 minutes by failing on purpose |
+| `VTT_JOB_ADDRESS_RATE_LIMIT` / `VTT_JOB_RATE_LIMIT` | `60` / `30` | submissions per client address / per account per hour before `429`, shared by transcribe, diarize, detect-language and translate; every attempt counts, accepted or not (`0` disables) |
+| `VTT_OAUTH_RATE_LIMIT` | `30` | OAuth sign-in and callback requests per client address per 5 minutes (`0` disables) |
+| `VTT_MAIL_RECIPIENT_RATE_LIMIT` / `VTT_MAIL_RATE_LIMIT` | `5` / `200` | emails per recipient address / per server per hour; sign-up accepts any address, so this stops the server being used to flood a stranger. Over the cap a message is dropped and logged (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS_PER_USER` | `10` | queued + running jobs per user before `429` (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS` | `50` | queued + running jobs on the whole server before `503` (`0` disables) |
 | `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart |
@@ -229,8 +232,12 @@ Before exposing an instance to the internet:
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
   `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.
 - Changing a password (yourself, or an administrator's reset) signs that account out everywhere: older tokens stop working.
-- The rate limits use the address the server sees. Behind a reverse proxy that is the proxy unless uvicorn is told to trust it
-  (`FORWARDED_ALLOW_IPS`), in which case every user shares one address budget.
+- The rate limits use the client's address. Behind a reverse proxy the server only sees the proxy, so uvicorn must read
+  `X-Forwarded-For` from it: the image runs uvicorn with `--proxy-headers` and trusts the addresses in `FORWARDED_ALLOW_IPS`
+  (default `127.0.0.1`). Set it to your proxy's address only, never `*`: a trusted address can name any client, so anything
+  wider lets users pick their own address and dodge the limits. The proxy must also overwrite or append to `X-Forwarded-For`
+  (Caddy and the bundled nginx do). `docker-compose.yml` fixes the frontend proxy at `172.30.0.10` and trusts only that;
+  if the API port is also published to the internet, those direct clients are seen at their own address and are not trusted.
 - Jobs and uploads are held on the server's disk and in memory; there is no automatic retention yet, so delete jobs you no longer
   need and size the host for the local engines (`engine=local` wants 2 GB or more).
 - Rate limits are per process and in memory, so they reset on restart and are not shared between replicas.

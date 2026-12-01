@@ -91,7 +91,11 @@ USER vttuser
 
 EXPOSE 8000
 
-CMD ["uvicorn", "vtt_server.app:app", "--host", "0.0.0.0", "--port", "8000"]
+# Rate limits key on the client address. uvicorn reads X-Forwarded-For only from the addresses in FORWARDED_ALLOW_IPS,
+# so behind a reverse proxy set it to the proxy's address (never "*", which lets any client choose its own address).
+ENV FORWARDED_ALLOW_IPS=127.0.0.1
+
+CMD ["uvicorn", "vtt_server.app:app", "--host", "0.0.0.0", "--port", "8000", "--proxy-headers"]
 
 # ============================================================================
 # Frontend build (only used by the api-ui target)
