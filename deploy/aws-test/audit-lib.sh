@@ -108,5 +108,17 @@ check_docker_logs() {
   verdict docker-logs "$bad" "Docker daemon log rotation is missing:" "json-file logs rotate (max-size and max-file set)"
 }
 
-# check_unattended_upgrades: stdin is `apt-config dump APT::Periodic` followed by two probe lines. Stub: not implemented yet.
-check_unattended_upgrades() { :; }
+# check_unattended_upgrades: stdin is `apt-config dump APT::Periodic` followed by two probe lines the box prints:
+#   apt-daily-upgrade.timer <systemctl is-active>
+#   unattended-upgrades <dpkg status: "installed" when the package is there>
+# Security updates must be on (daily list refresh + upgrade), the package present, and its systemd timer running.
+check_unattended_upgrades() {
+  facts=$(cat)
+  bad=""
+  for key in Update-Package-Lists Unattended-Upgrade; do
+    printf '%s\n' "$facts" | grep -qE "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
+  done
+  printf '%s\n' "$facts" | grep -qx 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
+  printf '%s\n' "$facts" | grep -qx 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
+  verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
+}
