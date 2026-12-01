@@ -6,7 +6,7 @@ describe('Privacy notice', () => {
   it('says what is stored', () => {
     render(Privacy);
     expect(screen.getByRole('heading', { name: /privacy notice/i })).toBeTruthy();
-    expect(screen.getByText(/your account/i)).toBeTruthy();
+    expect(screen.getByText(/^Your account:/)).toBeTruthy();
     expect(screen.getByText(/uploaded audio and video/i)).toBeTruthy();
     expect(screen.getByText(/every version/i)).toBeTruthy();
   });
