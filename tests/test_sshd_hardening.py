@@ -23,3 +23,12 @@ def test_deploy_installs_it_and_validates_before_reloading_sshd() -> None:
 
     assert "sshd-hardening.conf" in script
     assert script.index("sshd -t") < script.index("systemctl reload ssh")
+
+
+def test_deploy_removes_the_drop_in_when_sshd_rejects_it() -> None:
+    """A drop-in that fails `sshd -t` must not stay installed: the next sshd restart or reboot would lock us out."""
+    script = (FOLDER / "deploy.sh").read_text()
+    check = next(line for line in script.splitlines() if "sshd -t" in line)
+    assert "||" in check
+    assert "rm -f" in check
+    assert "10-vtt-hardening.conf" in check
