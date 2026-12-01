@@ -203,7 +203,9 @@ def test_delete_account_removes_persisted_jobs_versions_and_directories_not_held
         async with db() as session:
             for job_id, user_id in (("persisted", 2), ("keep-me", 1)):
                 state = json.dumps({"translations": {"fr": {"texts": ["bonjour"]}}, "diarizations": [{"id": "d1"}]})
-                session.add(TranscriptionJob(job_id=job_id, user_id=user_id, filename="a.mp3", status="completed", state=state))
+                session.add(
+                    TranscriptionJob(job_id=job_id, user_id=user_id, filename="a.mp3", status="completed", state=state)
+                )
             await session.commit()
 
     asyncio.run(seed())
