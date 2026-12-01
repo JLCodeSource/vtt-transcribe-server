@@ -263,13 +263,17 @@ describe('Privacy notice links', () => {
   it('links the privacy notice from the footer when signed in', async () => {
     localStorage.setItem('access_token', 'tok');
     localStorage.setItem('username', 'alice');
-    fetchMock.mockResolvedValue({
+    fetchMock.mockImplementation(async (url: string) => ({
       ok: true,
-      json: async () => ({ is_superuser: false, must_change_password: false, providers: [] }),
-    });
+      json: async () =>
+        String(url).includes('/api/engines')
+          ? { engines: [] }
+          : { is_superuser: false, must_change_password: false },
+    }));
     render(App);
 
-    await fireEvent.click(await screen.findByRole('button', { name: /privacy notice/i }));
+    await screen.findByText(/Drop your video or audio files here/i); // the stored session is restored
+    await fireEvent.click(screen.getByRole('button', { name: /privacy notice/i }));
     expect(await screen.findByRole('heading', { name: /privacy notice/i })).toBeTruthy();
   });
 });
