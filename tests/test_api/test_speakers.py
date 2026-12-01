@@ -2,6 +2,7 @@
 
 import asyncio
 import io
+import subprocess
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -101,6 +102,28 @@ class TestSpeakerEndpoints:
 
     def test_clip_without_stored_audio(self, client, job):
         assert client.get(f"/api/jobs/{job}/speakers/SPEAKER_00/clip").status_code == 404
+
+    def test_clip_ffmpeg_runs_as_an_argument_list_with_a_timeout(self, client, job, tmp_path):
+        audio = tmp_path / "-in; touch pwned.mp3"  # a hostile-looking name is only ever one argument
+        audio.write_bytes(b"x")
+        jobs[job]["audio_path"] = str(audio)
+        proc = MagicMock(returncode=0, stdout=b"RIFFwav")
+        with patch("vtt_server.routes.speakers.subprocess.run", return_value=proc) as run:
+            assert client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip").status_code == 200
+        cmd = run.call_args.args[0]
+        assert isinstance(cmd, list)
+        assert cmd[cmd.index("-i") + 1] == str(audio)
+        assert not run.call_args.kwargs.get("shell")
+        assert 0 < run.call_args.kwargs["timeout"] <= 120
+
+    def test_clip_ffmpeg_that_hangs_is_cut_off_with_504(self, client, job, tmp_path):
+        audio = tmp_path / "in.mp3"
+        audio.write_bytes(b"x")
+        jobs[job]["audio_path"] = str(audio)
+        hang = subprocess.TimeoutExpired(cmd="ffmpeg", timeout=30)
+        with patch("vtt_server.routes.speakers.subprocess.run", side_effect=hang):
+            r = client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip")
+        assert r.status_code == 504
 
     def test_translate_job_keeps_speakers_and_exports_translation(self, client, job):
         client.put(f"/api/jobs/{job}/speakers/SPEAKER_00", json={"name": "Alice"})
