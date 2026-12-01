@@ -157,8 +157,11 @@ async def change_password(
     """
     if current_user.oauth_provider is not None:
         raise HTTPException(status_code=400, detail="Password sign-in is not available for this account")
+    account_limiter.check(current_user.username)
     if not verify_password(data.current_password, current_user.hashed_password):
+        account_limiter.hit(current_user.username)
         raise HTTPException(status_code=400, detail="Current password is incorrect")
+    account_limiter.reset(current_user.username)
     if problem := password_problem(data.new_password):
         raise HTTPException(status_code=400, detail=problem)
     if data.new_password == data.current_password:
