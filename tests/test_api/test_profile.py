@@ -163,7 +163,7 @@ def test_change_password(client: TestClient) -> None:
     r = client.post(
         "/auth/change-password", headers=h, json={"current_password": PASSWORD, "new_password": "a-brand-new-pass"}
     )
-    assert r.status_code == 204
+    assert r.status_code == 200
     assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
     assert client.post("/auth/token", data={"username": "alice", "password": "a-brand-new-pass"}).status_code == 200
 

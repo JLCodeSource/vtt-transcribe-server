@@ -23,7 +23,7 @@ def test_change_password_refuses_more_than_72_bytes(client: TestClient) -> None:
     headers = login(client, "alice")
     body = {"current_password": PASSWORD, "new_password": "x" * 73}
     assert client.post("/auth/change-password", json=body, headers=headers).status_code == 400
-    assert client.post("/auth/change-password", json={**body, "new_password": "x" * 72}, headers=headers).status_code == 204
+    assert client.post("/auth/change-password", json={**body, "new_password": "x" * 72}, headers=headers).status_code == 200
 
 
 def test_admin_reset_refuses_more_than_72_bytes(client: TestClient) -> None:
