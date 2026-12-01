@@ -98,7 +98,7 @@ resource "aws_security_group" "vtt" {
     protocol    = "tcp"
     cidr_blocks = [var.ssh_cidr]
   }
-  # Edge stack (docs/AWS_EDGE.md). Temporary: removed again once Caddy/HTTPS lands (vtt-c7f).
+  # Edge stack (docs/AWS_EDGE.md). Temporary: removed again once HTTPS works (bead vtt-edge-close-ports; Caddy and HTTPS came with vtt-c7f).
   ingress {
     description = "edge server"
     from_port   = 8000
