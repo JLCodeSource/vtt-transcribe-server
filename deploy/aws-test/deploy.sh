@@ -34,4 +34,5 @@ sudo systemctl enable --now vtt-edge-update.timer
 sudo ./harden-host.sh
 ./update.sh
 "
-echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in; direct http://$HOST:8000 (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
+echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in"
+echo "debug over ssh tunnels: ssh -L 8000:127.0.0.1:8000 ubuntu@$HOST (server), ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST (mailpit)"
