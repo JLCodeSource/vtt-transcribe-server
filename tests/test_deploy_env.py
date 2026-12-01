@@ -119,9 +119,8 @@ def test_production_smtp_is_a_placeholder_for_the_operator_never_mailpit(tmp_pat
 
 def test_rerun_keeps_what_the_operator_filled_in_and_the_production_secrets(tmp_path: Path) -> None:
     first = run(tmp_path)
-    with (tmp_path / ".env").open("a") as f:
-        f.write("PROD_SMTP_USER=mailer\n")
-    text = (tmp_path / ".env").read_text().replace("PROD_SMTP_HOST=\n", "PROD_SMTP_HOST=smtp.example.test\n")
+    text = (tmp_path / ".env").read_text()
+    text = text.replace("PROD_SMTP_HOST=\n", "PROD_SMTP_HOST=smtp.example.test\n").replace("PROD_SMTP_USER=\n", "PROD_SMTP_USER=mailer\n")
     (tmp_path / ".env").write_text(text)
 
     second = run(tmp_path)
