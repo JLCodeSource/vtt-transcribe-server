@@ -3,8 +3,10 @@
 Configured from the environment: ``SMTP_HOST`` (required to send anything), ``SMTP_PORT`` (587), ``SMTP_USER``,
 ``SMTP_PASSWORD``, ``SMTP_FROM`` (defaults to ``SMTP_USER``), ``SMTP_STARTTLS`` (true; port 465 uses implicit TLS instead) and
 ``VTT_PUBLIC_URL`` (base URL for links in messages). Without ``SMTP_HOST`` every send is skipped with a log line and
-nothing fails. Per recipient (``VTT_MAIL_RECIPIENT_RATE_LIMIT``, 5 an hour) and overall (``VTT_MAIL_RATE_LIMIT``, 200 an hour; 0 disables)
-a cap applies, so a sign-up with someone else's address cannot be used to flood them. Sending happens off the request path, in a thread, and failures are logged, never raised.
+nothing fails. Sending happens off the request path, in a thread, and failures are logged, never raised.
+
+Caps: ``VTT_MAIL_RECIPIENT_RATE_LIMIT`` (5 an hour per recipient) and ``VTT_MAIL_RATE_LIMIT`` (200 an hour overall; 0 disables
+either). A message over a cap is dropped, so a sign-up with someone else's address cannot be used to flood them.
 
 There is no verify-your-address flow: the sign-up email is only a notification.
 """

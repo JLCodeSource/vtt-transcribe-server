@@ -1,7 +1,7 @@
 """Email cannot be used to spam a third party: each recipient, and the server as a whole, get a capped number per window."""
 
 from collections.abc import Iterator
-from typing import Any
+from typing import Any, Self
 
 import pytest
 
@@ -12,7 +12,7 @@ class FakeSmtp:
     def __init__(self, sent: list[str]) -> None:
         self.sent = sent
 
-    def __enter__(self) -> "FakeSmtp":
+    def __enter__(self) -> Self:
         return self
 
     def __exit__(self, *exc: object) -> None:
