@@ -131,10 +131,13 @@ class RateLimiter:
         """Forget ``key``'s attempts (after a success)."""
         self.hits.pop(key, None)
 
-    def __call__(self, request: Request) -> None:
-        key = client_address(request)
+    def consume(self, key: str) -> None:
+        """Refuse with 429 when ``key`` is over its limit, otherwise count one attempt."""
         self.check(key)
         self.hit(key)
+
+    def __call__(self, request: Request) -> None:
+        self.consume(client_address(request))
 
 
 job_address_limiter = RateLimiter("VTT_JOB_ADDRESS_RATE_LIMIT", 60, 3600)
@@ -144,9 +147,8 @@ job_user_limiter = RateLimiter("VTT_JOB_RATE_LIMIT", 30, 3600)
 def limit_job_submission(request: Request, user: User = Depends(get_current_active_user)) -> None:
     """Route dependency: cap submissions per client address and per account (``VTT_JOB_ADDRESS_RATE_LIMIT`` 60 and
     ``VTT_JOB_RATE_LIMIT`` 30 per hour; 0 disables). Every attempt counts, whether or not the job is accepted."""
-    for limiter, key in ((job_address_limiter, client_address(request)), (job_user_limiter, str(user.id))):
-        limiter.check(key)
-        limiter.hit(key)
+    job_address_limiter.consume(client_address(request))
+    job_user_limiter.consume(str(user.id))
 
 
 def registration_open() -> bool:
