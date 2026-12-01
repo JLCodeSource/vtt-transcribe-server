@@ -42,3 +42,5 @@ check_listeners() {
                    if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
   verdict listeners "$(not_allowed "$1" "$exposed")" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
 }
+
+check_containers() { :; }

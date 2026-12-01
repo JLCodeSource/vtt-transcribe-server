@@ -112,3 +112,44 @@ def test_listeners_fail_on_a_wildcard_ipv6_listener() -> None:
 
     assert status == 1
     assert "2375" in out
+
+
+CONTAINER_OK = (
+    "/vtt-edge-server-1 priv=false net=vtt-edge_default pid= capadd=[] "
+    "mounts=/var/lib/docker/volumes/vtt-edge_data/_data->/data \n"
+    "/vtt-edge-mailpit-1 priv=false net=vtt-edge_default pid= capadd=[] mounts=\n"
+)
+
+
+def test_containers_pass_when_unprivileged_and_without_the_docker_socket() -> None:
+    status, out = check("check_containers", CONTAINER_OK)
+
+    assert status == 0
+    assert out.startswith("PASS containers")
+
+
+def test_containers_fail_when_privileged() -> None:
+    status, out = check("check_containers", CONTAINER_OK.replace("priv=false", "priv=true", 1))
+
+    assert status == 1
+    assert "vtt-edge-server-1" in out
+    assert "privileged" in out
+
+
+def test_containers_fail_when_the_docker_socket_is_mounted() -> None:
+    bad = CONTAINER_OK.replace("mounts=\n", "mounts=/var/run/docker.sock->/var/run/docker.sock \n")
+    status, out = check("check_containers", bad)
+
+    assert status == 1
+    assert "vtt-edge-mailpit-1" in out
+    assert "docker.sock" in out
+
+
+def test_containers_fail_on_host_network_host_pid_or_added_capabilities() -> None:
+    for bad in ("net=host", "pid=host", "capadd=[SYS_ADMIN]"):
+        key = bad.split("=")[0]
+        replaced = CONTAINER_OK.replace({"net": "net=vtt-edge_default", "pid": "pid=", "capadd": "capadd=[]"}[key], bad, 1)
+        status, out = check("check_containers", replaced)
+
+        assert status == 1, bad
+        assert key in out
