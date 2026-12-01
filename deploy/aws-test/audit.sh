@@ -4,7 +4,11 @@
 # Prints PASS/FAIL per check and exits 1 if any failed. See docs/AWS_EDGE.md ("Security audit") for the check list.
 # Run it from an allow-listed address: the port scan then sees 22 as well as 80/443. From elsewhere only 80/443 should
 # answer. Edge is reachable only through Caddy: 8000 (and 8080) must be closed.
-# Overrides: AUDIT_ALLOWED_PORTS (default "22 80 443"), AUDIT_EDGE_URL (the page the banner check reads), AUDIT_UFW_PORTS (default "22 80 443"), AUDIT_PINNED_IMAGES, AUDIT_SCAN_PORTS (extra ports to probe).
+# Overrides (environment variables):
+#   AUDIT_ALLOWED_PORTS  ports allowed to be open / listening beyond loopback (default "22 80 443")
+#   AUDIT_UFW_PORTS      ports ufw may have rules for (default "22 80 443")
+#   AUDIT_EDGE_URL       the page the banner check reads (default https://edge.vtt-transcribe.co.uk/)
+#   AUDIT_PINNED_IMAGES  third-party images allowed to run; AUDIT_SCAN_PORTS  extra ports to probe
 set -u
 HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
