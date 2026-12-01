@@ -3,6 +3,7 @@
 import logging
 import os
 import secrets
+from dataclasses import dataclass
 from urllib.parse import urlparse
 
 import httpx
@@ -119,6 +120,33 @@ async def _email_from_userinfo(token: dict[str, object], *, require_verified: bo
         return None
     email = user_info.get("email")
     return email if isinstance(email, str) else None
+
+
+@dataclass(frozen=True)
+class OAuthIdentity:
+    """Who a provider says is signing in: a stable ``subject`` plus an ``email`` that is only a contact address.
+
+    ``email_trusted`` says whether the provider vouches for the email (Microsoft does not, see nOAuth).
+    """
+
+    subject: str
+    email: str | None
+    email_trusted: bool
+
+
+def identity_from_google(token: dict[str, object]) -> OAuthIdentity | None:
+    """The identity in a Google token (``sub``, and the email only when Google marks it verified)."""
+    return None
+
+
+async def identity_from_github(client: object, token: dict[str, object]) -> OAuthIdentity | None:
+    """The identity GitHub reports (its numeric user id, and the verified email)."""
+    return None
+
+
+def identity_from_microsoft(token: dict[str, object]) -> OAuthIdentity | None:
+    """The identity in a Microsoft token (tenant ``tid`` plus object id ``oid``; the email is never trusted)."""
+    return None
 
 
 async def get_user_info_from_google(token: dict[str, object]) -> str | None:
