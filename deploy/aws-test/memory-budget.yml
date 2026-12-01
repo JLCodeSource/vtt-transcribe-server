@@ -1,0 +1,6 @@
+# STUB: filled in by the next commit.
+host_ram_mb: 1905
+swap_mb: 0
+os_reserve_mb: 0
+measured_peak_mb: {local_10min_base_job: 1067}
+limits_mb: {}
