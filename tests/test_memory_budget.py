@@ -8,7 +8,7 @@ import re
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, EDGE_COMPOSE
+from tests import AWS_TEST_DIR, EDGE_COMPOSE, PROD_COMPOSE
 
 BUDGET = AWS_TEST_DIR / "memory-budget.yml"
 
@@ -29,6 +29,13 @@ def test_every_edge_container_is_capped_at_its_budgeted_size(budget: dict) -> No
 
     for name, service in services.items():
         assert _megabytes(service["mem_limit"]) == budget["limits_mb"].get(f"edge-{name}"), name
+
+
+def test_every_production_container_is_capped_at_its_budgeted_size(budget: dict) -> None:
+    services = yaml.safe_load(PROD_COMPOSE.read_text())["services"]
+
+    for name, service in services.items():
+        assert _megabytes(service["mem_limit"]) == budget["limits_mb"].get(f"prod-{name}"), name
 
 
 def test_production_server_may_hold_the_peak_of_a_ten_minute_local_job(budget: dict) -> None:
