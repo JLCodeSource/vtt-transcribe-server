@@ -22,6 +22,7 @@
   import Jobs from './components/Jobs.svelte';
   import Profile from './components/Profile.svelte';
   import Login from './components/Login.svelte';
+  import Privacy from './components/Privacy.svelte';
   import type {
     JobSummary,
     SegmentsResponse,
@@ -38,6 +39,7 @@
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
+  let showPrivacy = $state(false); // the privacy notice, reachable before sign-up
 
   // Opening a link from the "job finished" email (?job=<id>) lands on that job
   const focusJobId =
@@ -373,7 +375,11 @@
   }
 </script>
 
-{#if !isAuthenticated}
+{#if !isAuthenticated && showPrivacy}
+  <div class="auth-wrapper">
+    <Privacy onclose={() => (showPrivacy = false)} />
+  </div>
+{:else if !isAuthenticated}
   <div class="auth-wrapper">
     <div class="auth-header">
       <h1>🎬 VTT Transcribe</h1>
@@ -385,6 +391,9 @@
       loading={loginLoading}
       error={loginError}
     />
+    <button type="button" class="link link-button" onclick={() => (showPrivacy = true)}>
+      Privacy notice
+    </button>
   </div>
 {:else if mustChangePassword}
   <ChangePassword forced onsubmit={handleChangePassword} onlogout={handleLogout} />
@@ -461,6 +470,10 @@
         <div class="content-card">
           <Admin token={accessToken} currentUsername={username} />
         </div>
+      {:else if currentPage === 'privacy'}
+        <div class="content-card">
+          <Privacy onclose={() => (currentPage = 'home')} />
+        </div>
       {:else if currentPage === 'about'}
         <div class="page-header">
           <h2>About VTT Transcribe</h2>
@@ -485,11 +498,11 @@
 
     <footer class="app-footer">
       <p>
-        Powered by OpenAI Whisper &amp; sherpa-onnx · <a
-          href="https://github.com/JLCodeSource/vtt-transcribe-server"
-        >
-          Source on GitHub
-        </a>
+        <button type="button" class="link link-button" onclick={() => (currentPage = 'privacy')}>
+          Privacy notice
+        </button>
+        · Powered by OpenAI Whisper &amp; sherpa-onnx ·
+        <a href="https://github.com/JLCodeSource/vtt-transcribe-server"> Source on GitHub </a>
       </p>
     </footer>
   </div>
