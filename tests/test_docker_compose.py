@@ -146,8 +146,7 @@ class TestEnvExampleFile:
 
     def test_env_example_has_required_vars(self, env_example_path: Path) -> None:
         """Verify all required environment variables are documented."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         required_vars = [
             "POSTGRES_DB",
@@ -163,8 +162,7 @@ class TestEnvExampleFile:
 
     def test_env_example_has_security_warnings(self, env_example_path: Path) -> None:
         """Verify security warnings are present."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         # Check for REQUIRED warnings and security guidance
         assert "REQUIRED" in content, "Missing REQUIRED variable indicators"
@@ -172,8 +170,7 @@ class TestEnvExampleFile:
 
     def test_env_example_structure(self, env_example_path: Path) -> None:
         """Verify .env.example has proper structure."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         # Should have section headers (comments with separators)
         assert re.search(r"#.*={3,}", content), "Missing section headers"
