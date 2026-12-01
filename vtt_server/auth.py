@@ -1,8 +1,10 @@
 """Authentication and authorization utilities."""
 
+import functools
 import hashlib
 import hmac
 import os
+import secrets
 from datetime import UTC, datetime, timedelta
 
 import jwt
@@ -106,13 +108,21 @@ async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
     return result.scalar_one_or_none()
 
 
+@functools.cache
+def _stand_in_hash() -> str:
+    """A hash of a password nobody knows, to check against when there is no real hash to check."""
+    return get_password_hash(secrets.token_hex(16))
+
+
 async def authenticate_user(db: AsyncSession, username: str, password: str) -> User | None:
-    """Authenticate a user by username and password."""
+    """Authenticate a user by username and password.
+
+    An unknown username and an OAuth account (which has no usable password) still pay for one password check, against
+    a stand-in hash, so the time taken does not reveal whether the account exists.
+    """
     user = await get_user_by_username(db, username)
-    if not user:
-        return None
-    # Prevent password-based login for OAuth users
-    if user.oauth_provider is not None:
+    if user is None or user.oauth_provider is not None:
+        verify_password(password, _stand_in_hash())
         return None
     if not verify_password(password, user.hashed_password):
         return None
