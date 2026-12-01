@@ -186,3 +186,41 @@ def test_images_fail_for_a_foreign_or_unpinned_image() -> None:
 
         assert status == 1, image
         assert image in out
+
+
+MODES_OK = """600 /home/ubuntu/vtt-edge/.env
+664 /home/ubuntu/vtt-edge/compose.yml
+775 /home/ubuntu/vtt-edge/update.sh
+700 /home/ubuntu/.ssh
+600 /home/ubuntu/.ssh/authorized_keys
+"""
+
+
+def test_modes_pass_when_secrets_are_private_and_nothing_is_world_writable() -> None:
+    status, out = check("check_modes", MODES_OK)
+
+    assert status == 0
+    assert out.startswith("PASS modes")
+
+
+def test_modes_fail_when_the_env_file_is_readable_by_others() -> None:
+    status, out = check("check_modes", MODES_OK.replace("600 /home/ubuntu/vtt-edge/.env", "644 /home/ubuntu/vtt-edge/.env"))
+
+    assert status == 1
+    assert "/home/ubuntu/vtt-edge/.env" in out
+
+
+def test_modes_fail_when_the_update_script_is_world_writable() -> None:
+    status, out = check(
+        "check_modes", MODES_OK.replace("775 /home/ubuntu/vtt-edge/update.sh", "777 /home/ubuntu/vtt-edge/update.sh")
+    )
+
+    assert status == 1
+    assert "update.sh" in out
+
+
+def test_modes_fail_when_the_ssh_directory_is_open() -> None:
+    status, out = check("check_modes", MODES_OK.replace("700 /home/ubuntu/.ssh\n", "755 /home/ubuntu/.ssh\n"))
+
+    assert status == 1
+    assert "/home/ubuntu/.ssh" in out

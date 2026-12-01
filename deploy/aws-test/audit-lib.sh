@@ -72,3 +72,5 @@ check_images() {
   done
   verdict images "$bad" "not ours and not pinned:" "only ghcr.io/jlcodesource/* images plus the pinned: $1"
 }
+
+check_modes() { :; }
