@@ -63,6 +63,7 @@
       "We couldn't retrieve your email address. Please ensure your email is visible in your provider settings and try again.",
     invalid_provider: 'Invalid authentication provider. Please use one of the supported providers.',
     username_unavailable: 'Unable to create your account. Please contact support for assistance.',
+    account_disabled: 'This account has been deactivated. Please contact an administrator.',
     account_mismatch:
       'This email is already registered with a different login method. Please use your original login method.',
   };
