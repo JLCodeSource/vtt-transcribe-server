@@ -43,4 +43,14 @@ check_listeners() {
   verdict listeners "$(not_allowed "$1" "$exposed")" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
 }
 
-check_containers() { :; }
+# check_containers: stdin has one line per running container, from
+#   docker inspect --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}}
+#     pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}'
+check_containers() {
+  bad=$(awk '{ for (i = 2; i <= NF; i++) {
+                 if ($i == "priv=true") printf " %s privileged;", $1
+                 else if ($i == "net=host" || $i == "pid=host") printf " %s %s;", $1, $i
+                 else if ($i ~ /^capadd=\[[^]]/) printf " %s %s;", $1, $i
+                 else if ($i ~ /docker\.sock/) printf " %s mounts docker.sock;", $1 } }')
+  verdict containers "$bad" "unsafe settings:" "none privileged, host-networked or with the Docker socket or extra capabilities"
+}
