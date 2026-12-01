@@ -26,6 +26,18 @@ def test_server_trusts_only_the_proxys_fixed_address(stack: dict, proxy_ip: str)
     assert "*" not in allowed
 
 
+def test_the_server_is_not_published_beyond_loopback(stack: dict) -> None:
+    """Caddy reaches the server on the edge network; the only host binding is loopback, for an ssh tunnel."""
+    ports = stack["services"]["server"].get("ports", [])
+
+    assert ports == ["127.0.0.1:8000:8000"]
+
+
+def test_the_server_binding_cannot_be_widened_from_the_environment(stack: dict) -> None:
+    """The old EDGE_BIND=0.0.0.0 default is gone: a stray variable in .env must not reopen the port."""
+    assert "EDGE_BIND" not in EDGE_COMPOSE.read_text()
+
+
 def test_the_proxy_address_sits_in_a_fixed_subnet_shared_with_the_server(stack: dict, proxy_ip: str) -> None:
     subnet = stack["networks"]["edge"]["ipam"]["config"][0]["subnet"]
 
