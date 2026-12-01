@@ -3,7 +3,8 @@
 Configured from the environment: ``SMTP_HOST`` (required to send anything), ``SMTP_PORT`` (587), ``SMTP_USER``,
 ``SMTP_PASSWORD``, ``SMTP_FROM`` (defaults to ``SMTP_USER``), ``SMTP_STARTTLS`` (true; port 465 uses implicit TLS instead) and
 ``VTT_PUBLIC_URL`` (base URL for links in messages). Without ``SMTP_HOST`` every send is skipped with a log line and
-nothing fails. Sending happens off the request path, in a thread, and failures are logged, never raised.
+nothing fails. Per recipient (``VTT_MAIL_RECIPIENT_RATE_LIMIT``, 5 an hour) and overall (``VTT_MAIL_RATE_LIMIT``, 200 an hour; 0 disables)
+a cap applies, so a sign-up with someone else's address cannot be used to flood them. Sending happens off the request path, in a thread, and failures are logged, never raised.
 
 There is no verify-your-address flow: the sign-up email is only a notification.
 """
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 
 _tasks: set[asyncio.Task[Any]] = set()
 
-# Stubs: not applied to sending yet.
+# Caps against using the server to spam a third party (sign-up takes any address): per recipient, and overall.
 mail_recipient_limiter = RateLimiter("VTT_MAIL_RECIPIENT_RATE_LIMIT", 5, 3600)
 mail_total_limiter = RateLimiter("VTT_MAIL_RATE_LIMIT", 200, 3600)
 
@@ -94,6 +95,9 @@ def send_email_sync(to: str, subject: str, text: str, html_body: str) -> bool:
     settings = smtp_settings()
     if settings is None:
         logger.info("Email skipped: SMTP is not configured", extra={"subject": subject})
+        return False
+    if not (mail_recipient_limiter.allow(to.strip().lower()) and mail_total_limiter.allow("all")):
+        logger.warning("Email skipped: rate limit reached", extra={"subject": subject})
         return False
     try:
         msg = build_message(settings, to, subject, text, html_body)

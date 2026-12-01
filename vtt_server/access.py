@@ -136,6 +136,14 @@ class RateLimiter:
         self.check(key)
         self.hit(key)
 
+    def allow(self, key: str) -> bool:
+        """Like :meth:`consume` but answers instead of raising: False when ``key`` is over its limit."""
+        try:
+            self.consume(key)
+        except HTTPException:
+            return False
+        return True
+
     def __call__(self, request: Request) -> None:
         self.consume(client_address(request))
 
