@@ -443,9 +443,7 @@ To                         Action      From
 --                         ------      ----
 """
 UFW_RULES = ["22/tcp LIMIT IN Anywhere", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"]
-UFW_PORTS = (
-    "22 80 443"  # Docker publishes around ufw, so the host firewall never has an 8000 rule: the security group gates it
-)
+UFW_PORTS = "22 80 443"  # the host firewall has rules for these only; published ports bypass ufw (the group gates them)
 
 
 def ufw(*rules: str, header: str = UFW_HEADER) -> str:
