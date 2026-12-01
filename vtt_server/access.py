@@ -7,7 +7,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 
-from vtt_server.auth import get_current_active_user_header_or_query
+from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
 from vtt_server.models import User
 
 
@@ -130,6 +130,14 @@ class RateLimiter:
         key = request.client.host if request.client else "unknown"
         self.check(key)
         self.hit(key)
+
+
+job_address_limiter = RateLimiter("VTT_JOB_ADDRESS_RATE_LIMIT", 60, 3600)
+job_user_limiter = RateLimiter("VTT_JOB_RATE_LIMIT", 30, 3600)
+
+
+def limit_job_submission(request: Request, user: User = Depends(get_current_active_user)) -> None:  # noqa: ARG001
+    """Stub: job submission is not limited yet."""
 
 
 def registration_open() -> bool:
