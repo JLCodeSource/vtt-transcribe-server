@@ -1,6 +1,7 @@
 """update-prod.sh: the box applies the release tag pinned in the repo, safely, with no manual step.
 
-docker is replaced by a stub that records its arguments; the "remote" tag file is a file:// URL, so curl is real.
+docker is replaced by a stub that records its arguments, and curl by one that serves the "remote" tag file from a
+file:// URL, so the tests need neither Docker nor a network (and not a curl binary, which the test image lacks).
 """
 
 import os
@@ -25,6 +26,10 @@ case "$*" in
 esac
 exit 0
 """
+STUB_CURL = """#!/bin/sh
+for last; do :; done
+case "$last" in file://*) cat "${last#file://}" ;; *) exit 22 ;; esac
+"""
 ENV = (
     "PROD_SECRET_KEY=a\nPROD_SESSION_SECRET=b\nPROD_ENCRYPTION_KEY=c\nPROD_POSTGRES_PASSWORD=d\n"
     "PROD_SMTP_HOST=smtp.example.test\nPROD_SMTP_FROM=noreply@example.test\n"
@@ -45,6 +50,8 @@ class Box:
         self.bin.mkdir()
         (self.bin / "docker").write_text(STUB_DOCKER)
         (self.bin / "docker").chmod(0o755)
+        (self.bin / "curl").write_text(STUB_CURL)
+        (self.bin / "curl").chmod(0o755)
         self.log = root / "docker.log"
         self.log.write_text("")
         self.remote = root / "remote.env"
