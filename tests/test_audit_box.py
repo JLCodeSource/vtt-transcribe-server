@@ -6,6 +6,7 @@ import pytest
 
 from tests import AWS_TEST
 
+AUDIT_BOX = (AWS_TEST / "audit-box.sh").read_text()
 PROBES = [
     ("check_ufw", "sudo ufw status verbose"),
     ("check_unattended_upgrades", "apt-config dump APT::Periodic"),
@@ -19,10 +20,8 @@ PROBES = [
 
 @pytest.mark.parametrize(("check", "probe"), PROBES)
 def test_each_hardening_check_is_run_on_the_box_with_its_probe(check: str, probe: str) -> None:
-    script = (AWS_TEST / "audit-box.sh").read_text()
-
-    assert check in script
-    assert probe in script
+    assert check in AUDIT_BOX
+    assert probe in AUDIT_BOX
 
 
 @pytest.mark.parametrize("name", ["audit-box.sh", "audit-lib.sh", "deploy.sh", "harden-host.sh"])
