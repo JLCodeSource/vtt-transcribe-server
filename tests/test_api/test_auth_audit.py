@@ -148,3 +148,17 @@ def test_tokens_expire_and_carry_an_expiry() -> None:
     assert 0 < claims["exp"] - datetime.now(UTC).timestamp() <= 30 * 60
     assert auth.create_access_token({"sub": "alice"}).count(".") == 2  # no expiry given: still gets the 15 minute default
     assert jwt.decode(auth.create_access_token({"sub": "alice"}), TEST_SECRET_KEY, algorithms=[auth.ALGORITHM])["exp"]
+
+
+def test_sign_up_is_rate_limited_per_client_address(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vtt_server.routes.auth import register_limiter
+
+    register_limiter.hits.clear()
+    monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "2")
+    body = {"username": "carol", "email": "carol@example.com", "password": PASSWORD}
+    codes = [
+        client.post("/auth/register", json={**body, "username": f"carol{i}", "email": f"c{i}@example.com"}).status_code
+        for i in range(4)
+    ]
+    assert codes == [201, 201, 429, 429]
+    register_limiter.hits.clear()
