@@ -131,12 +131,13 @@ boot() { docker run --rm -t --user "$(id -u):$(id -g)" -v "$PWD/deploy/aws-test/
 
 Nothing here has been run for you: the bucket does not exist until step 2, and the live state does not move until step 5.
 
-1. **Back up first.** Copy the live state, its backup and the variables out of `vtt-infra-temp` to a dated folder that is
+1. **Back up first.** Copy the live state, its backup and the variables out of your old state folder to a dated folder that is
    not in any repo (and ideally also off the laptop):
 
    ```bash
    BK=~/vtt-state-backup-$(date +%F); mkdir -p "$BK"
-   cp -a /home/vetch101/code/JLCodeSource/vtt-infra-temp/terraform.tfstate* /home/vetch101/code/JLCodeSource/vtt-infra-temp/terraform.tfvars "$BK"/
+   OLD=<your-old-state-folder>    # the folder that holds the live terraform.tfstate today
+   cp -a "$OLD"/terraform.tfstate* "$OLD"/terraform.tfvars "$BK"/
    ```
 
 2. **Create the bucket** (the bootstrap; creates one S3 bucket and its settings):
@@ -154,7 +155,7 @@ Nothing here has been run for you: the bucket does not exist until step 2, and t
    and `region` from step 2 (the `key` can stay `aws-test/terraform.tfstate`).
 
 4. **Bring the live files into this folder** (still untracked), so `init` can find the local state to migrate. Make
-   sure the `main.tf` in `vtt-infra-temp` matches the repo's (`diff` them): the repo copy is the one to keep.
+   sure the `main.tf` in `$OLD` matches the repo's (`diff` them): the repo copy is the one to keep.
 
    ```bash
    cp "$BK"/terraform.tfstate "$BK"/terraform.tfvars deploy/aws-test/tofu/
@@ -166,7 +167,10 @@ Nothing here has been run for you: the bucket does not exist until step 2, and t
    deploy/aws-test/tofu/tofu.sh init -backend-config=backend.hcl -migrate-state
    ```
 
-6. **Verify.** The plan must say there is nothing to change. If it proposes anything, stop and do not apply:
+6. **Verify.** The migration itself must change nothing on AWS. Once the Cloudflare DNS change (`vtt-c7f`) is on `main`, the
+   first plan is **not** empty: it must show exactly three Cloudflare A records to add (apex, `www`, `edge`) and nothing
+   to change or destroy on AWS. It needs `~/.config/vtt/.env` (the Cloudflare token) present. If it shows anything else,
+   stop and do not apply. (Before that change lands, the plan must say "No changes".)
 
    ```bash
    deploy/aws-test/tofu/tofu.sh plan
@@ -175,7 +179,7 @@ Nothing here has been run for you: the bucket does not exist until step 2, and t
 
 7. **Retire the local copies.** The backup from step 1 is the old local state: keep it. Then remove the stale local files
    so nothing uses them by mistake (`rm deploy/aws-test/tofu/terraform.tfstate*`; leave `terraform.tfvars` and `backend.hcl`),
-   and run `plan` once more. From here, `vtt-infra-temp` is no longer used for state.
+   and run `plan` once more. From here, `$OLD` is no longer used for state.
 
 ### On a new laptop (or after losing this one)
 
