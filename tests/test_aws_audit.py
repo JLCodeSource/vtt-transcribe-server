@@ -12,7 +12,7 @@ import yaml
 from tests import AWS_TEST_DIR, EDGE_COMPOSE
 
 LIB = AWS_TEST_DIR / "audit-lib.sh"
-ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
+ALLOWED_PORTS = "22 80 443"  # what docs/AWS_EDGE.md documents as open: edge is reached only through Caddy
 
 
 def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
@@ -28,7 +28,7 @@ def check(function: str, stdin: str, *args: str) -> tuple[int, str]:
 
 
 def test_open_ports_pass_when_only_the_documented_ports_are_open() -> None:
-    status, out = check("check_open_ports", "22\n8000\n", ALLOWED_PORTS)
+    status, out = check("check_open_ports", "22\n80\n443\n", ALLOWED_PORTS)
 
     assert status == 0
     assert out.startswith("PASS ports")
@@ -48,7 +48,15 @@ def test_open_ports_fail_and_name_every_unexpected_port() -> None:
     assert out.startswith("FAIL ports")
     assert "8025" in out
     assert "2375" in out
-    assert "8000" not in out
+    assert "8000" in out  # edge's port is no longer documented: a reopened security-group rule must fail the scan
+    assert "22" not in out.split("documented:")[1]
+
+
+def test_the_default_allowed_ports_are_ssh_http_and_https_only() -> None:
+    """audit.sh and audit-box.sh read this default: 8000 in it would let a reopened rule pass."""
+    result = subprocess.run(["/bin/sh", "-c", '. "$0"; echo "$AUDIT_ALLOWED_PORTS"', str(LIB)], capture_output=True, text=True, check=False)
+
+    assert result.stdout.strip() == "22 80 443"
 
 
 SSHD_HARDENED = """usepam yes
@@ -90,7 +98,7 @@ def test_sshd_fails_when_a_required_setting_is_missing() -> None:
 
 
 SS_LISTEN = """LISTEN 0      4096      127.0.0.54:53    0.0.0.0:*
-LISTEN 0      4096         0.0.0.0:8000  0.0.0.0:*
+LISTEN 0      4096       127.0.0.1:8000  0.0.0.0:*
 LISTEN 0      4096   127.0.0.53%lo:53    0.0.0.0:*
 LISTEN 0      4096         0.0.0.0:22    0.0.0.0:*
 LISTEN 0      4096       127.0.0.1:8025  0.0.0.0:*
@@ -114,6 +122,17 @@ def test_listeners_pass_when_caddy_listens_on_the_required_web_ports() -> None:
 
     assert status == 0
     assert out.startswith("PASS listeners")
+
+
+@pytest.mark.parametrize("bind", ["0.0.0.0", "[::]", "172.31.5.9"])
+def test_listeners_fail_when_the_edge_port_listens_beyond_loopback(bind: str) -> None:
+    """Edge is loopback-only (an ssh tunnel); a compose change that republishes 8000 widely must fail the audit."""
+    ss = SS_LISTEN_HTTPS + f"LISTEN 0 4096 {bind}:8000 0.0.0.0:*\n"
+
+    status, out = check("check_listeners", ss, ALLOWED_PORTS, "80 443")
+
+    assert status == 1
+    assert "8000" in out
 
 
 @pytest.mark.parametrize("down", ["80", "443"])
