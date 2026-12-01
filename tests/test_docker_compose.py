@@ -14,11 +14,13 @@ from pathlib import Path
 import pytest
 import yaml
 
+ROOT = Path(__file__).parent.parent
+
 
 @pytest.fixture
 def docker_compose_path() -> Path:
     """Path to the docker-compose.yml file."""
-    return Path(__file__).parent.parent / "docker-compose.yml"
+    return ROOT / "docker-compose.yml"
 
 
 @pytest.fixture
@@ -31,7 +33,7 @@ def docker_compose_config(docker_compose_path: Path) -> dict:
 @pytest.fixture
 def env_example_path() -> Path:
     """Path to the .env.example file."""
-    return Path(__file__).parent.parent / ".env.example"
+    return ROOT / ".env.example"
 
 
 class TestDockerComposeStructure:
@@ -144,8 +146,7 @@ class TestEnvExampleFile:
 
     def test_env_example_has_required_vars(self, env_example_path: Path) -> None:
         """Verify all required environment variables are documented."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         required_vars = [
             "POSTGRES_DB",
@@ -161,8 +162,7 @@ class TestEnvExampleFile:
 
     def test_env_example_has_security_warnings(self, env_example_path: Path) -> None:
         """Verify security warnings are present."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         # Check for REQUIRED warnings and security guidance
         assert "REQUIRED" in content, "Missing REQUIRED variable indicators"
@@ -170,8 +170,7 @@ class TestEnvExampleFile:
 
     def test_env_example_structure(self, env_example_path: Path) -> None:
         """Verify .env.example has proper structure."""
-        with open(env_example_path) as f:
-            content = f.read()
+        content = env_example_path.read_text()
 
         # Should have section headers (comments with separators)
         assert re.search(r"#.*={3,}", content), "Missing section headers"
@@ -180,7 +179,7 @@ class TestEnvExampleFile:
         assert re.search(r"^\w+=", content, re.MULTILINE), "Missing variable assignments"
 
 
-DOCKERFILE = Path(__file__).parent.parent / "Dockerfile"
+DOCKERFILE = ROOT / "Dockerfile"
 
 
 def _dockerfile() -> str:
@@ -240,7 +239,7 @@ class TestDatabaseSchema:
 
     def test_no_sql_init_script_is_mounted_or_shipped(self) -> None:
         assert not (Path(__file__).parent.parent / "docker" / "init-db.sql").exists()
-        compose = (Path(__file__).parent.parent / "docker-compose.yml").read_text()
+        compose = (ROOT / "docker-compose.yml").read_text()
         assert "docker-entrypoint-initdb.d" not in compose
 
     def test_startup_creates_the_tables_from_the_models(self) -> None:

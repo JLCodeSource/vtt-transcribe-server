@@ -1,0 +1,70 @@
+"""Tests for the state guard in deploy/aws-test/tofu/tofu.sh.
+
+The repo's tofu folder has no state (it is untracked and lives with the operator). Running plan/apply there would try to
+create a second box, so tofu.sh must refuse unless the state is present or NEW_BOX=1 is set.
+"""
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).parent.parent / "deploy" / "aws-test" / "tofu" / "tofu.sh"
+
+
+@pytest.fixture
+def tofu_dir(tmp_path: Path) -> Path:
+    """A copy of tofu.sh next to a fake `docker` that records its arguments instead of running anything."""
+    folder = tmp_path / "tofu"
+    folder.mkdir()
+    shutil.copy(SCRIPT, folder / "tofu.sh")
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    fake = bindir / "docker"
+    fake.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/docker-args"\n')
+    fake.chmod(0o755)
+    return folder
+
+
+def run(folder: Path, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+    path = f"{folder.parent / 'bin'}{os.pathsep}{os.environ['PATH']}"
+    return subprocess.run(
+        [str(folder / "tofu.sh"), *args],
+        capture_output=True,
+        text=True,
+        env={"PATH": path, "HOME": str(folder.parent), **env},
+        check=False,
+    )
+
+
+@pytest.mark.parametrize("command", ["plan", "apply", "destroy"])
+def test_refuses_state_changing_commands_without_state(tofu_dir: Path, command: str) -> None:
+    result = run(tofu_dir, command)
+
+    assert result.returncode != 0
+    assert "vtt-prod-tofu-state" in result.stderr
+    assert not (tofu_dir.parent / "docker-args").exists()
+
+
+def test_new_box_overrides_the_guard(tofu_dir: Path) -> None:
+    result = run(tofu_dir, "plan", NEW_BOX="1")
+
+    assert result.returncode == 0
+    assert (tofu_dir.parent / "docker-args").read_text().split()[-1] == "plan"
+
+
+def test_runs_when_state_is_present(tofu_dir: Path) -> None:
+    (tofu_dir / "terraform.tfstate").write_text("{}")
+
+    assert run(tofu_dir, "apply").returncode == 0
+
+
+def test_init_and_output_are_not_guarded(tofu_dir: Path) -> None:
+    assert run(tofu_dir, "init").returncode == 0
+    assert run(tofu_dir, "output").returncode == 0
+
+
+def test_opentofu_image_is_pinned() -> None:
+    assert "opentofu:latest" not in SCRIPT.read_text()
