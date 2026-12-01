@@ -22,7 +22,7 @@ from vtt_server.database import get_db
 from vtt_server.models import User
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
-oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # stub: not wired to the routes yet
+oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # per client address, shared by login and callback
 logger = logging.getLogger(__name__)
 
 # Initialize OAuth
@@ -92,7 +92,7 @@ async def get_providers() -> dict[str, list[str]]:
     return {"providers": providers}
 
 
-@router.get("/login/{provider}")
+@router.get("/login/{provider}", dependencies=[Depends(oauth_limiter)])
 async def oauth_login(provider: str, request: Request) -> RedirectResponse:
     """Initiate OAuth login with provider."""
     if provider not in ["google", "github", "microsoft"]:
@@ -275,7 +275,7 @@ async def _provider_email(provider: str, client: object, token: dict[str, object
     return await get_user_info_from_google(token)
 
 
-@router.get("/callback/{provider}")
+@router.get("/callback/{provider}", dependencies=[Depends(oauth_limiter)])
 async def oauth_callback(
     provider: str,
     request: Request,

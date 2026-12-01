@@ -400,6 +400,7 @@ async def delete_job(job: dict[str, Any] = Depends(owned_job)) -> None:
 async def detect_language(
     file: UploadFile = File(...),
     api_key: str = Form(...),
+    _limit: None = Depends(limit_job_submission),
 ) -> dict[str, str]:
     """Detect language of audio file.
 
@@ -445,6 +446,7 @@ async def translate_transcript(
     target_language: str = Form(...),
     api_key: str = Form(...),
     preserve_timestamps: bool = Form(True),  # noqa: FBT001, FBT003
+    _limit: None = Depends(limit_job_submission),
 ) -> dict[str, str]:
     """Translate a transcript to target language.
 
