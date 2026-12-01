@@ -10,6 +10,7 @@ measured_peak_mb:
 # overshoot lives in swap. Production's peak is the local-job peak above, plus a margin.
 limits_mb:
   prod-server: 1100
+  prod-db: 192 # PostgreSQL idles at a few tens of MB; the cap leaves room for queries
   edge-server: 600
   edge-mailpit: 100
   edge-caddy: 100

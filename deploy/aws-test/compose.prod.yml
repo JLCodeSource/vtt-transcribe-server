@@ -1,1 +1,88 @@
+# Production on the AWS box: the pinned RELEASE of vtt-transcribe-server, with its own PostgreSQL, beside the edge stack.
+# Its own compose project ("vtt-prod") and volumes: edge and production share nothing but the host and Caddy.
+#
+# - The image tag comes from VTT_SERVER_TAG, set in ONE versioned place (prod-release.env) and applied by
+#   update-prod.sh: upgrade = change that tag, rollback = revert the change.
+# - Secrets, the database password and the real SMTP settings are PROD_* variables in the box's .env (make-env.sh
+#   generates the secrets there and leaves the SMTP ones for the operator). There is no env_file: edge's secrets and its
+#   Mailpit settings must never reach this container.
+# - Nothing publishes a host port. Caddy (in the edge project) reaches the server over the "prod" network it shares
+#   with it, and the server trusts X-Forwarded-For from Caddy's fixed address there and nobody else.
+# - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
 name: vtt-prod
+
+services:
+  # PostgreSQL, not SQLite: the server supports it (asyncpg is a dependency, the same URL the main compose uses), it keeps
+  # the data off the application volume, and it is what the backup bead (vtt-o7j) dumps. Reached on the default network only.
+  db:
+    image: postgres:16.9-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: vtt
+      POSTGRES_USER: vtt
+      POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:?run make-env.sh, PROD_POSTGRES_PASSWORD is not set in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vtt -d vtt"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  server:
+    image: ghcr.io/jlcodesource/vtt-transcribe-server:${VTT_SERVER_TAG:?set by update-prod.sh}
+    restart: unless-stopped
+    environment:
+      ENVIRONMENT: production
+      SECRET_KEY: ${PROD_SECRET_KEY:?run make-env.sh, PROD_SECRET_KEY is not set in .env}
+      SESSION_SECRET: ${PROD_SESSION_SECRET:?run make-env.sh, PROD_SESSION_SECRET is not set in .env}
+      ENCRYPTION_KEY: ${PROD_ENCRYPTION_KEY:?run make-env.sh, PROD_ENCRYPTION_KEY is not set in .env}
+      DATABASE_URL: postgresql://vtt:${PROD_POSTGRES_PASSWORD}@db:5432/vtt
+      # Real mail: the operator sets these in the box's .env (make-env.sh adds empty placeholders); production does not
+      # start until the host and sender are filled in.
+      SMTP_HOST: ${PROD_SMTP_HOST:?set PROD_SMTP_HOST in .env (real SMTP server)}
+      SMTP_PORT: ${PROD_SMTP_PORT:-587}
+      SMTP_USER: ${PROD_SMTP_USER:-}
+      SMTP_PASSWORD: ${PROD_SMTP_PASSWORD:-}
+      SMTP_STARTTLS: ${PROD_SMTP_STARTTLS:-true}
+      SMTP_FROM: ${PROD_SMTP_FROM:?set PROD_SMTP_FROM in .env (the sender address)}
+      FRONTEND_URL: https://vtt-transcribe.co.uk
+      VTT_PUBLIC_URL: https://vtt-transcribe.co.uk
+      VTT_LOCAL_MODEL: base # what the memory budget measured (docs/AWS_EDGE.md); larger models are not budgeted
+      # Trust X-Forwarded-For from Caddy's fixed address on the prod network only, never "*". Keep in step with the
+      # address compose.yml gives caddy on the "prod" network (a test checks).
+      FORWARDED_ALLOW_IPS: 172.31.41.10
+    networks:
+      default: # the database
+      proxy: # Caddy
+        aliases:
+          - prod-server
+    volumes:
+      - data:/data
+      - models:/app/models
+      - jobs:/app/jobs
+      - uploads:/app/uploads
+    mem_limit: 1100m
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=4)"]
+      interval: 30s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+
+networks:
+  # Created by the edge project (compose.yml), which owns Caddy; production joins it. Edge's server is not on it.
+  proxy:
+    external: true
+    name: vtt-edge_prod
+
+volumes:
+  pgdata:
+  data:
+  models:
+  jobs:
+  uploads:

@@ -70,6 +70,8 @@ services:
     networks:
       edge:
         ipv4_address: 172.31.40.10
+      prod: # the production server's network (compose.prod.yml joins it); Caddy's fixed address there is what it trusts
+        ipv4_address: 172.31.41.10
     mem_limit: 100m
     depends_on:
       - server
@@ -79,6 +81,10 @@ networks:
     ipam:
       config:
         - subnet: 172.31.40.0/24
+  prod:
+    ipam:
+      config:
+        - subnet: 172.31.41.0/24
 
 volumes:
   data:
