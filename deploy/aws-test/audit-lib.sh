@@ -114,11 +114,12 @@ check_docker_logs() {
 # Security updates must be on (daily list refresh + upgrade), the package present, and its systemd timer running.
 check_unattended_upgrades() {
   facts=$(cat)
+  has() { printf '%s\n' "$facts" | grep "$@" >/dev/null; }
   bad=""
   for key in Update-Package-Lists Unattended-Upgrade; do
-    printf '%s\n' "$facts" | grep -qE "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
+    has -E "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
   done
-  printf '%s\n' "$facts" | grep -qx 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
-  printf '%s\n' "$facts" | grep -qx 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
+  has -x 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
+  has -x 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
   verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
 }
