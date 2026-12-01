@@ -3,11 +3,11 @@
 #   SSH_CIDR=x.x.x.x/32 deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
 # SSH_CIDR is your own address (the same as ssh_cidr in the OpenTofu config): ufw lets SSH and the edge port in from it
 # only. It is read from the environment so it is never written into the repo.
-# Copies this folder's config, has the HOST generate its secrets (they never leave it), starts the stack and
-# hardens the host (harden-host.sh: ufw, fail2ban, swap, updates, Docker log rotation) and enables
-# the 5-minute update timer. Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
+# Copies this folder's config, has the HOST generate its secrets (they never leave it), starts the stack, hardens the
+# host (harden-host.sh: ufw, fail2ban, swap, unattended-upgrades, Docker log rotation) and enables the 5-minute update
+# timer. Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
 set -eu
-HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}"
+HOST="${1:?usage: SSH_CIDR=x.x.x.x/32 deploy.sh <ip-or-host> [ssh-key]}"
 SSH_CIDR="${SSH_CIDR:?set SSH_CIDR to your own x.x.x.x/32 (the box firewall lets SSH in from it only)}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
