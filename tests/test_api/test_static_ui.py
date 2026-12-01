@@ -46,3 +46,43 @@ def test_packaged_ui_is_the_default_when_no_directory_is_configured(tmp_path, mo
     assert app_module._ui_dir() is None
     monkeypatch.setenv("VTT_STATIC_DIR", str(tmp_path / "missing"))
     assert app_module._ui_dir() is None
+
+
+BANNER_TEXT = "Test environment: test data only. Anything you upload may be deleted."
+SHELL = '<!doctype html><html><head><title>t</title></head><body class="x"><div id="app"></div></body></html>'
+
+
+def _client_for(tmp_path, monkeypatch, environment):
+    (tmp_path / "index.html").write_text(SHELL)
+    monkeypatch.setenv("VTT_STATIC_DIR", str(tmp_path))
+    if environment is None:
+        monkeypatch.delenv("ENVIRONMENT", raising=False)
+    else:
+        monkeypatch.setenv("ENVIRONMENT", environment)
+    return TestClient(importlib.reload(sys.modules["vtt_server.app"]).app)
+
+
+@pytest.fixture
+def restore_app(monkeypatch):
+    yield
+    monkeypatch.setenv("VTT_STATIC_DIR", "")
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    importlib.reload(sys.modules["vtt_server.app"])
+
+
+@pytest.mark.usefixtures("restore_app")
+@pytest.mark.parametrize("path", ["/", "/index.html"])
+def test_staging_pages_carry_the_test_data_banner_in_the_initial_html(tmp_path, monkeypatch, path):
+    response = _client_for(tmp_path, monkeypatch, "staging").get(path)
+    assert response.status_code == 200
+    assert BANNER_TEXT in response.text  # in the HTML itself: a curl without JS must see it
+    assert 'role="status"' in response.text
+    assert '<div id="app">' in response.text  # the app is still there
+
+
+@pytest.mark.usefixtures("restore_app")
+@pytest.mark.parametrize("environment", [None, "production", "development"])
+def test_other_environments_never_show_the_banner(tmp_path, monkeypatch, environment):
+    response = _client_for(tmp_path, monkeypatch, environment).get("/")
+    assert "test data only" not in response.text.lower()
+    assert response.text == SHELL
