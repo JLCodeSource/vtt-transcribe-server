@@ -51,11 +51,14 @@ ssh ubuntu@<ip> 'cd vtt-edge && docker compose ps && journalctl -u vtt-edge-upda
 The poller always moves to the newest `edge`. To hold a known-good build, pin the image in the box's `.env`; the poller
 then pulls that exact image (which never changes) and stays put.
 
-1. Find the digest you want: each poll prints `running server: <image> sha256:...` in the journal
-   (`journalctl -u vtt-edge-update.service | grep running`), or `docker image ls --digests`.
-2. On the box, in `~/vtt-edge/.env`, add a line such as
-   `SERVER_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server@sha256:<digest>` (and/or `WEB_IMAGE=...`). A `sha-<commit>`
-   tag works in the same way for images that publish one.
+1. Pick the image to hold:
+   - **web:** every edge build is also tagged `sha-<full commit sha>`; use
+     `WEB_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-web:sha-<sha>`.
+   - **server:** no `sha-` tag is published yet (bead `vtt-edge-sha-tags`), so use a digest. Each poll prints
+     `running server: <image> sha256:...` in the journal (`journalctl -u vtt-edge-update.service | grep running`), or see
+     `docker image ls --digests`; then `SERVER_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server@sha256:<digest>`.
+     (The core is built into the server image, so rolling the server back rolls the core back with it.)
+2. On the box, add that line to `~/vtt-edge/.env`.
 3. `cd ~/vtt-edge && ./update.sh`.
 
 To go back to following `edge`, delete those lines and run `./update.sh`. Data lives in named volumes
