@@ -78,7 +78,7 @@ Certificates and their private keys live in the `caddy_data` volume (`vtt-edge_c
 Don't delete it: Let's Encrypt rate-limits new orders.
 
 **Follow-up: `vtt-edge-close-ports`.** Once step 3 passes, port 8000 can close: remove its security-group rule, set
-`EDGE_BIND=127.0.0.1` in the box's `.env`, and tighten the audit (see "What changes when HTTPS lands").
+`EDGE_BIND=127.0.0.1` in the box's `.env`, and tighten the audit (see "What changed with HTTPS" under "Security audit").
 
 ## First deploy / refresh
 
