@@ -46,5 +46,7 @@ def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
 
 
 def test_the_modes_check_covers_the_production_files() -> None:
+    stat_line = next(line for line in AUDIT_BOX.splitlines() if line.lstrip().startswith("stat -c '%a %n' .env"))
+
     for name in (".release.env", "compose.prod.yml", "update-prod.sh", "prod-release.env"):
-        assert name in AUDIT_BOX.split("check_modes")[0].rsplit("stat -c", 1)[-1], name
+        assert name in stat_line.split(), name
