@@ -55,7 +55,7 @@ def box(tmp_path: Path) -> Box:
     for name in ("ufw", "apt-get", "systemctl", "mkswap"):
         (bindir / name).write_text(recorder)
     (bindir / "fallocate").write_text(recorder + 'for last; do :; done; : > "$last"\n')
-    (bindir / "swapon").write_text(recorder + 'case "$1" in --show) cat "$FAKE_SWAPON" ;; esac\n')
+    (bindir / "swapon").write_text(recorder + 'case "$1" in --show*) cat "$FAKE_SWAPON" ;; esac\n')
     for tool in bindir.iterdir():
         tool.chmod(0o755)
     return Box(tmp_path)
