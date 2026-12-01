@@ -222,6 +222,18 @@ def _retention_for(user: User, mode: str | None, days: int | None) -> dict[str, 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+def _supported_extension(filename: str | None) -> str:
+    """The lower-cased extension of an uploaded file's name; refuses (400) anything not in ``SUPPORTED_EXTENSIONS``."""
+    file_ext = Path(filename or "").suffix.lower()
+    if file_ext not in SUPPORTED_EXTENSIONS:
+        logger.warning("Upload refused: unsupported file type", extra={"file_name": filename, "extension": file_ext})
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type: {file_ext}. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
+        )
+    return file_ext
+
+
 async def _copy_upload(file: UploadFile, path: Path) -> int:
     """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes the size limit."""
     size = 0
@@ -240,13 +252,7 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
-    file_ext = Path(file.filename or "").suffix.lower()
-    if file_ext not in SUPPORTED_EXTENSIONS:
-        logger.warning("Job creation failed: unsupported file type", extra={"file_name": file.filename, "extension": file_ext})
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type: {file_ext}. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
-        )
+    file_ext = _supported_extension(file.filename)
     directory = _job_dir(job["job_id"])
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"input{file_ext}"
@@ -412,13 +418,7 @@ async def detect_language(
     if not file.filename:
         raise HTTPException(status_code=422, detail="File must have a filename")
 
-    # Validate file extension
-    file_ext = Path(file.filename).suffix.lower()
-    if file_ext not in SUPPORTED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail=f"Unsupported file type: {file_ext}. Supported types: {', '.join(sorted(SUPPORTED_EXTENSIONS))}",
-        )
+    file_ext = _supported_extension(file.filename)
 
     handle, name = tempfile.mkstemp(suffix=file_ext)
     os.close(handle)
