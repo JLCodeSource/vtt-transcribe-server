@@ -158,3 +158,11 @@ def test_it_removes_the_drop_in_and_stops_when_sshd_rejects_it(box: Box) -> None
     assert not (box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf").exists()
     assert "systemctl reload ssh" not in box.calls
     assert not any(call.startswith("ufw") for call in box.calls)
+
+
+def test_it_refreshes_the_package_lists_before_installing(box: Box) -> None:
+    """The existing box's lists may be stale, so installing without an update can fail or pick old versions."""
+    box.run(CIDR)
+
+    install = next(i for i, call in enumerate(box.calls) if call.startswith("apt-get install"))
+    assert box.calls.index("apt-get update -q") < install
