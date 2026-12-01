@@ -145,6 +145,18 @@ async def read_users_me(current_user: User = Depends(get_current_user_allow_rese
     return current_user
 
 
+def confirm_password(user: User, password: str | None, wrong_detail: str) -> None:
+    """Check a signed-in user's password again before a sensitive change; 400 if wrong, 429 once guesses run out.
+
+    Wrong guesses count against the same per-account budget as the sign-in form.
+    """
+    account_limiter.check(user.username)
+    if not (password and verify_password(password, user.hashed_password)):
+        account_limiter.hit(user.username)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=wrong_detail)
+    account_limiter.reset(user.username)
+
+
 @router.post("/change-password", response_model=Token)
 async def change_password(
     data: PasswordChange,
@@ -157,11 +169,7 @@ async def change_password(
     """
     if current_user.oauth_provider is not None:
         raise HTTPException(status_code=400, detail="Password sign-in is not available for this account")
-    account_limiter.check(current_user.username)
-    if not verify_password(data.current_password, current_user.hashed_password):
-        account_limiter.hit(current_user.username)
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
-    account_limiter.reset(current_user.username)
+    confirm_password(current_user, data.current_password, "Current password is incorrect")
     if problem := password_problem(data.new_password):
         raise HTTPException(status_code=400, detail=problem)
     if data.new_password == data.current_password:

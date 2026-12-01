@@ -13,12 +13,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, retention
-from vtt_server.auth import get_current_active_user, verify_password
+from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
 from vtt_server.models import APIKey, User
 from vtt_server.routes.api_keys import decrypt_key, encrypt_key
-from vtt_server.routes.auth import account_limiter
+from vtt_server.routes.auth import confirm_password
 from vtt_server.routes.transcription import purge_user_jobs
 
 router = APIRouter(prefix="/api/profile", tags=["profile"])
@@ -170,11 +170,7 @@ async def delete_account(
 ) -> None:
     """Delete your own account with all of its jobs, results, stored audio and API keys. This cannot be undone."""
     if user.oauth_provider is None:
-        account_limiter.check(user.username)
-        if not (body.password and verify_password(body.password, user.hashed_password)):
-            account_limiter.hit(user.username)
-            raise HTTPException(status_code=400, detail="Password is incorrect")
-        account_limiter.reset(user.username)
+        confirm_password(user, body.password, "Password is incorrect")
     if user.is_superuser:
         query = select(User.id).where(User.is_superuser.is_(True), User.is_active.is_(True), User.id != user.id)
         others = await db.execute(query)
