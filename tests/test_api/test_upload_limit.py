@@ -1,12 +1,11 @@
 """Oversized request bodies are refused before Starlette's multipart parser spools them to disk."""
 
+import importlib
 from collections.abc import Iterator
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.formparsers import MultiPartParser
-
-from vtt_server.app import app
 
 pytestmark = pytest.mark.usefixtures("fake_auth")
 
@@ -30,7 +29,7 @@ def parser_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 
 @pytest.mark.parametrize("path", UPLOAD_PATHS)
 def test_declared_oversize_body_is_refused_before_parsing(path: str, parser_calls: list[int]) -> None:
-    client = TestClient(app)
+    client = TestClient(importlib.import_module("vtt_server.app").app)
     files = {"file": ("big.mp3", b"x" * (3 * 1024 * 1024), "audio/mpeg")}
 
     response = client.post(path, files=files, data={"api_key": "k"})
@@ -41,7 +40,7 @@ def test_declared_oversize_body_is_refused_before_parsing(path: str, parser_call
 
 @pytest.mark.usefixtures("parser_calls")
 def test_oversize_body_without_content_length_is_cut_off_while_streaming() -> None:
-    client = TestClient(app)
+    client = TestClient(importlib.import_module("vtt_server.app").app)
 
     def body() -> Iterator[bytes]:  # no Content-Length: sent chunked
         yield b'--b\r\nContent-Disposition: form-data; name="file"; filename="a.mp3"\r\n\r\n'
