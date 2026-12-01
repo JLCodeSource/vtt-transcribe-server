@@ -137,5 +137,21 @@ check_fail2ban() {
     "brute-force protection is off:" "fail2ban is running the sshd jail"
 }
 
-# check_ufw "<allowed ports>": stdin is `ufw status verbose`. Stub: not implemented yet.
-check_ufw() { :; }
+# check_ufw "<allowed ports>": stdin is `ufw status verbose`. The host firewall must be active and deny incoming by
+# default; only allowed ports may have rules; SSH (22) and the edge port (8000) must be limited to an address range,
+# never "Anywhere". (Docker publishes ports around ufw: check_listeners covers what is actually exposed.)
+check_ufw() {
+  rules=$(cat)
+  bad=""
+  has_line "$rules" -x 'Status: active' || bad="$bad ufw is inactive;"
+  has_line "$rules" -E '^Default: deny \(incoming\)' || bad="$bad default for incoming is not deny;"
+  # "<port>/tcp [(v6)] ALLOW IN <source> [(v6)]": print "<port> <source>" for every allow rule
+  for rule in $(printf '%s\n' "$rules" | awk '/ALLOW/ { sub(/\/.*/, "", $1); print $1 "@" ($(NF) == "(v6)" ? $(NF-1) : $NF) }'); do
+    port=${rule%@*}
+    in_list "$1" "$port" || bad="$bad port $port is allowed but not documented;"
+    case "$port@${rule#*@}" in
+      22@Anywhere | 8000@Anywhere) bad="$bad port $port is open to Anywhere;" ;;
+    esac
+  done
+  verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, 22 and 8000 limited to an address range"
+}
