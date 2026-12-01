@@ -1,2 +1,81 @@
 #!/bin/sh
-exit 0
+# Bring production to the release tag pinned in the repo. Run on the host by update.sh (the 5-minute timer), after edge.
+#
+# The ONLY thing read from the repo at run time is one line, VTT_SERVER_TAG in prod-release.env on main. It must match
+# <version>-local exactly, so a bad or hostile file can name nothing but a release of OUR image (the repository part of
+# the image is fixed in compose.prod.yml). Everything else (compose file, scripts) comes from deploy.sh.
+#   - repo unreachable: the last applied tag (or, on a first run, the one deploy.sh shipped) keeps running;
+#   - not a release tag: refused, nothing changes, exit 1;
+#   - pull fails: the applied tag and the running containers stay as they are, exit 1;
+#   - the operator has not filled in .env yet: production is skipped (exit 0, says what is missing).
+# Applied state is .release.env (not in git): compose reads it with .env (--env-file twice).
+set -eu
+cd "$(dirname "$0")"
+umask 077
+RELEASE_URL="${VTT_RELEASE_URL:-https://raw.githubusercontent.com/JLCodeSource/vtt-transcribe-server/main/deploy/aws-test/prod-release.env}"
+IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server
+
+pc() { # pc <env file with the tag> <compose args...>
+  tagfile=$1
+  shift
+  docker compose -f compose.prod.yml --env-file .env --env-file "$tagfile" "$@"
+}
+tag_in() { sed -n 's/^VTT_SERVER_TAG=//p' | tail -1; }
+is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$'; }
+
+echo "== $(date -u +%FT%TZ) production"
+
+# Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones.
+missing=""
+for key in PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD; do
+  [ -n "$(sed -n "s/^$key=//p" .env | tail -1)" ] || missing="$missing $key"
+done
+if [ -n "$missing" ]; then
+  echo "SKIP production: set in .env:$missing"
+  exit 0
+fi
+
+current=""
+[ -f .release.env ] && current=$(tag_in < .release.env)
+if remote=$(curl -fsS --max-time 20 "$RELEASE_URL" 2>/dev/null); then
+  want=$(printf '%s\n' "$remote" | tag_in)
+  if ! is_release_tag "$want"; then
+    echo "ERROR: $RELEASE_URL does not name a release tag (<version>-local); keeping ${current:-nothing}" >&2
+    exit 1
+  fi
+else
+  echo "WARN: could not fetch $RELEASE_URL; keeping the applied tag"
+  want=${current:-$(tag_in < prod-release.env)}
+  is_release_tag "$want" || { echo "ERROR: no valid release tag to run" >&2; exit 1; }
+fi
+
+docker network inspect vtt-edge_prod >/dev/null 2>&1 || {
+  echo "ERROR: network vtt-edge_prod is missing: the edge stack (update.sh) creates it, run that first" >&2
+  exit 1
+}
+
+# Pull before anything is replaced: a missing or broken tag leaves the running production untouched.
+printf 'VTT_SERVER_TAG=%s\n' "$want" > .release.env.next
+if ! pc .release.env.next pull --quiet server; then
+  rm -f .release.env.next
+  echo "ERROR: could not pull $IMAGE:$want; production keeps running ${current:-nothing}" >&2
+  exit 1
+fi
+mv .release.env.next .release.env
+
+# The server runs as uid 1000: let it write fresh volumes. Uses the pinned image itself (as root, once), no third image.
+fresh=""
+for v in data models jobs uploads; do
+  docker volume inspect "vtt-prod_$v" >/dev/null 2>&1 || fresh=1
+done
+if [ -n "$fresh" ]; then
+  pc .release.env create >/dev/null
+  docker run --rm --user 0 --entrypoint chown \
+    -v vtt-prod_data:/data -v vtt-prod_models:/m -v vtt-prod_jobs:/j -v vtt-prod_uploads:/u \
+    "$IMAGE:$want" -R 1000:1000 /data /m /j /u
+fi
+
+pc .release.env up -d --remove-orphans --wait --wait-timeout 300 db server
+echo "applied: $current -> $want"
+id=$(pc .release.env ps -q server)
+[ -z "$id" ] || echo "running server: $(docker inspect --format '{{.Config.Image}} {{.Image}}' "$id")"
