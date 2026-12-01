@@ -99,14 +99,14 @@ LISTEN 0      4096           [::1]:631      [::]:*
 
 
 def test_listeners_pass_when_only_documented_ports_face_the_network() -> None:
-    status, out = check("check_listeners", SS_LISTEN, "22 80 443 8000")
+    status, out = check("check_listeners", SS_LISTEN, ALLOWED_PORTS)
 
     assert status == 0
     assert out.startswith("PASS listeners")
 
 
 def test_listeners_fail_when_mailpit_is_bound_to_every_interface() -> None:
-    status, out = check("check_listeners", SS_LISTEN.replace("127.0.0.1:8025", "0.0.0.0:8025"), "22 80 443 8000")
+    status, out = check("check_listeners", SS_LISTEN.replace("127.0.0.1:8025", "0.0.0.0:8025"), ALLOWED_PORTS)
 
     assert status == 1
     assert out.startswith("FAIL listeners")
@@ -114,7 +114,7 @@ def test_listeners_fail_when_mailpit_is_bound_to_every_interface() -> None:
 
 
 def test_listeners_fail_on_a_wildcard_ipv6_listener() -> None:
-    status, out = check("check_listeners", SS_LISTEN + "LISTEN 0 4096 [::]:2375 [::]:*\n", "22 80 443 8000")
+    status, out = check("check_listeners", SS_LISTEN + "LISTEN 0 4096 [::]:2375 [::]:*\n", ALLOWED_PORTS)
 
     assert status == 1
     assert "2375" in out
@@ -228,3 +228,188 @@ def test_modes_fail_when_the_ssh_directory_is_open() -> None:
 
     assert status == 1
     assert "/home/ubuntu/.ssh" in out
+
+
+SWAP_OK = "/swapfile file 2147479552 0 -2\n"
+
+
+def test_swap_passes_when_a_two_gigabyte_swap_file_is_active() -> None:
+    status, out = check("check_swap", SWAP_OK)
+
+    assert status == 0
+    assert out.startswith("PASS swap")
+
+
+def test_swap_fails_when_no_swap_is_active() -> None:
+    status, out = check("check_swap", "")
+
+    assert status == 1
+    assert out.startswith("FAIL swap")
+
+
+def test_swap_fails_when_the_swap_is_too_small_to_help() -> None:
+    status, out = check("check_swap", "/swapfile file 268435456 0 -2\n")
+
+    assert status == 1
+    assert "256" in out
+
+
+DAEMON_JSON = """{
+  "log-driver": "json-file",
+  "log-opts": { "max-size": "10m", "max-file": "3" }
+}
+"""
+
+
+def test_docker_logs_pass_when_the_daemon_rotates_json_file_logs() -> None:
+    status, out = check("check_docker_logs", DAEMON_JSON)
+
+    assert status == 0
+    assert out.startswith("PASS docker-logs")
+
+
+@pytest.mark.parametrize("missing", ["max-size", "max-file", "json-file"])
+def test_docker_logs_fail_when_a_rotation_setting_is_missing(missing: str) -> None:
+    status, out = check("check_docker_logs", DAEMON_JSON.replace(missing, "other"))
+
+    assert status == 1
+    assert out.startswith("FAIL docker-logs")
+    assert missing in out
+
+
+def test_docker_logs_fail_when_there_is_no_daemon_config() -> None:
+    status, out = check("check_docker_logs", "")
+
+    assert status == 1
+    assert out.startswith("FAIL docker-logs")
+
+
+UNATTENDED_OK = """APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+apt-daily-upgrade.timer active
+unattended-upgrades installed
+"""
+
+
+def test_unattended_upgrades_pass_when_enabled_installed_and_scheduled() -> None:
+    status, out = check("check_unattended_upgrades", UNATTENDED_OK)
+
+    assert status == 0
+    assert out.startswith("PASS updates")
+
+
+@pytest.mark.parametrize(
+    ("good", "bad", "reported"),
+    [
+        ('Unattended-Upgrade "1"', 'Unattended-Upgrade "0"', "Unattended-Upgrade"),
+        ('Update-Package-Lists "1"', 'Update-Package-Lists "0"', "Update-Package-Lists"),
+        ("timer active", "timer inactive", "apt-daily-upgrade.timer"),
+        ("unattended-upgrades installed", "unattended-upgrades not-installed", "unattended-upgrades package"),
+    ],
+)
+def test_unattended_upgrades_fail_when_a_part_is_off(good: str, bad: str, reported: str) -> None:
+    status, out = check("check_unattended_upgrades", UNATTENDED_OK.replace(good, bad))
+
+    assert status == 1
+    assert out.startswith("FAIL updates")
+    assert reported in out
+
+
+def test_unattended_upgrades_fail_when_the_apt_settings_are_absent() -> None:
+    status, out = check("check_unattended_upgrades", "apt-daily-upgrade.timer active\nunattended-upgrades installed\n")
+
+    assert status == 1
+    assert "Unattended-Upgrade" in out
+
+
+F2B_STATUS = """Status
+|- Number of jail:	1
+`- Jail list:	sshd
+"""
+
+
+def test_fail2ban_passes_when_the_sshd_jail_is_running() -> None:
+    status, out = check("check_fail2ban", F2B_STATUS)
+
+    assert status == 0
+    assert out.startswith("PASS fail2ban")
+
+
+def test_fail2ban_fails_when_sshd_is_not_among_the_jails() -> None:
+    status, out = check("check_fail2ban", F2B_STATUS.replace("sshd", "recidive"))
+
+    assert status == 1
+    assert out.startswith("FAIL fail2ban")
+    assert "sshd" in out
+
+
+def test_fail2ban_fails_when_the_daemon_does_not_answer() -> None:
+    """`fail2ban-client status` prints nothing on stdout when the daemon is down."""
+    status, out = check("check_fail2ban", "")
+
+    assert status == 1
+    assert out.startswith("FAIL fail2ban")
+
+
+UFW_HEADER = """Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), disabled (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+"""
+UFW_RULES = ["22/tcp LIMIT IN Anywhere", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"]
+UFW_PORTS = (
+    "22 80 443"  # Docker publishes around ufw, so the host firewall never has an 8000 rule: the security group gates it
+)
+
+
+def ufw(*rules: str, header: str = UFW_HEADER) -> str:
+    """`ufw status verbose` output with the given rules (the default set is the intended hardening)."""
+    return header + "\n".join(rules or UFW_RULES) + "\n"
+
+
+def test_ufw_passes_when_deny_by_default_ssh_is_rate_limited_and_only_web_ports_are_open() -> None:
+    rules = ufw(*UFW_RULES, "22/tcp (v6) LIMIT IN Anywhere (v6)", "80/tcp (v6) ALLOW IN Anywhere (v6)")
+    status, out = check("check_ufw", rules, UFW_PORTS)
+
+    assert status == 0
+    assert out.startswith("PASS ufw")
+
+
+def test_ufw_fails_when_inactive() -> None:
+    status, out = check("check_ufw", "Status: inactive\n", UFW_PORTS)
+
+    assert status == 1
+    assert "inactive" in out
+
+
+def test_ufw_fails_when_incoming_is_not_denied_by_default() -> None:
+    status, out = check("check_ufw", ufw(header=UFW_HEADER.replace("deny (incoming)", "allow (incoming)")), UFW_PORTS)
+
+    assert status == 1
+    assert "default" in out
+
+
+def test_ufw_fails_when_ssh_is_allowed_but_not_rate_limited() -> None:
+    status, out = check("check_ufw", ufw("22/tcp ALLOW IN Anywhere", *UFW_RULES[1:]), UFW_PORTS)
+
+    assert status == 1
+    assert "22" in out
+    assert "limit" in out
+
+
+def test_ufw_fails_when_there_is_no_ssh_rule() -> None:
+    status, out = check("check_ufw", ufw(*UFW_RULES[1:]), UFW_PORTS)
+
+    assert status == 1
+    assert "22" in out
+
+
+@pytest.mark.parametrize("port", ["8000", "2375"])
+def test_ufw_fails_on_a_port_that_is_not_documented(port: str) -> None:
+    status, out = check("check_ufw", ufw(*UFW_RULES, f"{port}/tcp ALLOW IN Anywhere"), UFW_PORTS)
+
+    assert status == 1
+    assert port in out

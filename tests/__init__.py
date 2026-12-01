@@ -6,5 +6,14 @@ from pathlib import Path
 AWS_TEST_DIR = Path(__file__).parent.parent / "deploy" / "aws-test"
 EDGE_COMPOSE = AWS_TEST_DIR / "compose.yml"
 
+# harden-host.sh and every file it installs: what deploy.sh ships and what OpenTofu's user_data embeds
+HARDENING_FILES = (
+    "harden-host.sh",
+    "sshd-hardening.conf",
+    "docker-daemon.json",
+    "20auto-upgrades",
+    "fail2ban-sshd.local",
+)
+
 # 82 bytes: HS512 wants a key of at least 64 bytes (RFC 7518 section 3.2), or PyJWT warns
 TEST_SECRET_KEY = "test-secret-key-for-jwt-signing-only-padded-to-at-least-sixty-four-bytes-for-hs512"

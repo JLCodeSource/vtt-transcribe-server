@@ -16,7 +16,8 @@ Everything is in `deploy/aws-test/`:
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it. Idempotent. |
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
-| `sshd-hardening.conf` | sshd drop-in installed by `deploy.sh`: key-only logins, no root login. |
+| `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
+| `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `memory-budget.yml` | The 2 GB memory budget: a cap per container, the measured peak and the swap it assumes (see "What fits in 2 GB"). Not copied to the box; `tests/test_memory_budget.py` keeps it in step with `compose.yml`. |
@@ -43,6 +44,8 @@ deliberately uses neither 80 nor 443: those are kept for the production stack an
 ```bash
 deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
 ```
+
+The deploy takes no IP address: the AWS security group (`ssh_cidr` in the OpenTofu config) is the only IP allow-list.
 
 Run it again whenever the config in this folder changes (it copies the files and restarts only what differs). To check:
 
@@ -80,10 +83,12 @@ spoofed header from a non-proxy address is ignored).
 
 ## SSH and port allow-list
 
-The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker publishes ports around the host's `ufw`.
+The security group `vtt-temp` (see `tofu/main.tf`) is the outer firewall, and `ufw` on the host (see "Host hardening")
+is a second layer. Docker publishes ports around `ufw`, so the group stays the real gate for published ports, and
+compose publishes only the intended ones (everything else, like Mailpit's UI, binds `127.0.0.1`).
 
-- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). The default in the config is
-  `0.0.0.0/0`: always set it. If your IP changes, edit the value and run `./tofu.sh apply`.
+- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). It has no default and
+  `0.0.0.0/0` is refused. If your IP changes, edit the value and run `./tofu.sh apply`.
 - **80 and 443** are open to the world (reserved for production behind Caddy; nothing listens on them for edge).
 - **8000** (edge server) must be allowed from the same CIDR, or reached through an ssh tunnel
   (`ssh -L 8000:localhost:8000 ubuntu@<ip>`).
@@ -96,6 +101,22 @@ The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker 
   `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
 The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untracked. Back them up yourself.
+
+## Host hardening
+
+One script, `harden-host.sh` (no arguments), does all of this on the box, as root. It runs from two places: OpenTofu's
+`user_data` on first boot (a fresh box, `NEW_BOX=1`, comes up hardened with no manual step; the script and its config
+files are embedded in `user_data`) and `deploy.sh` (the existing box: `user_data` has `ignore_changes`, so it never
+re-runs there). It is idempotent and the only way these are set (never by hand). AWS-side rules stay in OpenTofu.
+
+| What | How |
+| --- | --- |
+| SSH | The `sshd-hardening.conf` drop-in: key-only logins, no root login. Validated with `sshd -t` before sshd is reloaded, and removed again if sshd rejects it. |
+| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy, `vtt-c7f`). No address and no 8000 rule: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates 8000. |
+| Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
+| Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
+| Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
+| Docker logs | `/etc/docker/daemon.json`: `json-file`, 10 MB x 3 files per container. Docker restarts once, when the file changes; the setting reaches existing containers when they are recreated. |
 
 ## Security audit
 
@@ -118,6 +139,11 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit. The poller (`update.sh`) pulls `server` only. |
 | `modes` (box) | `.env` and `authorized_keys` are 600, `~/.ssh` is 700, nothing in the stack is world-writable. |
 | `secrets` (box) | No `.env` secret value appears in a running image's config or history. |
+| `ufw` (box) | `ufw` is active, denies incoming by default, SSH (22) is rate limited, and only 22, 80 and 443 have rules (`AUDIT_UFW_PORTS`; none for 8000). |
+| `updates` (box) | `unattended-upgrades` is installed, the daily list refresh and upgrade are on, and `apt-daily-upgrade.timer` is active. |
+| `fail2ban` (box) | `fail2ban` is running the `sshd` jail. |
+| `swap` (box) | At least 2 GB of swap is active. |
+| `docker-logs` (box) | `/etc/docker/daemon.json` sets `json-file` with `max-size` and `max-file`. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
 

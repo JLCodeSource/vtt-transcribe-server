@@ -1,10 +1,6 @@
-"""The box's sshd hardening drop-in (deploy/aws-test/sshd-hardening.conf) and its installation by deploy.sh."""
+"""The box's sshd hardening drop-in (deploy/aws-test/sshd-hardening.conf). Its installation: test_harden_host.py."""
 
 from tests import AWS_TEST_DIR as FOLDER
-
-
-def deploy_script() -> str:
-    return (FOLDER / "deploy.sh").read_text()
 
 
 def settings() -> dict[str, str]:
@@ -18,19 +14,3 @@ def test_drop_in_forbids_root_and_password_logins() -> None:
         "PasswordAuthentication": "no",
         "KbdInteractiveAuthentication": "no",
     }
-
-
-def test_deploy_installs_it_and_validates_before_reloading_sshd() -> None:
-    script = deploy_script()
-
-    assert "sshd-hardening.conf" in script
-    assert script.index("sshd -t") < script.index("systemctl reload ssh")
-
-
-def test_deploy_removes_the_drop_in_when_sshd_rejects_it() -> None:
-    """A drop-in that fails `sshd -t` must not stay installed: the next sshd restart or reboot would lock us out."""
-    script = deploy_script()
-    check = next(line for line in script.splitlines() if "sshd -t" in line)
-    assert "||" in check
-    assert "rm -f" in check
-    assert "10-vtt-hardening.conf" in check

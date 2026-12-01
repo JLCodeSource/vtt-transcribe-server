@@ -42,8 +42,12 @@ variable "public_key_path" {
 
 variable "ssh_cidr" {
   type        = string
-  default     = "0.0.0.0/0"
-  description = "Who may reach SSH. Narrow this to your IP (x.x.x.x/32) if you can."
+  description = "Who may reach SSH and the edge port: your own IP as x.x.x.x/32. Required; 0.0.0.0/0 is refused."
+
+  validation {
+    condition     = var.ssh_cidr != "0.0.0.0/0"
+    error_message = "ssh_cidr must not be 0.0.0.0/0: set it to your own address (x.x.x.x/32)."
+  }
 }
 
 variable "alert_email" {
@@ -116,6 +120,17 @@ resource "aws_security_group" "vtt" {
   }
 }
 
+# The on-box hardening: harden-host.sh and every file it installs (all in deploy/aws-test/).
+locals {
+  harden_files = [
+    "harden-host.sh",
+    "sshd-hardening.conf",
+    "docker-daemon.json",
+    "20auto-upgrades",
+    "fail2ban-sshd.local",
+  ]
+}
+
 resource "aws_instance" "vtt" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
@@ -131,17 +146,24 @@ resource "aws_instance" "vtt" {
     http_tokens = "required" # IMDSv2 only
   }
 
+  # First boot: install Docker, drop the versioned hardening files next to harden-host.sh (the same script and files
+  # deploy.sh runs on an existing box) and run it. It is given no address: the security group (var.ssh_cidr) is the
+  # only IP allow-list, so the user's IP never lands in user_data or in ufw. The files are embedded base64-encoded so
+  # no download is needed. EC2 user_data is limited to 16 KB (tests/test_tofu_hardening.py checks the size).
   user_data = <<-EOT
     #!/bin/bash
     set -eux
     export DEBIAN_FRONTEND=noninteractive
     apt-get update
-    apt-get install -y docker.io docker-compose-v2 ufw unattended-upgrades
+    apt-get install -y docker.io docker-compose-v2
     systemctl enable --now docker
     usermod -aG docker ubuntu
-    # 2 GB of swap so model loading doesn't get OOM-killed on a small instance
-    fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
-    echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    install -d -m 755 /opt/vtt-harden
+    %{for name in local.harden_files~}
+    echo '${base64encode(file("${path.module}/../${name}"))}' | base64 -d > /opt/vtt-harden/${name}
+    %{endfor~}
+    chmod +x /opt/vtt-harden/harden-host.sh
+    cd /opt/vtt-harden && ./harden-host.sh
   EOT
 
   tags = {

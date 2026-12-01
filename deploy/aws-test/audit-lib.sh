@@ -5,6 +5,7 @@
 # What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
 : "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
 : "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21}"
+: "${AUDIT_UFW_PORTS:=22 80 443}" # the host firewall has no 8000 rule: Docker bypasses ufw, the security group gates it
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
 verdict() {
@@ -17,6 +18,13 @@ verdict() {
 
 # in_list "<space separated list>" "<item>": succeeds when the item is in the list.
 in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
+
+# has_line "<text>" <grep options and pattern>: succeeds when the pattern matches a line of the text (quiet grep).
+has_line() {
+  text=$1
+  shift
+  printf '%s\n' "$text" | grep "$@" >/dev/null
+}
 
 # not_allowed "<allowed ports>" "<ports, one per line or space separated>": print the ports that are not allowed, each
 # with a leading space (ready to append to a message).
@@ -37,7 +45,7 @@ check_sshd() {
   bad=""
   for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no" \
       "pubkeyauthentication yes" "permitemptypasswords no"; do
-    printf '%s\n' "$settings" | grep -qx "$want" || bad="$bad ${want% *} (want ${want#* })"
+    has_line "$settings" -x "$want" || bad="$bad ${want% *} (want ${want#* })"
   done
   verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
 }
@@ -86,4 +94,64 @@ check_modes() {
                if (want != "") { if ($1 != want) printf " %s is %s (want %s);", $2, $1, want }
                else if ($1 ~ /[2367]$/) printf " %s is world-writable (%s);", $2, $1 }')
   verdict modes "$bad" "too open:" "secrets and keys are private, nothing is world-writable"
+}
+
+# check_swap [min bytes]: stdin is `swapon --show --noheadings --bytes` (NAME TYPE SIZE USED PRIO). The box has 2 GB of
+# RAM, so model loading needs swap to survive: at least ~2 GB (default) of active swap in total.
+check_swap() {
+  total=$(awk '{ sum += $3 } END { print sum + 0 }')
+  min="${1:-2000000000}"
+  verdict swap "$([ "$total" -ge "$min" ] || echo "$((total / 1048576)) MiB active, want at least $((min / 1048576)) MiB")" \
+    "not enough swap:" "swap active ($((total / 1048576)) MiB)"
+}
+
+# check_docker_logs: stdin is /etc/docker/daemon.json. Container logs grow without limit by default and would fill the
+# 30 GB disk: the json-file driver must be set with max-size and max-file.
+check_docker_logs() {
+  config=$(cat)
+  bad=""
+  for want in json-file max-size max-file; do
+    has_line "$config" "\"$want\"" || bad="$bad $want"
+  done
+  verdict docker-logs "$bad" "Docker daemon log rotation is missing:" "json-file logs rotate (max-size and max-file set)"
+}
+
+# check_unattended_upgrades: stdin is `apt-config dump APT::Periodic` followed by two probe lines the box prints:
+#   apt-daily-upgrade.timer <systemctl is-active>
+#   unattended-upgrades <dpkg status: "installed" when the package is there>
+# Security updates must be on (daily list refresh + upgrade), the package present, and its systemd timer running.
+check_unattended_upgrades() {
+  facts=$(cat)
+  bad=""
+  for key in Update-Package-Lists Unattended-Upgrade; do
+    has_line "$facts" -E "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
+  done
+  has_line "$facts" -x 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
+  has_line "$facts" -x 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
+  verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
+}
+
+# check_fail2ban: stdin is `fail2ban-client status`; the sshd jail must be listed. A stopped daemon prints nothing.
+check_fail2ban() {
+  jails=$(sed -n 's/.*Jail list:[[:space:]]*//p')
+  verdict fail2ban "$(in_list "$(printf '%s' "$jails" | tr -d ',')" sshd || echo " sshd jail not running (jails: ${jails:-none})")" \
+    "brute-force protection is off:" "fail2ban is running the sshd jail"
+}
+
+# check_ufw "<documented ports>": stdin is `ufw status verbose`. The host firewall must be active and deny incoming by
+# default, rate-limit SSH (22 LIMIT, from anywhere: the AWS security group is the only IP allow-list) and have rules for
+# no other ports than the documented ones. Docker publishes ports around ufw, so there is no 8000 rule here: the
+# security group gates it, and check_listeners covers what is actually exposed.
+check_ufw() {
+  rules=$(cat)
+  bad=""
+  has_line "$rules" -x 'Status: active' || bad="$bad ufw is inactive;"
+  has_line "$rules" -E '^Default: deny \(incoming\)' || bad="$bad default for incoming is not deny;"
+  # one "<port> <ALLOW|LIMIT>" per rule ("<port>/tcp [(v6)] ALLOW IN <source>")
+  actions=$(printf '%s\n' "$rules" | awk '/ (ALLOW|LIMIT) / { sub(/\/.*/, "", $1); for (i = 2; i <= NF; i++) if ($i == "ALLOW" || $i == "LIMIT") print $1, $i }')
+  for port in $(not_allowed "$1" "$(printf '%s\n' "$actions" | awk '{ print $1 }' | sort -un)"); do
+    bad="$bad port $port is open but not documented;"
+  done
+  printf '%s\n' "$actions" | grep -qx '22 LIMIT' || bad="$bad port 22 is not rate limited (want ufw limit 22/tcp);"
+  verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, SSH rate limited, only documented ports"
 }
