@@ -7,7 +7,7 @@ def main() -> None:
     """Run the FastAPI application with uvicorn."""
     uvicorn.run(
         "vtt_server.app:app",
-        host="0.0.0.0",  # noqa: S104
+        host="0.0.0.0",  # noqa: S104 -- dev-only entry point (reload=True); containers start uvicorn themselves
         port=8000,
         reload=True,
     )
