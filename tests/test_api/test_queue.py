@@ -1,6 +1,7 @@
 """The job queue: FIFO single worker, persistence and recovery, progress, cancel, retention, email."""
 
 import asyncio
+import os
 from collections.abc import AsyncGenerator, Iterator
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -256,6 +257,71 @@ def test_sweep_deletes_only_expired_finished_jobs_with_an_injected_clock(
     assert tx._job_dir("fresh").exists()
 
 
+def test_sweep_removes_crash_leftover_dirs_with_no_job_after_the_grace_period(
+    clean_jobs: dict[str, dict[str, Any]], tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A crash between writing the audio and saving the row leaves a folder no job points at."""
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    monkeypatch.setenv("VTT_ORPHAN_GRACE_MINUTES", "60")
+    now = datetime.now(UTC)
+    for name, age_minutes in (("crashed", 120), ("uploading", 5), ("live", 120)):
+        folder = tx._job_dir(name)
+        folder.mkdir(parents=True)
+        (folder / "input.mp3").write_bytes(b"x")
+        stamp = (now - timedelta(minutes=age_minutes)).timestamp()
+        os.utime(folder, (stamp, stamp))
+    clean_jobs["live"] = make_job("live")
+    (tmp_path / "stray-file.txt").write_text("not a job folder")
+    removed = asyncio.run(tx.sweep_orphans(now))
+    assert removed == ["crashed"]
+    assert not tx._job_dir("crashed").exists()
+    assert tx._job_dir("uploading").exists()  # younger than the grace period: may be mid-upload
+    assert tx._job_dir("live").exists()  # has a job
+    assert (tmp_path / "stray-file.txt").exists()  # only folders are touched
+
+
+def _old_folder(name: str, now: datetime) -> Path:
+    folder = tx._job_dir(name)
+    folder.mkdir(parents=True)
+    (folder / "input.mp3").write_bytes(b"x")
+    stamp = (now - timedelta(hours=3)).timestamp()
+    os.utime(folder, (stamp, stamp))
+    return folder
+
+
+def test_orphan_sweep_keeps_folders_of_jobs_that_exist_only_in_the_database(
+    clean_jobs: dict[str, dict[str, Any]], db: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart with the database down at boot, memory is empty but the rows (and audio) are real."""
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    now = datetime.now(UTC)
+    kept = _old_folder("in-db-only", now)
+    leftover = _old_folder("crashed", now)
+    asyncio.run(store.save(make_job("in-db-only", status="completed")))
+    assert clean_jobs == {}
+    assert asyncio.run(tx.sweep_orphans(now)) == ["crashed"]
+    assert kept.exists()
+    assert not leftover.exists()
+
+
+def test_orphan_sweep_deletes_nothing_when_the_job_store_cannot_be_read(
+    clean_jobs: dict[str, dict[str, Any]], db: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    now = datetime.now(UTC)
+    folder = _old_folder("maybe-real", now)
+
+    def unavailable() -> None:
+        msg = "database is down"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(store, "session_factory", unavailable)
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(tx.sweep_orphans(now)) == []
+    assert folder.exists()
+    assert "orphan sweep skipped" in caplog.text.lower()
+
+
 # ---- API ----
 
 
@@ -495,6 +561,50 @@ def test_run_diarizer_hands_the_callback_to_the_backend() -> None:
     with patch.object(tx, "build_diarizer", return_value=backend):
         tx.run_diarizer(MagicMock(), 2, cb)
     assert backend.progress_callback is cb
+
+
+def test_storage_cap_refuses_a_submit_that_would_pass_it_and_allows_exactly_the_cap(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "10")  # each upload below is 5 bytes
+    alice, bob = login(client, "alice"), login(client, "bob")
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        submit(client, alice)
+        submit(client, alice)  # 5 + 5 == the cap: still allowed
+        refused = client.post(
+            "/api/transcribe",
+            headers=alice,
+            files={"file": ("a.mp3", b"audio", "audio/mpeg")},
+            data={"engine": "local"},
+        )
+        assert refused.status_code == 413
+        assert "storage" in refused.json()["detail"].lower()
+        assert len(list(tmp_path.glob("*/input.mp3"))) == 2  # the refused upload left nothing behind
+        assert len(list(tmp_path.iterdir())) == 2
+        submit(client, bob)  # the cap is per user
+
+
+def test_storage_cap_message_names_usage_and_cap_in_mb(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    mib = 1024 * 1024
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", str(10 * mib))
+    tx.jobs["big"] = make_job("big", user_id=1, status="completed", file_size=10 * mib)
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        refused = client.post(
+            "/api/transcribe",
+            headers=login(client, "alice"),
+            files={"file": ("a.mp3", b"audio", "audio/mpeg")},
+            data={"engine": "local"},
+        )
+    assert refused.status_code == 413
+    assert "10 MB of 10 MB" in refused.json()["detail"]
+
+
+def test_storage_cap_is_off_when_unset(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
+    alice = login(client, "alice")
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        for _ in range(3):
+            submit(client, alice)
 
 
 def test_oversized_upload_is_refused_while_streaming_and_leaves_nothing_behind(

@@ -9,6 +9,7 @@ import tempfile
 import time
 import uuid
 from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import mailer, retention, versions
-from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view
+from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -106,12 +107,15 @@ MAX_FILE_SIZE = _configured_max_upload()
 UPLOAD_CHUNK = 1024 * 1024
 
 
+def _size_label(size: int) -> str:
+    return f"{size / 1024**3:.1f} GB" if size >= 1024**3 else f"{size // (1024 * 1024)} MB"
+
+
 def _too_large(size_so_far: int) -> HTTPException:
     limit = MAX_FILE_SIZE
-    shown = f"{limit / 1024**3:.1f} GB" if limit >= 1024**3 else f"{limit // (1024 * 1024)} MB"
     return HTTPException(
         status_code=413,
-        detail=f"File too large (over {size_so_far} bytes). Maximum size: {limit} bytes ({shown})",
+        detail=f"File too large (over {size_so_far} bytes). Maximum size: {limit} bytes ({_size_label(limit)})",
     )
 
 
@@ -126,9 +130,14 @@ MAX_SPEAKERS = 12
 SUPPORTED_EXTENSIONS = {".mp3", ".mp4", ".wav", ".m4a", ".ogg", ".mpeg", ".mpga", ".webm"}
 
 
+def _data_root() -> Path:
+    """The folder holding one sub-folder per job (``VTT_DATA_DIR``)."""
+    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
+
+
 def _job_dir(job_id: str) -> Path:
     """Directory holding a job's uploaded audio (kept so speaker sample clips and re-diarization work)."""
-    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs") / job_id
+    return _data_root() / job_id
 
 
 def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
@@ -190,6 +199,40 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
+def _orphan_grace() -> timedelta:
+    """How old a folder with no job must be before it is swept (``VTT_ORPHAN_GRACE_MINUTES``, default 60)."""
+    return timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))
+
+
+def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
+    root = _data_root()
+    if not root.is_dir():
+        return []
+    removed = []
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed.append(entry.name)
+    return removed
+
+
+async def sweep_orphans(now: Any = None) -> list[str]:
+    """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
+
+    A folder is an orphan only if it is in neither the database nor memory; if the database cannot be read, nothing
+    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    """
+    now = now or retention.utcnow()
+    cutoff = (now - _orphan_grace()).timestamp()
+    try:
+        known = await store.job_ids() | set(jobs)
+    except Exception:
+        # Memory alone is not enough: after a boot with the database down it is empty while the audio is real.
+        logger.warning("Orphan sweep skipped: the job store could not be read", exc_info=True)
+        return []
+    return await asyncio.to_thread(_remove_orphans, cutoff, known)
+
+
 def _check_engine(engine: str, api_key: str | None) -> None:
     try:
         validate_engine(engine, api_key)
@@ -234,8 +277,25 @@ def _supported_extension(filename: str | None) -> str:
     return file_ext
 
 
-async def _copy_upload(file: UploadFile, path: Path) -> int:
-    """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes the size limit."""
+class _OverQuota(Exception):  # noqa: N818
+    """An upload passed what is left of the user's storage cap."""
+
+
+def _over_quota(used: int, cap: int) -> HTTPException:
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Storage limit reached: you are using {_size_label(used)} of {_size_label(cap)} ({used} of {cap} bytes). "
+            "Delete finished jobs to free space."
+        ),
+    )
+
+
+async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = None) -> int:
+    """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes a limit.
+
+    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap).
+    """
     size = 0
     with path.open("wb") as out:
         while chunk := await file.read(UPLOAD_CHUNK):
@@ -243,6 +303,9 @@ async def _copy_upload(file: UploadFile, path: Path) -> int:
             if size > MAX_FILE_SIZE:
                 logger.warning("Upload refused: file too large", extra={"file_name": file.filename, "size": size})
                 raise _too_large(size)
+            if quota_left is not None and size > quota_left:
+                logger.warning("Upload refused: storage cap", extra={"file_name": file.filename, "size": size})
+                raise _OverQuota
             await asyncio.to_thread(out.write, chunk)
     return size
 
@@ -256,12 +319,16 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     directory = _job_dir(job["job_id"])
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f"input{file_ext}"
+    cap = storage_cap()
+    used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
-        size = await _copy_upload(file, path)
+        size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
-    except BaseException:
+    except BaseException as exc:
         shutil.rmtree(directory, ignore_errors=True)
+        if isinstance(exc, _OverQuota):
+            raise _over_quota(used, cap or 0) from None
         raise
     job["audio_path"] = str(path)
     return size

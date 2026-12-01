@@ -12,7 +12,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from vtt_server import jobqueue
+from vtt_server import jobqueue, retention
 from vtt_server._version import __version__
 from vtt_server.database import init_db
 from vtt_server.routes import admin, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
@@ -48,15 +48,15 @@ async def lifespan(_app: FastAPI):  # type: ignore
 
 async def _sweep_loop() -> None:
     """Delete jobs whose retention has run out, every ``VTT_SWEEP_INTERVAL_SECONDS`` (default 300)."""
-    try:
-        interval = max(1.0, float(os.getenv("VTT_SWEEP_INTERVAL_SECONDS", "300")))
-    except ValueError:
-        interval = 300.0
+    interval = max(1.0, retention.float_env("VTT_SWEEP_INTERVAL_SECONDS", 300.0))
     while True:
         try:
             removed = await transcription.sweep_expired()
             if removed:
                 logger.info("Retention sweep removed %d job(s)", len(removed))
+            orphans = await transcription.sweep_orphans()
+            if orphans:
+                logger.info("Orphan sweep removed %d leftover folder(s)", len(orphans))
         except asyncio.CancelledError:
             raise
         except Exception:

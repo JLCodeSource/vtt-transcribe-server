@@ -44,7 +44,7 @@ def test_upload_over_the_limit_leaves_no_folder(data_dir: Path, monkeypatch: pyt
 
 
 def test_cancelled_upload_leaves_no_folder(data_dir: Path, monkeypatch: pytest.MonkeyPatch, tx: ModuleType) -> None:
-    async def cancelled(_file: UploadFile, path: Path) -> int:
+    async def cancelled(_file: UploadFile, path: Path, _quota_left: int | None = None) -> int:
         await asyncio.to_thread(path.write_bytes, b"partial")
         raise asyncio.CancelledError
 

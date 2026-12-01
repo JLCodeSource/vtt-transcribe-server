@@ -27,5 +27,6 @@ export const makeProfile = (over: Record<string, unknown> = {}) => ({
   default_options: {},
   has_openai_key: true,
   openai_key_hint: '****abcd',
+  storage: { used_bytes: 0, cap_bytes: null },
   ...over,
 });

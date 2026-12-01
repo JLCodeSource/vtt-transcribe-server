@@ -73,6 +73,17 @@ def test_defaults(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert profile["openai_key_hint"] is None
 
 
+def test_profile_shows_storage_used_and_the_cap(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = login(client)  # alice is user 2
+    tx.jobs["mine"] = {"job_id": "mine", "user_id": 2, "status": "completed", "file_size": 700}
+    tx.jobs["also"] = {"job_id": "also", "user_id": 2, "status": "pending", "file_size": 300}
+    tx.jobs["theirs"] = {"job_id": "theirs", "user_id": 1, "status": "completed", "file_size": 5000}
+    monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
+    assert client.get("/api/profile", headers=h).json()["storage"] == {"used_bytes": 1000, "cap_bytes": None}
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "4096")
+    assert client.get("/api/profile", headers=h).json()["storage"] == {"used_bytes": 1000, "cap_bytes": 4096}
+
+
 def test_retention_default_and_email_opt_out(client: TestClient) -> None:
     h = login(client)
     r = client.patch(

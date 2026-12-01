@@ -59,6 +59,8 @@ export interface Profile {
   has_openai_key: boolean;
   /** ****abcd; the key itself is never returned */
   openai_key_hint: string | null;
+  /** stored audio of this user and the server's per-user cap (null = no cap) */
+  storage: { used_bytes: number; cap_bytes: number | null };
 }
 
 export interface TranscriptSegment {

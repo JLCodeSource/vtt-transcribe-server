@@ -13,6 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, retention
+from vtt_server.access import storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
@@ -85,6 +86,7 @@ async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
         "notify_job_ready": bool(user.notify_job_ready),
         "email_enabled": mailer.email_configured(),
         "default_options": _default_options(user),
+        "storage": {"used_bytes": storage_used(user.id), "cap_bytes": storage_cap()},
         "has_openai_key": key is not None,
         "openai_key_hint": _hint(key),
     }

@@ -215,6 +215,7 @@ describe('Profile page: translation language', () => {
         openai_key_hint: null,
         email_enabled: false,
         oauth_provider: null,
+        storage: { used_bytes: 0, cap_bytes: null },
       })
     );
     render(Profile, { token: 't' });
@@ -247,6 +248,22 @@ describe('Profile page', () => {
       retention_mode: 'keep',
       retention_days: null,
     });
+  });
+
+  it('shows how much storage is used, and of what cap when the server sets one', async () => {
+    const f = fetch as ReturnType<typeof vi.fn>;
+    f.mockResolvedValueOnce(
+      ok(profile({ storage: { used_bytes: 3 * 1024 ** 2, cap_bytes: 10 * 1024 ** 2 } }))
+    );
+    render(Profile, { token: 't' });
+    await screen.findByText('Using 3.0 MB of 10.0 MB');
+  });
+
+  it('shows storage used without a cap when none is set', async () => {
+    const f = fetch as ReturnType<typeof vi.fn>;
+    f.mockResolvedValueOnce(ok(profile({ storage: { used_bytes: 2048, cap_bytes: null } })));
+    render(Profile, { token: 't' });
+    await screen.findByText('Using 2 KB');
   });
 
   it('shows only the masked tail of a stored key and never the key', async () => {
