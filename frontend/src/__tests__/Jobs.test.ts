@@ -215,6 +215,7 @@ describe('Profile page: translation language', () => {
         openai_key_hint: null,
         email_enabled: false,
         oauth_provider: null,
+        storage: { used_bytes: 0, cap_bytes: null },
       })
     );
     render(Profile, { token: 't' });

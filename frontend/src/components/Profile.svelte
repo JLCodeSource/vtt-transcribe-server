@@ -19,6 +19,11 @@
 
   const { token, onaccountdeleted, ontokenchange }: Props = $props();
 
+  const sizeLabel = (bytes: number) =>
+    bytes < 1024 * 1024
+      ? `${Math.max(1, Math.round(bytes / 1024))} KB`
+      : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+
   let languages: string[] = $state(TRANSLATION_LANGUAGES);
   loadLanguages().then((l) => (languages = l));
 
@@ -219,6 +224,20 @@
         <button type="button" class="primary" onclick={saveRetention}>Save retention</button>
       </div>
       {@render feedback('retention')}
+    </section>
+
+    <section class="section">
+      <h3>Storage</h3>
+      <p>
+        Using {sizeLabel(profile.storage.used_bytes)}{profile.storage.cap_bytes === null
+          ? ''
+          : ` of ${sizeLabel(profile.storage.cap_bytes)}`}
+      </p>
+      {#if profile.storage.cap_bytes !== null}
+        <p class="help">
+          New uploads are refused once you reach the limit. Delete finished jobs to free space.
+        </p>
+      {/if}
     </section>
 
     <section class="section">
