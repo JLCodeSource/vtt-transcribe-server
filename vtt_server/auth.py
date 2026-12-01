@@ -203,18 +203,8 @@ async def get_current_user_optional(
     db: AsyncSession = Depends(get_db),
 ) -> User | None:
     """Get current user if authenticated, otherwise None."""
-    if not token:
-        return None
-    if SECRET_KEY is None:
-        return None
-
     try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str | None = payload.get("sub")
-        if username is None:
-            return None
-    except JWTError:
+        user = await user_from_token(token, db)
+    except HTTPException:
         return None
-
-    user = await get_user_by_username(db, username)
-    return user if user and user.is_active else None
+    return user if user.is_active else None
