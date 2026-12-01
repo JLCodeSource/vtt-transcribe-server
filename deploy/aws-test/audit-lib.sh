@@ -4,7 +4,7 @@
 
 # What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
 : "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
-: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21 caddy:2.8.4-alpine}" # keep in step with compose.yml (tests check)
+: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21 caddy:2.8.4-alpine postgres:16.9-alpine}" # keep in step with compose.yml (tests check)
 : "${AUDIT_UFW_PORTS:=22 80 443}" # the host firewall has no 8000 rule: Docker bypasses ufw, the security group gates it
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
@@ -160,4 +160,34 @@ check_ufw() {
   done
   printf '%s\n' "$actions" | grep -qx '22 LIMIT' || bad="$bad port 22 is not rate limited (want ufw limit 22/tcp);"
   verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, SSH rate limited, only documented ports"
+}
+
+# check_prod_images "<pinned third-party images>": stdin is the images production would run (`docker compose -f
+# compose.prod.yml ... config --images`), one per line. Production must never follow a moving tag: ours must be a release
+# of the local variant (<version>-local) or a digest; anything else must be one of the pinned images.
+check_prod_images() {
+  bad=""
+  while read -r image; do
+    [ -n "$image" ] || continue
+    case "$image" in
+      ghcr.io/jlcodesource/vtt-transcribe-server@sha256:*) ;;
+      ghcr.io/jlcodesource/vtt-transcribe-server:*)
+        printf '%s\n' "${image#*:}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$' || bad="$bad $image"
+        ;;
+      *) in_list "$1" "$image" || bad="$bad $image" ;;
+    esac
+  done
+  verdict prod-images "$bad" "not a pinned release or pinned image:" "production runs a pinned release (<version>-local) and the pinned: $1"
+}
+
+# check_prod_smtp: stdin is the value of PROD_SMTP_HOST in the box's .env (empty or absent when unset). Production sends
+# real mail: unset, or pointing at a local sink (Mailpit, MailHog, loopback), fails.
+check_prod_smtp() {
+  host=$(head -n 1 | tr 'A-Z' 'a-z')
+  case "$host" in
+    "") problem=" PROD_SMTP_HOST is not set (production does not start without it)" ;;
+    mailpit* | mailhog* | localhost* | 127.* | ::1 | "[::1]") problem=" PROD_SMTP_HOST is a local sink ($host)" ;;
+    *) problem="" ;;
+  esac
+  verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }

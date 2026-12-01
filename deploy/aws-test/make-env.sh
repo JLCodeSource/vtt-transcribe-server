@@ -13,6 +13,7 @@ touch "$ENV_FILE"
 chmod 600 "$ENV_FILE"
 
 has() { grep -q "^$1=" "$ENV_FILE"; }
+fernet_key() { python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
 add() { has "$1" || printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; }
 set_value() { # always follows the host
   grep -v "^$1=" "$ENV_FILE" > "$ENV_FILE.tmp" || true
@@ -23,7 +24,7 @@ set_value() { # always follows the host
 add ENVIRONMENT staging
 add SECRET_KEY "$(openssl rand -hex 32)"
 add SESSION_SECRET "$(openssl rand -hex 32)"
-add ENCRYPTION_KEY "$(python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())')"
+add ENCRYPTION_KEY "$(fernet_key)"
 # Mail goes to the Mailpit sink in this stack; nothing is ever delivered anywhere.
 add SMTP_HOST mailpit
 add SMTP_PORT 1025
@@ -40,3 +41,17 @@ case "$HOST" in
 esac
 set_value FRONTEND_URL "$PUBLIC_URL"
 set_value VTT_PUBLIC_URL "$PUBLIC_URL"
+
+# Production (compose.prod.yml) has its own secrets, never edge's, generated here like the rest.
+add PROD_SECRET_KEY "$(openssl rand -hex 32)"
+add PROD_SESSION_SECRET "$(openssl rand -hex 32)"
+add PROD_ENCRYPTION_KEY "$(fernet_key)"
+add PROD_POSTGRES_PASSWORD "$(openssl rand -hex 32)" # hex: safe inside the database URL
+# Real outgoing mail for production: the OPERATOR fills these in on the box (never in the repo). Production does not
+# start until PROD_SMTP_HOST and PROD_SMTP_FROM are set; it never uses the Mailpit sink.
+add PROD_SMTP_HOST ""
+add PROD_SMTP_PORT 587
+add PROD_SMTP_USER ""
+add PROD_SMTP_PASSWORD ""
+add PROD_SMTP_STARTTLS true
+add PROD_SMTP_FROM ""

@@ -6,6 +6,7 @@ from pathlib import Path
 AWS_TEST_DIR = Path(__file__).parent.parent / "deploy" / "aws-test"
 TOFU_DIR = AWS_TEST_DIR / "tofu"  # the OpenTofu config for the box
 EDGE_COMPOSE = AWS_TEST_DIR / "compose.yml"
+PROD_COMPOSE = AWS_TEST_DIR / "compose.prod.yml"  # production: pinned release, beside edge
 
 # harden-host.sh and every file it installs: what deploy.sh ships and what OpenTofu's user_data embeds
 HARDENING_FILES = (

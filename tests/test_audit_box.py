@@ -15,6 +15,8 @@ PROBES = [
     ("check_fail2ban", "sudo fail2ban-client status"),
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
+    ("check_prod_smtp", "s/^PROD_SMTP_HOST=//p"),
+    ("check_prod_images", "docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images"),
 ]
 
 
@@ -36,3 +38,17 @@ def test_the_ufw_check_gets_its_own_port_list_without_the_edge_port() -> None:
     """ufw has no 8000 rule (Docker bypasses ufw; the security group gates it), so it must not share the exposure list."""
     assert 'check_ufw "$AUDIT_UFW_PORTS"' in AUDIT_BOX
     assert ': "${AUDIT_UFW_PORTS:=22 80 443}"' in (AWS_TEST_DIR / "audit-lib.sh").read_text()
+
+
+@pytest.mark.parametrize(
+    "key", ["PROD_SECRET_KEY", "PROD_SESSION_SECRET", "PROD_ENCRYPTION_KEY", "PROD_POSTGRES_PASSWORD", "PROD_SMTP_PASSWORD"]
+)
+def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
+    assert key in AUDIT_BOX
+
+
+def test_the_modes_check_covers_the_production_files() -> None:
+    stat_line = next(line for line in AUDIT_BOX.splitlines() if line.lstrip().startswith("stat -c '%a %n' .env"))
+
+    for name in (".release.env", "compose.prod.yml", "update-prod.sh", "prod-release.env"):
+        assert name in stat_line.split(), name
