@@ -87,3 +87,6 @@ check_modes() {
                else if ($1 ~ /[2367]$/) printf " %s is world-writable (%s);", $2, $1 }')
   verdict modes "$bad" "too open:" "secrets and keys are private, nothing is world-writable"
 }
+
+# check_swap: stdin is `swapon --show --noheadings --bytes` (NAME TYPE SIZE USED PRIO). Stub: not implemented yet.
+check_swap() { :; }

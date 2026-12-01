@@ -227,3 +227,27 @@ def test_modes_fail_when_the_ssh_directory_is_open() -> None:
 
     assert status == 1
     assert "/home/ubuntu/.ssh" in out
+
+
+SWAP_OK = "/swapfile file 2147479552 0 -2\n"
+
+
+def test_swap_passes_when_a_two_gigabyte_swap_file_is_active() -> None:
+    status, out = check("check_swap", SWAP_OK)
+
+    assert status == 0
+    assert out.startswith("PASS swap")
+
+
+def test_swap_fails_when_no_swap_is_active() -> None:
+    status, out = check("check_swap", "")
+
+    assert status == 1
+    assert out.startswith("FAIL swap")
+
+
+def test_swap_fails_when_the_swap_is_too_small_to_help() -> None:
+    status, out = check("check_swap", "/swapfile file 268435456 0 -2\n")
+
+    assert status == 1
+    assert "256" in out
