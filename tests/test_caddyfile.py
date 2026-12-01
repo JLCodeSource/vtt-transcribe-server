@@ -1,0 +1,49 @@
+"""The Caddyfile: edge is proxied to the server, production is a placeholder until its stack exists, HTTPS everywhere."""
+
+import re
+
+import pytest
+
+from tests import AWS_TEST_DIR
+
+CADDYFILE = AWS_TEST_DIR / "Caddyfile"
+DOMAIN = "vtt-transcribe.co.uk"
+
+
+@pytest.fixture
+def sites() -> dict[str, str]:
+    """{site address: block body}. Caddy serves HTTPS, and redirects HTTP to it, for every named site by default."""
+    text = CADDYFILE.read_text()
+    return dict(re.findall(r"^(\S+) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE))
+
+
+def test_edge_is_proxied_to_the_server_container(sites: dict[str, str]) -> None:
+    assert "reverse_proxy server:8000" in sites[f"edge.{DOMAIN}"]
+
+
+def test_production_is_a_503_placeholder_until_its_stack_exists(sites: dict[str, str]) -> None:
+    assert re.search(r"respond .*503", sites[DOMAIN])
+    assert "reverse_proxy" not in sites[DOMAIN]
+
+
+def test_www_redirects_permanently_to_the_apex(sites: dict[str, str]) -> None:
+    assert f"redir https://{DOMAIN}{{uri}} permanent" in sites[f"www.{DOMAIN}"]
+
+
+def test_every_site_sends_hsts(sites: dict[str, str]) -> None:
+    assert len(sites) == 3
+    for address, body in sites.items():
+        assert "import hsts" in body, address
+    assert "Strict-Transport-Security" in CADDYFILE.read_text()
+
+
+def test_the_acme_email_is_read_from_the_environment_never_written_in_the_file() -> None:
+    text = CADDYFILE.read_text()
+
+    assert "email {$ACME_EMAIL}" in text
+    assert "@" not in text
+
+
+def test_forwarded_headers_from_clients_are_not_trusted() -> None:
+    """The server trusts X-Forwarded-For from Caddy only because Caddy overwrites it: never add trusted_proxies."""
+    assert "trusted_proxies" not in CADDYFILE.read_text()
