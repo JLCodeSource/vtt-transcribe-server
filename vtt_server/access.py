@@ -83,6 +83,11 @@ def check_capacity(user: User) -> None:
         )
 
 
+def client_address(request: Request) -> str:
+    """The client's address as the server sees it (behind a proxy, only if uvicorn trusts it: see FORWARDED_ALLOW_IPS)."""
+    return request.client.host if request.client else "unknown"
+
+
 class RateLimiter:
     """In-memory sliding-window limiter keyed by client address (use as a route dependency).
 
@@ -127,7 +132,7 @@ class RateLimiter:
         self.hits.pop(key, None)
 
     def __call__(self, request: Request) -> None:
-        key = request.client.host if request.client else "unknown"
+        key = client_address(request)
         self.check(key)
         self.hit(key)
 
@@ -136,8 +141,12 @@ job_address_limiter = RateLimiter("VTT_JOB_ADDRESS_RATE_LIMIT", 60, 3600)
 job_user_limiter = RateLimiter("VTT_JOB_RATE_LIMIT", 30, 3600)
 
 
-def limit_job_submission(request: Request, user: User = Depends(get_current_active_user)) -> None:  # noqa: ARG001
-    """Stub: job submission is not limited yet."""
+def limit_job_submission(request: Request, user: User = Depends(get_current_active_user)) -> None:
+    """Route dependency: cap submissions per client address and per account (``VTT_JOB_ADDRESS_RATE_LIMIT`` 60 and
+    ``VTT_JOB_RATE_LIMIT`` 30 per hour; 0 disables). Every attempt counts, whether or not the job is accepted."""
+    for limiter, key in ((job_address_limiter, client_address(request)), (job_user_limiter, str(user.id))):
+        limiter.check(key)
+        limiter.hit(key)
 
 
 def registration_open() -> bool:

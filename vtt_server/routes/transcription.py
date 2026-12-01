@@ -21,7 +21,7 @@ from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import mailer, retention, versions
-from vtt_server.access import check_capacity, owned_job, public_view
+from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -289,6 +289,7 @@ async def create_transcription_job(
     retention_mode: str | None = Form(None, description="keep | delete | hold (default: your profile, then the platform)"),
     retention_days: int | None = Form(None, description="days to hold when retention_mode=hold"),
     user: User = Depends(get_current_active_user),
+    _limit: None = Depends(limit_job_submission),
 ) -> dict[str, str]:
     """Queue a transcription job (it runs after the jobs ahead of it; see ``GET /api/jobs``).
 
@@ -479,6 +480,7 @@ async def create_diarization_job(
     retention_mode: str | None = Form(None),
     retention_days: int | None = Form(None),
     user: User = Depends(get_current_active_user),
+    _limit: None = Depends(limit_job_submission),
 ) -> dict[str, str]:
     """Queue a diarization-only job (who speaks when; no transcript, no API key).
 
