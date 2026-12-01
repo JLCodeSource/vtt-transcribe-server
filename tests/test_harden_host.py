@@ -1,6 +1,6 @@
 """deploy/aws-test/harden-host.sh: the idempotent host hardening that deploy.sh runs on the box (as root).
 
-The script is run here against fake `ufw`, `apt-get`, `systemctl`, `swapon`, `fallocate` and `mkswap` that record their
+The script is run here against fake `ufw`, `apt-get`, `systemctl`, `swapon`, `fallocate`, `mkswap` and `sshd` that record their
 calls, with HARDEN_ETC and HARDEN_SWAPFILE pointing into a temp dir, so nothing on this machine is touched.
 """
 
@@ -37,7 +37,7 @@ class Box:
     def forget_calls(self) -> None:
         (self.root / "calls.log").unlink(missing_ok=True)
 
-    def run(self, *args: str, swapon: str = "") -> subprocess.CompletedProcess[str]:
+    def run(self, *args: str, swapon: str = "", sshd_ok: bool = True) -> subprocess.CompletedProcess[str]:
         (self.root / "swapon.out").write_text(swapon)
         env = {
             "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
@@ -45,6 +45,7 @@ class Box:
             "HARDEN_SWAPFILE": str(self.swapfile),
             "FAKE_LOG": str(self.root / "calls.log"),
             "FAKE_SWAPON": str(self.root / "swapon.out"),
+            "FAKE_SSHD_STATUS": "0" if sshd_ok else "1",
         }
         return subprocess.run([str(SCRIPT), *args], capture_output=True, text=True, env=env, check=False)
 
@@ -59,6 +60,7 @@ def box(tmp_path: Path) -> Box:
         (bindir / name).write_text(recorder)
     (bindir / "fallocate").write_text(recorder + 'for last; do :; done; : > "$last"\n')
     (bindir / "swapon").write_text(recorder + 'case "$1" in --show*) cat "$FAKE_SWAPON" ;; esac\n')
+    (bindir / "sshd").write_text(recorder + 'exit "$FAKE_SSHD_STATUS"\n')
     for tool in bindir.iterdir():
         tool.chmod(0o755)
     return Box(tmp_path)
@@ -137,3 +139,22 @@ def test_docker_restarts_only_when_the_daemon_config_changed(box: Box) -> None:
     box.run(CIDR)
 
     assert "systemctl restart docker" not in box.calls
+
+
+def test_it_installs_the_sshd_drop_in_and_validates_it_before_reloading_sshd(box: Box) -> None:
+    result = box.run(CIDR)
+
+    assert result.returncode == 0, result.stderr
+    drop_in = box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf"
+    assert drop_in.read_text() == (AWS_TEST_DIR / "sshd-hardening.conf").read_text()
+    assert box.calls.index("sshd -t") < box.calls.index("systemctl reload ssh")
+
+
+def test_it_removes_the_drop_in_and_stops_when_sshd_rejects_it(box: Box) -> None:
+    """A drop-in that fails `sshd -t` must not stay installed: the next sshd restart or reboot would lock us out."""
+    result = box.run(CIDR, sshd_ok=False)
+
+    assert result.returncode != 0
+    assert not (box.etc / "ssh/sshd_config.d/10-vtt-hardening.conf").exists()
+    assert "systemctl reload ssh" not in box.calls
+    assert not any(call.startswith("ufw") for call in box.calls)
