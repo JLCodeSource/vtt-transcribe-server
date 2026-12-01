@@ -280,6 +280,48 @@ def test_sweep_removes_crash_leftover_dirs_with_no_job_after_the_grace_period(
     assert (tmp_path / "stray-file.txt").exists()  # only folders are touched
 
 
+def _old_folder(name: str, now: datetime) -> Path:
+    folder = tx._job_dir(name)
+    folder.mkdir(parents=True)
+    (folder / "input.mp3").write_bytes(b"x")
+    stamp = (now - timedelta(hours=3)).timestamp()
+    os.utime(folder, (stamp, stamp))
+    return folder
+
+
+def test_orphan_sweep_keeps_folders_of_jobs_that_exist_only_in_the_database(
+    clean_jobs: dict[str, dict[str, Any]], db: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a restart with the database down at boot, memory is empty but the rows (and audio) are real."""
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    now = datetime.now(UTC)
+    kept = _old_folder("in-db-only", now)
+    leftover = _old_folder("crashed", now)
+    asyncio.run(store.save(make_job("in-db-only", status="completed")))
+    assert clean_jobs == {}
+    assert asyncio.run(tx.sweep_orphans(now)) == ["crashed"]
+    assert kept.exists()
+    assert not leftover.exists()
+
+
+def test_orphan_sweep_deletes_nothing_when_the_job_store_cannot_be_read(
+    clean_jobs: dict[str, dict[str, Any]], db: Any, tmp_path: Any, monkeypatch: pytest.MonkeyPatch, caplog: Any
+) -> None:
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    now = datetime.now(UTC)
+    folder = _old_folder("maybe-real", now)
+
+    def unavailable() -> None:
+        msg = "database is down"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(store, "session_factory", unavailable)
+    with caplog.at_level("WARNING"):
+        assert asyncio.run(tx.sweep_orphans(now)) == []
+    assert folder.exists()
+    assert "orphan sweep skipped" in caplog.text.lower()
+
+
 # ---- API ----
 
 
