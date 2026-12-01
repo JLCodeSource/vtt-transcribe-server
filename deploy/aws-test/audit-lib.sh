@@ -39,6 +39,10 @@ check_open_ports() {
   verdict ports "$(not_allowed "$1" "$(cat)")" "open but not documented:" "only documented ports are open (allowed: $1)"
 }
 
+# Stubs for the probes below (their tests come first); the next commit gives them behaviour.
+check_banner() { :; }
+check_http_redirect() { :; }
+
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
 check_sshd() {
   settings=$(cat)

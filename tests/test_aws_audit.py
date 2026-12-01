@@ -494,3 +494,50 @@ def test_ufw_fails_on_a_port_that_is_not_documented(port: str) -> None:
 
     assert status == 1
     assert port in out
+
+
+def test_banner_passes_when_the_page_says_test_data() -> None:
+    status, out = check("check_banner", "<html><body><p>Test data only: not production</p></body></html>")
+
+    assert status == 0
+    assert out.startswith("PASS banner")
+
+
+@pytest.mark.parametrize("page", ["", "<html><body>vtt</body></html>"])
+def test_banner_fails_when_the_page_is_missing_or_has_no_banner(page: str) -> None:
+    status, out = check("check_banner", page)
+
+    assert status == 1
+    assert out.startswith("FAIL banner")
+
+
+def test_plain_http_passes_when_it_only_redirects_to_https() -> None:
+    status, out = check("check_http_redirect", "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://edge.example.test/\r\n\r\n")
+
+    assert status == 0
+    assert out.startswith("PASS http-redirect")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n",
+        "HTTP/1.1 301 Moved Permanently\r\nLocation: http://edge.example.test/\r\n\r\n",
+        "",
+    ],
+)
+def test_plain_http_fails_when_it_serves_content_or_does_not_answer(headers: str) -> None:
+    status, out = check("check_http_redirect", headers)
+
+    assert status == 1
+    assert out.startswith("FAIL http-redirect")
+
+
+def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() -> None:
+    """The banner and redirect probes use the public name through Caddy; :8000 is closed."""
+    audit = (AWS_TEST_DIR / "audit.sh").read_text()
+
+    assert "https://edge.vtt-transcribe.co.uk/" in audit
+    assert "check_banner" in audit
+    assert "check_http_redirect" in audit
+    assert "$HOST:8000" not in audit
