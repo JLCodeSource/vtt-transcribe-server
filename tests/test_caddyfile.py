@@ -14,7 +14,8 @@ DOMAIN = "vtt-transcribe.co.uk"
 def sites() -> dict[str, str]:
     """{site address: block body}. Caddy serves HTTPS, and redirects HTTP to it, for every named site by default."""
     text = CADDYFILE.read_text()
-    return dict(re.findall(r"^(\S+) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE))
+    blocks = re.findall(r"^(\S+) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE)
+    return {address: body for address, body in blocks if not address.startswith("(")}  # (snippets) are not sites
 
 
 def test_edge_is_proxied_to_the_server_container(sites: dict[str, str]) -> None:
@@ -46,4 +47,6 @@ def test_the_acme_email_is_read_from_the_environment_never_written_in_the_file()
 
 def test_forwarded_headers_from_clients_are_not_trusted() -> None:
     """The server trusts X-Forwarded-For from Caddy only because Caddy overwrites it: never add trusted_proxies."""
-    assert "trusted_proxies" not in CADDYFILE.read_text()
+    directives = [line for line in CADDYFILE.read_text().splitlines() if not line.lstrip().startswith("#")]
+
+    assert "trusted_proxies" not in "\n".join(directives)
