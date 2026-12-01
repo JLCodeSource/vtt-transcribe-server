@@ -2,6 +2,10 @@
 # Parsing logic for the AWS box exposure audit (audit.sh). Pure functions: each reads a probe's raw output on stdin and
 # prints one "PASS|FAIL <id> <detail>" line; the exit status is 0 for a pass, 1 for a fail.
 
+# What docs/AWS_EDGE.md documents as open, and the one third-party image allowed. Both runners read these.
+: "${AUDIT_ALLOWED_PORTS:=22 80 443 8000}"
+: "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21}"
+
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
 verdict() {
   if [ -n "$2" ]; then

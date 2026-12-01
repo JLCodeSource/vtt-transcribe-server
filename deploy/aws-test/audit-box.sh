@@ -2,19 +2,17 @@
 # The box half of the exposure audit. Not run directly: audit.sh pipes audit-lib.sh and this file into `sh -s` over ssh.
 # Prints one "PASS|FAIL <id>: <detail>" line per check. Secret values are read but never printed.
 DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
-ALLOWED="${AUDIT_ALLOWED_PORTS:-22 80 443 8000}"
-PINNED="${AUDIT_PINNED_IMAGES:-axllent/mailpit:v1.21}"
 cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 
 sudo sshd -T | check_sshd
-ss -ltnH | check_listeners "$ALLOWED"
+ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS"
 
 # Containers: every running one on the host, edge or (later) production.
 # shellcheck disable=SC2046
 docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}} pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' | check_containers
 
 # Images the update timer could pull: what compose runs, plus a SERVER_IMAGE override in .env (the rollback pin).
-{ docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$PINNED"
+{ docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
 
 stat -c '%a %n' .env compose.yml update.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys" | check_modes
 

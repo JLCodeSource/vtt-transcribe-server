@@ -9,9 +9,8 @@ set -u
 HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-ALLOWED="${AUDIT_ALLOWED_PORTS:-22 80 443 8000}"
 REPO="$(cd "$HERE/../.." && pwd)"
-. "$HERE/audit-lib.sh"
+. "$HERE/audit-lib.sh" # sets the AUDIT_ALLOWED_PORTS / AUDIT_PINNED_IMAGES defaults
 
 out=$(mktemp)
 trap 'rm -f "$out"' EXIT
@@ -20,7 +19,7 @@ echo "== from here: what the internet can reach"
 # 1-1024, plus the usual database / docker / dev-server / mail ports (mailpit 1025 and 8025 among them).
 EXTRA="${AUDIT_SCAN_PORTS:-1025 2375 2376 3000 3306 5000 5432 6379 8000 8025 8080 8443 9000 9090 11434 27017}"
 { seq 1 1024; for p in $EXTRA; do echo "$p"; done; } |
-  xargs -P 64 -I{} sh -c 'nc -z -w2 "$1" "$2" >/dev/null 2>&1 && echo "$2"' _ "$HOST" {} | sort -un | check_open_ports "$ALLOWED" >>"$out"
+  xargs -P 64 -I{} sh -c 'nc -z -w2 "$1" "$2" >/dev/null 2>&1 && echo "$2"' _ "$HOST" {} | sort -un | check_open_ports "$AUDIT_ALLOWED_PORTS" >>"$out"
 
 # The edge page must say it is test data. It is served by the server image; a failure here means the banner is missing.
 if curl -s -m10 "http://$HOST:8000/" | grep -qi 'test data'; then
@@ -42,7 +41,8 @@ cat "$out"
 
 echo "== on the box"
 { cat "$HERE/audit-lib.sh" "$HERE/audit-box.sh"; } |
-  ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" 'sh -s' | tee -a "$out"
+  ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
+    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" | tee -a "$out"
 
 echo "== summary"
 fails=$(grep -c '^FAIL' "$out")
