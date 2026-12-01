@@ -136,17 +136,64 @@ class OAuthIdentity:
 
 def identity_from_google(token: dict[str, object]) -> OAuthIdentity | None:
     """The identity in a Google token (``sub``, and the email only when Google marks it verified)."""
-    return None
+    user_info = token.get("userinfo")
+    if not isinstance(user_info, dict) or not isinstance(user_info.get("sub"), str):
+        return None
+    verified = user_info.get("email") if user_info.get("email_verified") is True else None
+    return OAuthIdentity(user_info["sub"], verified if isinstance(verified, str) else None, True)
 
 
 async def identity_from_github(client: object, token: dict[str, object]) -> OAuthIdentity | None:
     """The identity GitHub reports (its numeric user id, and the verified email)."""
-    return None
+    try:
+        user_response = await client.get("https://api.github.com/user", token=token)  # type: ignore
+        if user_response.status_code not in (200, 201):
+            logger.warning("GitHub user API returned status %s", user_response.status_code)
+            return None
+        user_data = user_response.json()
+        if not isinstance(user_data, dict) or not isinstance(user_data.get("id"), int):
+            logger.warning("GitHub user API returned no user id")
+            return None
+        email = await _github_email(client, token, user_data)
+        return OAuthIdentity(str(user_data["id"]), email, True)
+    except httpx.HTTPError as e:
+        logger.error("HTTP error fetching GitHub user info: %s", e)
+        return None
+    except Exception as e:
+        logger.error("Unexpected error fetching GitHub user info: %s", e)
+        return None
+
+
+async def _github_email(client: object, token: dict[str, object], user_data: dict[str, object]) -> str | None:
+    """The public email, else the verified primary one from the emails endpoint."""
+    email = user_data.get("email")
+    if not email:
+        emails_response = await client.get("https://api.github.com/user/emails", token=token)  # type: ignore
+        if emails_response.status_code not in (200, 201):
+            logger.warning("GitHub emails API returned status %s", emails_response.status_code)
+            return None
+        emails = emails_response.json()
+        if not isinstance(emails, list):
+            logger.warning("GitHub emails API returned non-list response")
+            return None
+        primary = next(
+            (e for e in emails if isinstance(e, dict) and e.get("primary") and e.get("verified") is True),
+            None,
+        )
+        email = primary.get("email") if primary else None
+    return email if isinstance(email, str) else None
 
 
 def identity_from_microsoft(token: dict[str, object]) -> OAuthIdentity | None:
     """The identity in a Microsoft token (tenant ``tid`` plus object id ``oid``; the email is never trusted)."""
-    return None
+    user_info = token.get("userinfo")
+    if not isinstance(user_info, dict):
+        return None
+    oid, tid = user_info.get("oid"), user_info.get("tid")
+    if not isinstance(oid, str) or not isinstance(tid, str) or not oid or not tid:
+        return None
+    email = user_info.get("email")
+    return OAuthIdentity(f"{tid}:{oid}", email if isinstance(email, str) else None, False)
 
 
 async def get_user_info_from_google(token: dict[str, object]) -> str | None:
