@@ -1,9 +1,10 @@
 # Edge stack on the AWS test box: the latest main of vtt-transcribe (core, inside the server image),
 # vtt-transcribe-server (web is a static app on GitHub Pages, not here). TEST DATA ONLY. Not production (that is a separate stack, beside this one).
 #
-# Lives in its own compose project ("vtt-edge"), with its own volumes and host ports, so a pinned-release production
-# stack can sit beside it: edge never takes 80/443.
-#   server  host :8000   API + UI        mailpit  127.0.0.1:8025 (ssh tunnel only)
+# Lives in its own compose project ("vtt-edge"), with its own volumes, so a pinned-release production stack can sit
+# beside it; both are reached through the one Caddy below, which owns 80/443.
+#   caddy   host :80/:443 HTTPS front    server   host :8000 API + UI (closes once HTTPS works: vtt-edge-close-ports)
+#   mailpit 127.0.0.1:8025 (ssh tunnel only)
 #
 # Secrets come from ./.env, generated on the host by make-env.sh. Images update themselves: update.sh runs every
 # 5 minutes from a systemd timer (see docs/AWS_EDGE.md). Override SERVER_IMAGE in .env to pin one (rollback).
@@ -49,18 +50,29 @@ services:
       - "127.0.0.1:8025:8025"
     mem_limit: 100m
 
-  # Address holder for the HTTPS front (bead vtt-c7f adds the domain, certificates and ports). Off unless the
-  # "proxy" profile is on; takes no host ports (edge never binds 80/443). Caddy's reverse_proxy discards any
-  # X-Forwarded-For sent by an untrusted client and sets it to the client's address (trusted_proxies is unset).
+  # The HTTPS front (bead vtt-c7f): Let's Encrypt certificates for the hostnames in ./Caddyfile, HTTP redirected to
+  # HTTPS. It owns the host's 80/443 and the fixed address the server trusts for X-Forwarded-For; production's server
+  # will sit behind this same Caddy. caddy_data holds the certificates and their private keys: keep it across redeploys.
+  # Caddy's reverse_proxy discards any X-Forwarded-For sent by a client and sets it to the client's address
+  # (trusted_proxies is unset). Pinned: the poller never pulls it.
   caddy:
-    image: caddy:2.8-alpine
-    profiles: ["proxy"]
+    image: caddy:2.8.4-alpine
     restart: unless-stopped
-    command: caddy reverse-proxy --from :8080 --to server:8000
+    environment:
+      ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env (make-env.sh does)}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
     networks:
       edge:
         ipv4_address: 172.31.40.10
     mem_limit: 100m
+    depends_on:
+      - server
 
 networks:
   edge:
@@ -73,3 +85,5 @@ volumes:
   models:
   jobs:
   uploads:
+  caddy_data:
+  caddy_config:

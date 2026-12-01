@@ -11,7 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
 $SSH 'mkdir -p ~/vtt-edge'
-scp -q -i "$KEY" "$HERE/compose.yml" "$HERE/make-env.sh" "$HERE/update.sh" \
+scp -q -i "$KEY" "$HERE/compose.yml" "$HERE/Caddyfile" "$HERE/make-env.sh" "$HERE/update.sh" \
   "$HERE/vtt-edge-update.service" "$HERE/vtt-edge-update.timer" "$HERE/sshd-hardening.conf" \
   "$HERE/harden-host.sh" "$HERE/docker-daemon.json" "$HERE/20auto-upgrades" "$HERE/fail2ban-sshd.local" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
@@ -29,4 +29,4 @@ sudo systemctl enable --now vtt-edge-update.timer
 sudo ./harden-host.sh
 ./update.sh
 "
-echo "edge is up: server http://$HOST:8000  (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
+echo "edge is up: server http://$HOST:8000, https://edge.vtt-transcribe.co.uk once DNS and certificates are in  (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"

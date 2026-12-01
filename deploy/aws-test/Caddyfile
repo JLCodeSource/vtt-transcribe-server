@@ -1,0 +1,32 @@
+# HTTPS front for the AWS box (compose service "caddy", docs/AWS_EDGE.md). Caddy gets and renews its Let's Encrypt
+# certificates by itself for every named site below, and redirects plain HTTP on :80 to HTTPS. The ACME contact
+# address comes from ACME_EMAIL in the box's .env (make-env.sh); no address lives in the repo.
+#
+# Never add trusted_proxies: Caddy then overwrites any X-Forwarded-For a client sends, which is what lets the server
+# trust that header from Caddy's fixed address (FORWARDED_ALLOW_IPS in compose.yml).
+{
+	email {$ACME_EMAIL}
+}
+
+# One year, this exact hostname only (no includeSubDomains or preload: nothing else on the domain is promised HTTPS yet).
+(hsts) {
+	header Strict-Transport-Security "max-age=31536000"
+}
+
+# The edge stack (latest main, test data).
+edge.vtt-transcribe.co.uk {
+	import hsts
+	reverse_proxy server:8000
+}
+
+# Production. A placeholder until the production stack (vtt-prod-stack) adds its own server behind this Caddy.
+vtt-transcribe.co.uk {
+	import hsts
+	header Retry-After 3600
+	respond "vtt-transcribe is coming soon." 503
+}
+
+www.vtt-transcribe.co.uk {
+	import hsts
+	redir https://vtt-transcribe.co.uk{uri} permanent
+}
