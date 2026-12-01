@@ -159,8 +159,35 @@ async def root() -> dict[str, Any]:
     }
 
 
+EDGE_BANNER_TEXT = "Test environment: test data only. Anything you upload may be deleted."
+_EDGE_BANNER_HTML = (
+    '<div role="status" id="edge-banner" style="background:#b45309;color:#fff;padding:.5rem 1rem;'
+    f'text-align:center;font:600 14px/1.4 system-ui,sans-serif">{EDGE_BANNER_TEXT}</div>'
+)
+
+
+def _with_edge_banner(html: str) -> str:
+    """Put the test-data banner right after ``<body>``, in the HTML itself so it shows before sign-in and without JS."""
+    marker = html.find("<body")
+    if marker == -1:
+        return _EDGE_BANNER_HTML + html
+    insert_at = html.index(">", marker) + 1
+    return html[:insert_at] + _EDGE_BANNER_HTML + html[insert_at:]
+
+
 if _serve_ui:
+    from fastapi.responses import HTMLResponse
     from fastapi.staticfiles import StaticFiles
 
+    class _UiFiles(StaticFiles):
+        """The built UI; on an edge (``ENVIRONMENT=staging``) server every HTML page gets the test-data banner."""
+
+        async def get_response(self, path, scope):
+            response = await super().get_response(path, scope)
+            if environment == "staging" and getattr(response, "path", "").endswith(".html"):
+                html = await asyncio.to_thread(Path(response.path).read_text, encoding="utf-8")
+                return HTMLResponse(_with_edge_banner(html))
+            return response
+
     # Registered last so every API / websocket route above takes precedence.
-    app.mount("/", StaticFiles(directory=str(_static_dir), html=True), name="ui")
+    app.mount("/", _UiFiles(directory=str(_static_dir), html=True), name="ui")
