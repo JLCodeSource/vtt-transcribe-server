@@ -196,7 +196,7 @@ class TestOAuthCallback:
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
                 "access_token": "test-token",
-                "userinfo": {"email": "test@example.com", "name": "Test User"},
+                "userinfo": {"email": "test@example.com", "email_verified": True, "name": "Test User"},
             }
         )
 
