@@ -23,6 +23,8 @@ os.environ.setdefault("VTT_LOGIN_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_REGISTER_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_LOGIN_ACCOUNT_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_JOB_RATE_LIMIT", "0")
+os.environ.setdefault("VTT_MAIL_RECIPIENT_RATE_LIMIT", "0")
+os.environ.setdefault("VTT_MAIL_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_OAUTH_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_JOB_ADDRESS_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS_PER_USER", "0")  # job capacity has its own tests

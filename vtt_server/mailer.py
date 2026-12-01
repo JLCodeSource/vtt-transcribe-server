@@ -19,9 +19,15 @@ from contextlib import AbstractContextManager
 from email.message import EmailMessage
 from typing import Any
 
+from vtt_server.access import RateLimiter
+
 logger = logging.getLogger(__name__)
 
 _tasks: set[asyncio.Task[Any]] = set()
+
+# Stubs: not applied to sending yet.
+mail_recipient_limiter = RateLimiter("VTT_MAIL_RECIPIENT_RATE_LIMIT", 5, 3600)
+mail_total_limiter = RateLimiter("VTT_MAIL_RATE_LIMIT", 200, 3600)
 
 
 def _truthy(value: str | None, *, default: bool) -> bool:
