@@ -4,7 +4,9 @@ Each check function reads the raw output of a probe on stdin and prints one `PAS
 status is 0 for a pass and 1 for a fail. The probes themselves (nc, ssh, docker) are not run here.
 """
 
+import re
 import subprocess
+from urllib.parse import urlparse
 
 import pytest
 import yaml
@@ -539,7 +541,10 @@ def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() ->
     """The banner and redirect probes use the public name through Caddy; :8000 is closed."""
     audit = (AWS_TEST_DIR / "audit.sh").read_text()
 
-    assert "https://edge.vtt-transcribe.co.uk/" in audit
+    default = re.search(r'EDGE_URL="\$\{AUDIT_EDGE_URL:-([^}]+)\}"', audit)
+    assert default
+    url = urlparse(default.group(1))
+    assert (url.scheme, url.netloc, url.path) == ("https", "edge.vtt-transcribe.co.uk", "/")
     assert "check_banner" in audit
     assert "check_http_redirect" in audit
     assert "$HOST:8000" not in audit
