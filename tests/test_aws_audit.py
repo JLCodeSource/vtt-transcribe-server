@@ -42,3 +42,41 @@ def test_open_ports_fail_and_name_every_unexpected_port() -> None:
     assert "8025" in out
     assert "2375" in out
     assert "8000" not in out
+
+
+SSHD_HARDENED = """usepam yes
+permitrootlogin no
+pubkeyauthentication yes
+passwordauthentication no
+kbdinteractiveauthentication no
+permitemptypasswords no
+"""
+
+
+def test_sshd_passes_when_key_only_and_root_login_is_off() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED)
+
+    assert status == 0
+    assert out.startswith("PASS ssh")
+
+
+def test_sshd_fails_when_passwords_are_allowed() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED.replace("passwordauthentication no", "passwordauthentication yes"))
+
+    assert status == 1
+    assert out.startswith("FAIL ssh")
+    assert "passwordauthentication" in out
+
+
+def test_sshd_fails_when_root_may_log_in_with_a_key() -> None:
+    status, out = check("check_sshd", SSHD_HARDENED.replace("permitrootlogin no", "permitrootlogin without-password"))
+
+    assert status == 1
+    assert "permitrootlogin" in out
+
+
+def test_sshd_fails_when_a_required_setting_is_missing() -> None:
+    status, out = check("check_sshd", "usepam yes\n")
+
+    assert status == 1
+    assert "kbdinteractiveauthentication" in out

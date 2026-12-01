@@ -15,3 +15,5 @@ check_open_ports() {
   fi
   echo "PASS ports: only documented ports are open (allowed: $1)"
 }
+
+check_sshd() { :; }
