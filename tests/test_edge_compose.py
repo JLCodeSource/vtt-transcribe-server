@@ -33,7 +33,7 @@ def test_the_server_is_not_published_beyond_loopback(stack: dict) -> None:
     assert ports == ["127.0.0.1:8000:8000"]
 
 
-def test_the_server_binding_cannot_be_widened_from_the_environment(stack: dict) -> None:
+def test_the_server_binding_cannot_be_widened_from_the_environment() -> None:
     """The old EDGE_BIND=0.0.0.0 default is gone: a stray variable in .env must not reopen the port."""
     assert "EDGE_BIND" not in EDGE_COMPOSE.read_text()
 

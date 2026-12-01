@@ -54,7 +54,9 @@ def test_open_ports_fail_and_name_every_unexpected_port() -> None:
 
 def test_the_default_allowed_ports_are_ssh_http_and_https_only() -> None:
     """audit.sh and audit-box.sh read this default: 8000 in it would let a reopened rule pass."""
-    result = subprocess.run(["/bin/sh", "-c", '. "$0"; echo "$AUDIT_ALLOWED_PORTS"', str(LIB)], capture_output=True, text=True, check=False)
+    result = subprocess.run(
+        ["/bin/sh", "-c", '. "$0"; echo "$AUDIT_ALLOWED_PORTS"', str(LIB)], capture_output=True, text=True, check=False
+    )
 
     assert result.stdout.strip() == "22 80 443"
 
@@ -124,7 +126,7 @@ def test_listeners_pass_when_caddy_listens_on_the_required_web_ports() -> None:
     assert out.startswith("PASS listeners")
 
 
-@pytest.mark.parametrize("bind", ["0.0.0.0", "[::]", "172.31.5.9"])
+@pytest.mark.parametrize("bind", ["*", "[::]", "172.31.5.9"])
 def test_listeners_fail_when_the_edge_port_listens_beyond_loopback(bind: str) -> None:
     """Edge is loopback-only (an ssh tunnel); a compose change that republishes 8000 widely must fail the audit."""
     ss = SS_LISTEN_HTTPS + f"LISTEN 0 4096 {bind}:8000 0.0.0.0:*\n"
@@ -512,7 +514,9 @@ def test_banner_fails_when_the_page_is_missing_or_has_no_banner(page: str) -> No
 
 
 def test_plain_http_passes_when_it_only_redirects_to_https() -> None:
-    status, out = check("check_http_redirect", "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://edge.example.test/\r\n\r\n")
+    status, out = check(
+        "check_http_redirect", "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://edge.example.test/\r\n\r\n"
+    )
 
     assert status == 0
     assert out.startswith("PASS http-redirect")
