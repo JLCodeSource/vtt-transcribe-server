@@ -199,6 +199,11 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
+def _orphan_grace() -> timedelta:
+    """How old a folder with no job must be before it is swept (``VTT_ORPHAN_GRACE_MINUTES``, default 60)."""
+    return timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))
+
+
 def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
     root = _data_root()
     if not root.is_dir():
@@ -218,7 +223,7 @@ async def sweep_orphans(now: Any = None) -> list[str]:
     is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
     """
     now = now or retention.utcnow()
-    cutoff = (now - timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))).timestamp()
+    cutoff = (now - _orphan_grace()).timestamp()
     try:
         known = await store.job_ids() | set(jobs)
     except Exception:
