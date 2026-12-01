@@ -163,6 +163,8 @@ async def change_password(
         raise HTTPException(status_code=400, detail="Current password is incorrect")
     if len(data.new_password) < MIN_PASSWORD_LENGTH:
         raise HTTPException(status_code=400, detail=f"New password must be at least {MIN_PASSWORD_LENGTH} characters")
+    if len(data.new_password.encode()) > MAX_PASSWORD_BYTES:
+        raise HTTPException(status_code=400, detail=f"New password must be at most {MAX_PASSWORD_BYTES} bytes")
     if data.new_password == data.current_password:
         raise HTTPException(status_code=400, detail="New password must differ from the current one")
     current_user.hashed_password = get_password_hash(data.new_password)
