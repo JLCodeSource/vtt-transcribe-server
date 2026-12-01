@@ -22,5 +22,7 @@ TOKEN_FILE="$HOME/.config/vtt/.env"
 ENV_FILE_ARGS=""
 if [ -f "$TOKEN_FILE" ]; then ENV_FILE_ARGS="--env-file $TOKEN_FILE"; fi
 # shellcheck disable=SC2086
-exec docker run --rm -t $ENV_FILE_ARGS -v "$PWD":/w -w /w -v "$HOME/.aws":/root/.aws:ro -v "$HOME/.ssh":/root/.ssh:ro \
+# Mount the whole deploy folder, not just tofu/: main.tf embeds ../harden-host.sh and its config files in user_data.
+DEPLOY_DIR="$(cd .. && pwd)"
+exec docker run --rm -t $ENV_FILE_ARGS -v "$DEPLOY_DIR":/w -w /w/tofu -v "$HOME/.aws":/root/.aws:ro -v "$HOME/.ssh":/root/.ssh:ro \
   -e AWS_PROFILE -e AWS_REGION ghcr.io/opentofu/opentofu:1.13.9 "$@"
