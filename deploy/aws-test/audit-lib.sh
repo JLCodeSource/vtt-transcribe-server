@@ -39,9 +39,26 @@ check_open_ports() {
   verdict ports "$(not_allowed "$1" "$(cat)")" "open but not documented:" "only documented ports are open (allowed: $1)"
 }
 
-# Stubs for the probes below (their tests come first); the next commit gives them behaviour.
-check_banner() { :; }
-check_http_redirect() { :; }
+# check_banner: stdin is the edge page's HTML, fetched through Caddy. It must say it is test data (a banner in the UI).
+check_banner() {
+  if grep -qi 'test data'; then
+    echo "PASS banner: the edge page says it is test data"
+    return 0
+  fi
+  echo "FAIL banner: the edge page does not say 'test data only' (or did not answer)"
+  return 1
+}
+
+# check_http_redirect: stdin is the response headers of a plain-http request to the edge hostname. Caddy must answer
+# 301/308 with a Location on https, never serve content over http.
+check_http_redirect() {
+  headers=$(cat)
+  code=$(printf '%s\n' "$headers" | awk 'NR == 1 { print $2 }')
+  verdict http-redirect "$(
+    { { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://'; } ||
+      echo " status ${code:-none}, not a redirect to https"
+  )" "plain http is not redirected to https:" "plain http only redirects to https"
+}
 
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
 check_sshd() {
