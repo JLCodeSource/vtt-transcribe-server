@@ -70,8 +70,13 @@ The security group `vtt-temp` (see `tofu/main.tf`) is the only firewall: Docker 
 - **80 and 443** are open to the world (reserved for production behind Caddy; nothing listens on them for edge).
 - **8000 and 8080** (edge) must be allowed from the same CIDR, or reached through an ssh tunnel
   (`ssh -L 8000:localhost:8000 -L 8080:localhost:8080 ubuntu@<ip>`).
-- Anything that changes the group, or the instance, is a `tofu apply`: read the plan first. The instance ignores AMI and
-  `user_data` drift on purpose, so a newer Ubuntu image can never replace the running box by accident.
+- **8000 and 8080 are temporary.** They exist only until Caddy and HTTPS arrive (bead `vtt-c7f`); then edge moves behind
+  Caddy and these two rules are removed again.
+- Anything that changes the group, or the instance, is a `tofu apply`: read the plan first.
+- **Why the instance has `ignore_changes = [ami, user_data]`:** the Ubuntu AMI is looked up as "latest", so whenever
+  Canonical publishes a new image `tofu plan` wants to *replace* the running box, which would destroy its data. The
+  lifecycle rule stops that; the OS is kept current by unattended-upgrades. Never apply a plan that shows
+  `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
 The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untracked. Back them up yourself.
 
