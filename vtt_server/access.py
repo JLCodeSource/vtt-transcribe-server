@@ -95,6 +95,29 @@ class RateLimiter:
         self.window = window_seconds
         self.hits: dict[str, deque[float]] = defaultdict(deque)
 
+    def check(self, key: str) -> None:
+        """Raise 429 when ``key`` has used up its hits in the window (hits are recorded with ``hit``)."""
+        limit = _int_env(self.limit_env, self.default_limit)
+        window = self.hits[key]
+        now = time.monotonic()
+        while window and now - window[0] > self.window:
+            window.popleft()
+        if limit > 0 and len(window) >= limit:
+            retry = max(1, int(self.window - (now - window[0])))
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many attempts. Try again later.",
+                headers={"Retry-After": str(retry)},
+            )
+
+    def hit(self, key: str) -> None:
+        """Record one attempt for ``key``."""
+        self.hits[key].append(time.monotonic())
+
+    def reset(self, key: str) -> None:
+        """Forget ``key``'s attempts (after a success)."""
+        self.hits.pop(key, None)
+
     def __call__(self, request: Request) -> None:
         limit = _int_env(self.limit_env, self.default_limit)
         if limit <= 0:

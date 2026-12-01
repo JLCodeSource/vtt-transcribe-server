@@ -28,7 +28,8 @@ router = APIRouter(prefix="/auth", tags=["authentication"])
 # (VTT_LOGIN_RATE_LIMIT / VTT_REGISTER_RATE_LIMIT per 5 minutes; 0 disables).
 login_limiter = RateLimiter("VTT_LOGIN_RATE_LIMIT", 10, 300)
 register_limiter = RateLimiter("VTT_REGISTER_RATE_LIMIT", 5, 300)
-account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)  # stub: not wired in yet
+# ... and failed sign-ins per account, from anywhere (VTT_LOGIN_ACCOUNT_RATE_LIMIT per 15 minutes; a good sign-in clears it)
+account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)
 
 
 # Request/Response models
@@ -121,14 +122,17 @@ async def login(
     db: AsyncSession = Depends(get_db),
 ) -> Token:
     """Login with username and password to get access token."""
+    account_limiter.check(form_data.username)  # unknown names count too, so a refusal says nothing about the account
     user = await authenticate_user(db, form_data.username, form_data.password)
     if not user:
+        account_limiter.hit(form_data.username)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Incorrect username or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    account_limiter.reset(form_data.username)
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
 

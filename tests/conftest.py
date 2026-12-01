@@ -21,6 +21,7 @@ os.environ.setdefault("SECRET_KEY", TEST_SECRET_KEY)
 # Rate limiting is covered by its own tests; keep it out of the way of tests that sign in repeatedly
 os.environ.setdefault("VTT_LOGIN_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_REGISTER_RATE_LIMIT", "0")
+os.environ.setdefault("VTT_LOGIN_ACCOUNT_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS_PER_USER", "0")  # job capacity has its own tests
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS", "0")
 os.environ.setdefault("VTT_STATIC_DIR", "")  # a locally built UI in vtt_server/static must not change the API tests
