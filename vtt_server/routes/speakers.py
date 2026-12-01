@@ -24,6 +24,7 @@ from vtt_server.routes import transcription as tx
 router = APIRouter(prefix="/api/jobs/{job_id}", tags=["speakers"], dependencies=[Depends(owned_job)])
 
 MAX_CLIP_SECONDS = 15.0
+FFMPEG_TIMEOUT_SECONDS = 30  # a clip takes well under a second; a hung ffmpeg is killed after this
 
 
 class RenameBody(BaseModel):
@@ -198,9 +199,11 @@ async def speaker_clip(
     cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", audio,
            "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"]  # fmt: skip
     try:
-        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False)
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=501, detail="ffmpeg is not installed on the server") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise HTTPException(status_code=504, detail="Extracting the audio clip took too long") from exc
     if proc.returncode != 0 or not proc.stdout:
         raise HTTPException(status_code=500, detail="Could not extract audio clip")
     return Response(content=proc.stdout, media_type="audio/wav", headers={"Cache-Control": "private, max-age=300"})
