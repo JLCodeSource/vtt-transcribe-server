@@ -155,7 +155,8 @@ def test_fresh_volumes_are_handed_to_the_servers_user_with_the_pinned_image_only
 
     chown = next(c for c in box.docker_calls if c.startswith("run "))
     assert "ghcr.io/jlcodesource/vtt-transcribe-server:0.2.2-local" in chown
-    assert "chown -R 1000:1000" in chown
+    assert "--entrypoint chown" in chown
+    assert "-R 1000:1000" in chown
     assert "alpine" not in chown
 
 
