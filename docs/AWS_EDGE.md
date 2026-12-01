@@ -43,7 +43,7 @@ The box's address is `tofu output public_ip` (an Elastic IP, so it survives rest
 | Server, debug | `http://localhost:8000` through an ssh tunnel | See "Debugging through an ssh tunnel". |
 | Mailpit (every email the server sends) | `http://127.0.0.1:8025` **on the box** | Loopback only: `ssh -L 8025:127.0.0.1:8025 ubuntu@<ip>`, then open `http://localhost:8025`. |
 
-Edge is reachable only through Caddy. Ports 80 and 443 belong to Caddy, which fronts both edge and, later, production.
+Edge is reachable only through Caddy. Ports 80 and 443 belong to Caddy, which fronts both edge and production.
 Port 8000 (and 8080) is not open in the AWS security group, and the server's port is published on the box's loopback
 only (`127.0.0.1:8000`), so it is not reachable from the internet at all. Caddy reaches the server on the compose
 network. `EDGE_BIND` no longer exists: nothing in `.env` can widen the binding.
