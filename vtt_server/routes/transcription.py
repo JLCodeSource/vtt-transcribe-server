@@ -127,9 +127,14 @@ MAX_SPEAKERS = 12
 SUPPORTED_EXTENSIONS = {".mp3", ".mp4", ".wav", ".m4a", ".ogg", ".mpeg", ".mpga", ".webm"}
 
 
+def _data_root() -> Path:
+    """The folder holding one sub-folder per job (``VTT_DATA_DIR``)."""
+    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
+
+
 def _job_dir(job_id: str) -> Path:
     """Directory holding a job's uploaded audio (kept so speaker sample clips and re-diarization work)."""
-    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs") / job_id
+    return _data_root() / job_id
 
 
 def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
@@ -192,7 +197,7 @@ async def sweep_expired(now: Any = None) -> list[str]:
 
 
 def _remove_orphans(cutoff: float) -> list[str]:
-    root = _job_dir("")
+    root = _data_root()
     if not root.is_dir():
         return []
     removed = []
