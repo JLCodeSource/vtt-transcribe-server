@@ -73,6 +73,14 @@ class JobStore:
         except Exception:
             logger.exception("Could not delete job row", extra={"job_id": job_id})
 
+    async def job_ids(self) -> set[str]:
+        """Ids of every persisted job. Raises when the database cannot be read (callers must not guess)."""
+        factory = self.factory()
+        if factory is None:
+            return set()
+        async with factory() as db:
+            return set((await db.execute(select(TranscriptionJob.job_id))).scalars().all())
+
     async def load_all(self) -> list[dict[str, Any]]:
         factory = self.factory()
         if factory is None:

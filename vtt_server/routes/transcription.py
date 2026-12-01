@@ -196,13 +196,13 @@ async def sweep_expired(now: Any = None) -> list[str]:
     return await retention.sweep(jobs, remove_job, now)
 
 
-def _remove_orphans(cutoff: float) -> list[str]:
+def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
     root = _data_root()
     if not root.is_dir():
         return []
     removed = []
     for entry in sorted(root.iterdir()):
-        if entry.is_dir() and entry.name not in jobs and entry.stat().st_mtime < cutoff:
+        if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
             shutil.rmtree(entry, ignore_errors=True)
             removed.append(entry.name)
     return removed
@@ -211,11 +211,18 @@ def _remove_orphans(cutoff: float) -> list[str]:
 async def sweep_orphans(now: Any = None) -> list[str]:
     """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
 
-    The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    A folder is an orphan only if it is in neither the database nor memory; if the database cannot be read, nothing
+    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
     """
     now = now or retention.utcnow()
     cutoff = (now - timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))).timestamp()
-    return await asyncio.to_thread(_remove_orphans, cutoff)
+    try:
+        known = await store.job_ids() | set(jobs)
+    except Exception:
+        # Memory alone is not enough: after a boot with the database down it is empty while the audio is real.
+        logger.warning("Orphan sweep skipped: the job store could not be read", exc_info=True)
+        return []
+    return await asyncio.to_thread(_remove_orphans, cutoff, known)
 
 
 def _check_engine(engine: str, api_key: str | None) -> None:
