@@ -1,12 +1,12 @@
 # Edge stack on the AWS test box: the latest main of vtt-transcribe (core, inside the server image),
-# vtt-transcribe-server and vtt-transcribe-web. TEST DATA ONLY. Not production (that is a separate stack, beside this one).
+# vtt-transcribe-server (web is a static app on GitHub Pages, not here). TEST DATA ONLY. Not production (that is a separate stack, beside this one).
 #
 # Lives in its own compose project ("vtt-edge"), with its own volumes and host ports, so a pinned-release production
 # stack can sit beside it: edge never takes 80/443.
-#   server  host :8000   API + UI        web  host :8080   static web app        mailpit  127.0.0.1:8025 (ssh tunnel only)
+#   server  host :8000   API + UI        mailpit  127.0.0.1:8025 (ssh tunnel only)
 #
 # Secrets come from ./.env, generated on the host by make-env.sh. Images update themselves: update.sh runs every
-# 5 minutes from a systemd timer (see docs/AWS_EDGE.md). Override SERVER_IMAGE / WEB_IMAGE in .env to pin one (rollback).
+# 5 minutes from a systemd timer (see docs/AWS_EDGE.md). Override SERVER_IMAGE in .env to pin one (rollback).
 name: vtt-edge
 
 services:
@@ -33,13 +33,6 @@ services:
       timeout: 6s
       retries: 3
       start_period: 60s
-
-  web:
-    image: ${WEB_IMAGE:-ghcr.io/jlcodesource/vtt-transcribe-web:edge}
-    restart: unless-stopped
-    ports:
-      - "${EDGE_BIND:-0.0.0.0}:8080:80"
-    mem_limit: 100m
 
   # Test mail sink: accepts every message on :1025 (inside this stack) and keeps it; nothing is ever delivered.
   # Its web UI is bound to the host's loopback only: reach it with an ssh tunnel.

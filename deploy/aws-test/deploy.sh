@@ -25,4 +25,4 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
 ./update.sh
 "
-echo "edge is up: server http://$HOST:8000  web http://$HOST:8080  (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
+echo "edge is up: server http://$HOST:8000  (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
