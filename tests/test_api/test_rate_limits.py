@@ -19,12 +19,15 @@ SUBMISSIONS = [
 CALLS = ["/api/detect-language", "/api/translate"]
 
 
+LIMITERS = (job_user_limiter, job_address_limiter, oauth_limiter)
+
+
 @pytest.fixture
 def client(three_users: async_sessionmaker[AsyncSession]) -> Iterator[TestClient]:  # noqa: ARG001
-    for limiter in (job_user_limiter, job_address_limiter):
+    for limiter in LIMITERS:
         limiter.hits.clear()
     yield TestClient(app)
-    for limiter in (job_user_limiter, job_address_limiter):
+    for limiter in LIMITERS:
         limiter.hits.clear()
 
 
@@ -86,8 +89,6 @@ def test_detect_language_and_translate_share_the_job_budget(client: TestClient, 
 
 def test_oauth_sign_in_is_limited_per_address(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VTT_OAUTH_RATE_LIMIT", "2")
-    oauth_limiter.hits.clear()
     codes = [client.get("/oauth/login/nowhere").status_code for _ in range(3)]
     assert codes == [400, 400, 429]
     assert client.get("/oauth/callback/nowhere").status_code == 429  # login and callback share the address budget
-    oauth_limiter.hits.clear()
