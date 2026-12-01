@@ -25,13 +25,13 @@ class Deploy:
             fake.write_text(f'#!/bin/sh\nprintf \'%s\\0\' "{name} $*" >> "{self.log}"\n')
             fake.chmod(0o755)
 
-    def run(self) -> subprocess.CompletedProcess[str]:
+    def run(self, **env: str) -> subprocess.CompletedProcess[str]:
         path = f"{self.bindir}{os.pathsep}{os.environ['PATH']}"
         return subprocess.run(
             [str(AWS_TEST_DIR / "deploy.sh"), "box.example.test", "/nonexistent/key"],
             capture_output=True,
             text=True,
-            env={"PATH": path, "HOME": str(self.home)},
+            env={"PATH": path, "HOME": str(self.home), **env},
             check=False,
         )
 
@@ -61,3 +61,22 @@ def test_it_hardens_the_host_with_no_address_before_the_stack_is_updated(deploy:
     assert "sudo ./harden-host.sh\n" in remote
     assert "CIDR" not in remote
     assert remote.index("harden-host.sh") < remote.index("./update.sh")
+
+
+def make_env_call(deploy: Deploy) -> str:
+    remote = next(call for call in deploy.calls("ssh") if "make-env.sh" in call)
+    return next(line for line in remote.splitlines() if line.startswith("./make-env.sh"))
+
+
+def test_links_use_the_public_edge_hostname_while_ssh_keeps_the_target_you_gave(deploy: Deploy) -> None:
+    """`deploy.sh <ip>` reaches the box by ssh, but the .env links must name the HTTPS hostname, never the address."""
+    deploy.run()
+
+    assert make_env_call(deploy) == "./make-env.sh edge.vtt-transcribe.co.uk ."
+    assert any("ubuntu@box.example.test" in call for call in deploy.calls("ssh"))
+
+
+def test_the_public_hostname_can_be_overridden(deploy: Deploy) -> None:
+    deploy.run(PUBLIC_HOST="edge.example.test")
+
+    assert make_env_call(deploy) == "./make-env.sh edge.example.test ."

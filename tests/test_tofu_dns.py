@@ -2,9 +2,9 @@
 
 import re
 
-from tests import AWS_TEST_DIR
+from tests import TOFU_DIR
 
-TOFU = AWS_TEST_DIR / "tofu"
+TOFU = TOFU_DIR
 MAIN = (TOFU / "main.tf").read_text()
 LOCK = (TOFU / ".terraform.lock.hcl").read_text()
 DOMAIN = "vtt-transcribe.co.uk"

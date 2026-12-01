@@ -1,11 +1,13 @@
 #!/bin/sh
 # Install or refresh the edge stack on the AWS box. Idempotent: safe to run again at any time. Run from your machine:
-#   deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
+#   [PUBLIC_HOST=edge.vtt-transcribe.co.uk] deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
 # Copies this folder's config, has the HOST generate its secrets (they never leave it), starts the stack, hardens the
 # host (harden-host.sh: ufw, fail2ban, swap, unattended-upgrades, Docker log rotation) and enables the 5-minute update
 # timer. Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
 set -eu
-HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}"
+HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}" # where to ssh: an address is fine
+# The name the links in emails use (HTTPS through Caddy); never the ssh target, so no address lands in the box's links.
+PUBLIC_HOST="${PUBLIC_HOST:-edge.vtt-transcribe.co.uk}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
@@ -20,7 +22,7 @@ scp -q -i "$KEY" "$@" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
 cd ~/vtt-edge
 chmod +x make-env.sh update.sh harden-host.sh
-./make-env.sh $HOST .
+./make-env.sh $PUBLIC_HOST .
 docker compose -f compose.yml create --quiet-pull >/dev/null
 # the server runs as uid 1000: let it write the fresh volumes
 docker run --rm -v vtt-edge_data:/data -v vtt-edge_models:/m -v vtt-edge_jobs:/j -v vtt-edge_uploads:/u alpine \
@@ -32,4 +34,4 @@ sudo systemctl enable --now vtt-edge-update.timer
 sudo ./harden-host.sh
 ./update.sh
 "
-echo "edge is up: server http://$HOST:8000, https://edge.vtt-transcribe.co.uk once DNS and certificates are in (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"
+echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in; direct http://$HOST:8000 (mailpit: ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST)"

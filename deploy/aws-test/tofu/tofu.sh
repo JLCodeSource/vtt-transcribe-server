@@ -2,13 +2,15 @@
 # Run OpenTofu in a container, using your AWS credentials from ~/.aws (read-only mount) and your ssh key.
 # State (terraform.tfstate) and terraform.tfvars stay in this folder, untracked (see .gitignore): never commit them.
 #
-# GUARD: the live state is not in git. Without terraform.tfstate here, plan/apply/destroy would try to create a SECOND box,
-# so they are refused. Set NEW_BOX=1 only when you really mean to build a new one.
+# GUARD: the live state is not in git. Without state, plan/apply/destroy would try to create a SECOND box, so they are
+# refused. State is either a local terraform.tfstate here, or a remote S3 backend (backend.tf) that `tofu init` has
+# configured (recorded in .terraform/terraform.tfstate). Set NEW_BOX=1 only when you really mean to build a new box.
 cd "$(dirname "$0")" || exit 1
 case "${1:-}" in
   plan | apply | destroy)
-    if [ ! -f terraform.tfstate ] && [ "${NEW_BOX:-}" != "1" ]; then
-      echo "tofu.sh: no terraform.tfstate in $PWD, so this would create a second box. Run from the folder that holds the state (see vtt-prod-tofu-state), or set NEW_BOX=1 to build a new one on purpose." >&2
+    if [ ! -f terraform.tfstate ] && ! grep -q '"type": *"s3"' .terraform/terraform.tfstate 2>/dev/null &&
+      [ "${NEW_BOX:-}" != "1" ]; then
+      echo "tofu.sh: no terraform.tfstate and no S3 backend configured in $PWD, so this would create a second box. Run 'tofu.sh init -backend-config=backend.hcl' to attach the remote state (see vtt-prod-tofu-state and docs/AWS_EDGE.md), or set NEW_BOX=1 to build a new one on purpose." >&2
       exit 1
     fi
     ;;
