@@ -1,4 +1,4 @@
-"""Tests for video-to-text."""
+"""Tests for vtt-transcribe-server."""
 
 from pathlib import Path
 
