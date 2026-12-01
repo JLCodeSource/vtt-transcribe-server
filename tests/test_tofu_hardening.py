@@ -7,13 +7,17 @@ from tests import AWS_TEST
 MAIN = (AWS_TEST / "tofu" / "main.tf").read_text()
 
 
+def group(pattern: str, text: str) -> str:
+    """The first capture group of pattern in text; fails the test with the pattern if there is no match."""
+    match = re.search(pattern, text, flags=re.DOTALL)
+    assert match, f"{pattern!r} not found"
+    return match.group(1)
+
+
 def ingress_rules() -> dict[int, str]:
     """{port: cidr_blocks expression} for every ingress block of the security group."""
     blocks = re.findall(r"ingress \{(.*?)\n  \}", MAIN, flags=re.DOTALL)
-    return {
-        int(re.search(r"from_port\s*=\s*(\d+)", block).group(1)): re.search(r"cidr_blocks\s*=\s*\[(.*?)\]", block).group(1)  # type: ignore[union-attr]
-        for block in blocks
-    }
+    return {int(group(r"from_port\s*=\s*(\d+)", block)): group(r"cidr_blocks\s*=\s*\[(.*?)\]", block) for block in blocks}
 
 
 def test_only_ssh_edge_http_and_https_are_open_and_ssh_and_edge_are_limited_to_the_ssh_cidr() -> None:
@@ -27,7 +31,7 @@ def test_only_ssh_edge_http_and_https_are_open_and_ssh_and_edge_are_limited_to_t
 
 
 def test_ssh_cidr_has_no_world_open_default_and_rejects_0_0_0_0_slash_0() -> None:
-    variable = re.search(r'variable "ssh_cidr" \{(.*?)\n\}', MAIN, flags=re.DOTALL).group(1)  # type: ignore[union-attr]
+    variable = group(r'variable "ssh_cidr" \{(.*?)\n\}', MAIN)
 
     assert "default" not in variable
     assert "validation" in variable
