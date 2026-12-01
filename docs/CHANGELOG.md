@@ -2,6 +2,16 @@
 
 All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Security:** OAuth accounts are now keyed on the provider's stable user id, not the email. Microsoft does not verify the
+  email claim (nOAuth), so a user in another tenant could set a victim's address and sign in to the victim's account. The
+  database gains `users.oauth_subject` (Google `sub`, GitHub user id, Microsoft `tid:oid`; added automatically on start-up).
+- Existing OAuth accounts link themselves on their next sign-in when the provider verifies the email (Google, GitHub).
+  **Existing Microsoft accounts cannot link that way** and are refused with "already registered with a different login
+  method" until an administrator removes the old account or binds its subject.
+- A provider token with no stable subject, or a GitHub API failure, now ends in a failed sign-in (`oauth_failed`).
+
 ## 0.2.2
 
 - **Fixed:** sign-up on a fresh PostgreSQL database. The Docker Compose setup shipped an SQL init script whose tables did not

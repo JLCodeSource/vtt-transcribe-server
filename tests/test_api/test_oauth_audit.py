@@ -106,7 +106,7 @@ def test_callback_with_a_forged_or_missing_state_signs_nobody_in(client: TestCli
 
 
 def test_the_token_goes_to_the_configured_front_end_in_the_fragment(client: TestClient) -> None:
-    location = callback(client, "google", {"userinfo": {"email": "new@example.com", "email_verified": True}})
+    location = callback(client, "google", {"userinfo": {"sub": "g-1", "email": "new@example.com", "email_verified": True}})
     assert location.startswith(f"{FRONTEND}#token=")
     assert "?" not in location  # fragment, never the query string (which servers and proxies log)
 
@@ -118,14 +118,14 @@ def test_the_token_goes_to_the_configured_front_end_in_the_fragment(client: Test
 def test_google_email_must_be_verified(
     client: TestClient, three_users: async_sessionmaker[AsyncSession], claims: dict[str, Any]
 ) -> None:
-    location = callback(client, "google", {"userinfo": {"email": "victim@example.com", **claims}})
+    location = callback(client, "google", {"userinfo": {"sub": "g-1", "email": "victim@example.com", **claims}})
     assert location == f"{FRONTEND}#error=no_email"
     assert "victim@example.com" not in users(three_users)
 
 
 def test_github_primary_email_must_be_verified(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
     emails = [{"email": "victim@example.com", "primary": True, "verified": False}]
-    location = callback(client, "github", {"access_token": "t"}, [api_response({"login": "x"}), api_response(emails)])
+    location = callback(client, "github", {"access_token": "t"}, [api_response({"id": 1, "login": "x"}), api_response(emails)])
     assert location == f"{FRONTEND}#error=no_email"
     assert "victim@example.com" not in users(three_users)
 
@@ -133,7 +133,7 @@ def test_github_primary_email_must_be_verified(client: TestClient, three_users: 
 def test_a_verified_google_email_still_creates_and_signs_in_an_account(
     client: TestClient, three_users: async_sessionmaker[AsyncSession]
 ) -> None:
-    location = callback(client, "google", {"userinfo": {"email": "new@example.com", "email_verified": True}})
+    location = callback(client, "google", {"userinfo": {"sub": "g-1", "email": "new@example.com", "email_verified": True}})
     assert "#token=" in location
     assert users(three_users)["new@example.com"].oauth_provider == "google"
 
@@ -142,17 +142,17 @@ def test_an_account_made_with_one_provider_cannot_be_entered_through_another(
     client: TestClient, three_users: async_sessionmaker[AsyncSession]
 ) -> None:
     make_oauth_user(three_users, "alice@example.com", "google")
-    location = callback(client, "microsoft", {"userinfo": {"email": "alice@example.com"}})
+    location = callback(client, "microsoft", {"userinfo": {"tid": "t-1", "oid": "o-1", "email": "alice@example.com"}})
     assert location == f"{FRONTEND}#error=account_mismatch"
 
 
 def test_the_same_provider_still_signs_in(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
     make_oauth_user(three_users, "alice@example.com", "google")
-    location = callback(client, "google", {"userinfo": {"email": "alice@example.com", "email_verified": True}})
+    location = callback(client, "google", {"userinfo": {"sub": "g-1", "email": "alice@example.com", "email_verified": True}})
     assert "#token=" in location
 
 
 def test_a_deactivated_oauth_account_gets_no_token(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
     make_oauth_user(three_users, "alice@example.com", "google", active=False)
-    location = callback(client, "google", {"userinfo": {"email": "alice@example.com", "email_verified": True}})
+    location = callback(client, "google", {"userinfo": {"sub": "g-1", "email": "alice@example.com", "email_verified": True}})
     assert location == f"{FRONTEND}#error=account_disabled"
