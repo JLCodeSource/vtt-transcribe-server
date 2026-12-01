@@ -27,11 +27,12 @@ caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_dat
 } | check_modes
 
 # Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
+secret_keys="SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD"
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
-  for key in SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD; do
-    value=$(sed -n "s/^$key=//p" .env)
+  for key in $secret_keys; do
+    value=$(sed -n "s/^$key=//p" .env | tail -1) # the last line wins, as for compose
     [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
   done
 done
