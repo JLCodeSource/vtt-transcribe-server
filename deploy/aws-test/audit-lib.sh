@@ -18,6 +18,13 @@ verdict() {
 # in_list "<space separated list>" "<item>": succeeds when the item is in the list.
 in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
 
+# has_line "<text>" <grep options and pattern>: succeeds when the pattern matches a line of the text (quiet grep).
+has_line() {
+  text=$1
+  shift
+  printf '%s\n' "$text" | grep "$@" >/dev/null
+}
+
 # not_allowed "<allowed ports>" "<ports, one per line or space separated>": print the ports that are not allowed, each
 # with a leading space (ready to append to a message).
 not_allowed() {
@@ -37,7 +44,7 @@ check_sshd() {
   bad=""
   for want in "passwordauthentication no" "kbdinteractiveauthentication no" "permitrootlogin no" \
       "pubkeyauthentication yes" "permitemptypasswords no"; do
-    printf '%s\n' "$settings" | grep -qx "$want" || bad="$bad ${want% *} (want ${want#* })"
+    has_line "$settings" -x "$want" || bad="$bad ${want% *} (want ${want#* })"
   done
   verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
 }
@@ -103,7 +110,7 @@ check_docker_logs() {
   config=$(cat)
   bad=""
   for want in json-file max-size max-file; do
-    printf '%s' "$config" | grep -q "\"$want\"" || bad="$bad $want"
+    has_line "$config" "\"$want\"" || bad="$bad $want"
   done
   verdict docker-logs "$bad" "Docker daemon log rotation is missing:" "json-file logs rotate (max-size and max-file set)"
 }
@@ -114,13 +121,12 @@ check_docker_logs() {
 # Security updates must be on (daily list refresh + upgrade), the package present, and its systemd timer running.
 check_unattended_upgrades() {
   facts=$(cat)
-  has() { printf '%s\n' "$facts" | grep "$@" >/dev/null; }
   bad=""
   for key in Update-Package-Lists Unattended-Upgrade; do
-    has -E "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
+    has_line "$facts" -E "^APT::Periodic::$key \"[1-9][0-9]*\";" || bad="$bad APT::Periodic::$key is not on;"
   done
-  has -x 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
-  has -x 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
+  has_line "$facts" -x 'apt-daily-upgrade.timer active' || bad="$bad apt-daily-upgrade.timer is not active;"
+  has_line "$facts" -x 'unattended-upgrades installed' || bad="$bad unattended-upgrades package is not installed;"
   verdict updates "$bad" "automatic security updates are not on:" "unattended-upgrades installed, enabled daily, timer active"
 }
 
