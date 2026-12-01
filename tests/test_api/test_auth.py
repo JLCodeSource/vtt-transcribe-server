@@ -601,7 +601,8 @@ class TestSecretKeyConfiguration:
 
             from vtt_server.auth import SECRET_KEY
 
-            assert SECRET_KEY == "development-secret-key-change-in-production"
+            assert SECRET_KEY is not None
+            assert len(SECRET_KEY.encode()) >= 64  # HS512 wants 64 bytes or more; shorter keys make PyJWT warn
 
     def test_secret_key_missing_raises_error(self) -> None:
         """Should raise RuntimeError when SECRET_KEY not set and not in dev mode."""
