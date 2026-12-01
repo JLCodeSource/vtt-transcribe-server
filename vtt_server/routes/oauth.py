@@ -137,10 +137,13 @@ class OAuthIdentity:
 def identity_from_google(token: dict[str, object]) -> OAuthIdentity | None:
     """The identity in a Google token (``sub``, and the email only when Google marks it verified)."""
     user_info = token.get("userinfo")
-    if not isinstance(user_info, dict) or not isinstance(user_info.get("sub"), str):
+    if not isinstance(user_info, dict):
         return None
-    verified = user_info.get("email") if user_info.get("email_verified") is True else None
-    return OAuthIdentity(user_info["sub"], verified if isinstance(verified, str) else None, True)
+    sub, email = user_info.get("sub"), user_info.get("email")
+    if not isinstance(sub, str):
+        return None
+    trusted_email = email if isinstance(email, str) and user_info.get("email_verified") is True else None
+    return OAuthIdentity(sub, trusted_email, True)
 
 
 async def identity_from_github(client: object, token: dict[str, object]) -> OAuthIdentity | None:
