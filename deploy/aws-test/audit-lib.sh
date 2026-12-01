@@ -32,4 +32,14 @@ check_sshd() {
   verdict ssh "$bad" "not key-only / root login possible:" "key-only, no password, no root login"
 }
 
-check_listeners() { :; }
+# check_listeners "<allowed ports>": stdin is `ss -ltnH` on the box. Loopback listeners (mailpit's UI on 127.0.0.1:8025,
+# the resolver) are fine; any other listener must be on an allowed port.
+check_listeners() {
+  exposed=$(awk '{ n = split($4, p, ":"); a = substr($4, 1, length($4) - length(p[n]) - 1)
+                   if (a !~ /^127\./ && a !~ /^\[::1\]/) print p[n] }' | sort -un)
+  unexpected=""
+  for port in $exposed; do
+    case " $1 " in *" $port "*) ;; *) unexpected="$unexpected $port" ;; esac
+  done
+  verdict listeners "$unexpected" "listening beyond loopback but not documented:" "only documented ports listen beyond loopback (mailpit is loopback only)"
+}
