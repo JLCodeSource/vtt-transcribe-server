@@ -1,5 +1,6 @@
 """The OpenTofu config (deploy/aws-test/tofu/main.tf) keeps the security group narrow and SSH from being world-open."""
 
+import base64
 import re
 
 from tests import AWS_TEST_DIR
@@ -44,3 +45,45 @@ def test_a_rebuilt_box_gets_fail2ban_with_the_other_security_packages() -> None:
     assert "fail2ban" in install
     assert "ufw" in install
     assert "unattended-upgrades" in install
+
+
+HARDEN_FILES = [
+    "harden-host.sh",
+    "sshd-hardening.conf",
+    "docker-daemon.json",
+    "20auto-upgrades",
+    "fail2ban-sshd.local",
+]
+
+
+def user_data() -> str:
+    return group(r"user_data\s*=\s*<<-EOT\n(.*?)\n\s*EOT", MAIN)
+
+
+def test_a_fresh_box_runs_the_same_harden_host_script_as_deploy_sh() -> None:
+    assert "harden-host.sh '${var.ssh_cidr}'" in user_data()
+    assert "harden-host.sh '$SSH_CIDR'" in (AWS_TEST_DIR / "deploy.sh").read_text()
+
+
+def test_user_data_embeds_every_file_the_script_reads_and_deploy_sh_ships_the_same() -> None:
+    """The script reads its config from its own folder, so a fresh box needs all of them next to it."""
+    embedded = group(r"harden_files\s*=\s*\[(.*?)\]", MAIN)
+    deploy = (AWS_TEST_DIR / "deploy.sh").read_text()
+    for name in HARDEN_FILES:
+        assert f'"{name}"' in embedded, name
+        assert f"$HERE/{name}" in deploy, name
+
+
+def test_user_data_does_not_carry_its_own_copy_of_the_hardening() -> None:
+    """ufw rules, swap and the like live in harden-host.sh only: a second copy here would drift."""
+    data = user_data()
+
+    for fragment in ("ufw allow", "ufw enable", "fallocate", "mkswap", "swapon", "/etc/fstab"):
+        assert fragment not in data, fragment
+
+
+def test_user_data_stays_under_the_cloud_init_size_limit() -> None:
+    """EC2 user_data is limited to 16 KB; the script and config files are embedded base64-encoded."""
+    encoded = sum(len(base64.b64encode((AWS_TEST_DIR / name).read_bytes())) for name in HARDEN_FILES)
+
+    assert encoded + len(user_data()) < 14_000
