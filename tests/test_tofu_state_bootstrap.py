@@ -27,7 +27,9 @@ def test_versioning_is_on() -> None:
 
 
 def test_objects_are_encrypted_at_rest() -> None:
-    assert re.search(r'resource "aws_s3_bucket_server_side_encryption_configuration".*?sse_algorithm\s*=\s*"AES256"', MAIN, re.DOTALL)
+    assert re.search(
+        r'resource "aws_s3_bucket_server_side_encryption_configuration".*?sse_algorithm\s*=\s*"AES256"', MAIN, re.DOTALL
+    )
 
 
 def test_every_kind_of_public_access_is_blocked() -> None:

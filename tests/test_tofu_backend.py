@@ -6,6 +6,7 @@ Nothing account-specific is committed: bucket, key and region come from an untra
 import re
 
 from tests import TOFU_DIR as TOFU
+
 BACKEND = (TOFU / "backend.tf").read_text()
 
 
