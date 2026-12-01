@@ -161,3 +161,6 @@ check_ufw() {
   printf '%s\n' "$actions" | grep -qx '22 LIMIT' || bad="$bad port 22 is not rate limited (want ufw limit 22/tcp);"
   verdict ufw "$bad" "host firewall problems:" "ufw active, deny by default, SSH rate limited, only documented ports"
 }
+
+check_prod_images() { :; }
+check_prod_smtp() { :; }

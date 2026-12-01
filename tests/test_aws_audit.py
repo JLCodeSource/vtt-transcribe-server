@@ -9,7 +9,7 @@ import subprocess
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, EDGE_COMPOSE
+from tests import AWS_TEST_DIR, EDGE_COMPOSE, PROD_COMPOSE
 
 LIB = AWS_TEST_DIR / "audit-lib.sh"
 ALLOWED_PORTS = "22 80 443 8000"  # what docs/AWS_EDGE.md documents as open
@@ -222,6 +222,73 @@ def test_the_audit_allows_the_pinned_caddy_image_by_default() -> None:
     compose = yaml.safe_load(EDGE_COMPOSE.read_text())
 
     assert compose["services"]["caddy"]["image"] in pinned
+
+
+PROD_PINNED = "postgres:16.9-alpine"
+
+
+def test_prod_images_pass_for_a_pinned_release_of_the_local_variant_and_the_pinned_database() -> None:
+    images = "ghcr.io/jlcodesource/vtt-transcribe-server:0.2.2-local\npostgres:16.9-alpine\n"
+    status, out = check("check_prod_images", images, PROD_PINNED)
+
+    assert status == 0
+    assert out.startswith("PASS prod-images")
+
+
+def test_prod_images_pass_for_a_digest_pin() -> None:
+    status, _ = check("check_prod_images", "ghcr.io/jlcodesource/vtt-transcribe-server@sha256:" + "b" * 64 + "\n", PROD_PINNED)
+
+    assert status == 0
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        "ghcr.io/jlcodesource/vtt-transcribe-server:edge-local",  # edge moves on every push to main
+        "ghcr.io/jlcodesource/vtt-transcribe-server:edge",
+        "ghcr.io/jlcodesource/vtt-transcribe-server:latest",
+        "ghcr.io/jlcodesource/vtt-transcribe-server:0.2.2",  # the lean image has no model
+        "ghcr.io/jlcodesource/vtt-transcribe-server:",
+        "postgres:latest",
+        "postgres:16",
+    ],
+)
+def test_prod_images_fail_for_a_moving_or_unpinned_image(image: str) -> None:
+    status, out = check("check_prod_images", f"{image}\n", PROD_PINNED)
+
+    assert status == 1
+    assert out.startswith("FAIL prod-images")
+    assert image in out
+
+
+def test_the_audit_allows_the_pinned_postgres_image_by_default() -> None:
+    shell = f'. "{LIB}"; printf %s "$AUDIT_PINNED_IMAGES"'
+    pinned = subprocess.run(["/bin/sh", "-c", shell], capture_output=True, text=True, check=True).stdout.split()
+
+    assert yaml.safe_load(PROD_COMPOSE.read_text())["services"]["db"]["image"] in pinned
+
+
+@pytest.mark.parametrize("host", ["smtp.example.test", "email-smtp.eu-west-2.amazonaws.com", "10.0.0.5"])
+def test_prod_smtp_passes_for_a_real_server(host: str) -> None:
+    status, out = check("check_prod_smtp", f"{host}\n")
+
+    assert status == 0
+    assert out.startswith("PASS prod-smtp")
+
+
+@pytest.mark.parametrize("host", ["", "mailpit", "Mailpit", "localhost", "127.0.0.1", "::1", "mailhog"])
+def test_prod_smtp_fails_for_a_missing_host_or_a_local_sink(host: str) -> None:
+    status, out = check("check_prod_smtp", f"{host}\n")
+
+    assert status == 1
+    assert out.startswith("FAIL prod-smtp")
+
+
+def test_prod_smtp_fails_when_the_variable_is_absent_altogether() -> None:
+    status, out = check("check_prod_smtp", "")
+
+    assert status == 1
+    assert "not set" in out
 
 
 MODES_OK = """600 /home/ubuntu/vtt-edge/.env
