@@ -55,4 +55,17 @@ check_containers() {
   verdict containers "$bad" "unsafe settings:" "none privileged, host-networked or with the Docker socket or extra capabilities"
 }
 
-check_images() { :; }
+# check_images "<pinned third-party images, space separated>": stdin is the images the stack would run
+# (`docker compose config --images`, plus any SERVER_IMAGE override in .env), one per line. Ours must come from
+# ghcr.io/jlcodesource/; anything else must be one of the explicitly pinned images.
+check_images() {
+  bad=""
+  while read -r image; do
+    [ -n "$image" ] || continue
+    case "$image" in
+      ghcr.io/jlcodesource/*) ;;
+      *) case " $1 " in *" $image "*) ;; *) bad="$bad $image" ;; esac ;;
+    esac
+  done
+  verdict images "$bad" "not ours and not pinned:" "only ghcr.io/jlcodesource/* images plus the pinned: $1"
+}
