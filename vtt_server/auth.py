@@ -177,13 +177,18 @@ async def get_current_user_allow_reset(current_user: User = Depends(get_current_
     return current_user
 
 
-async def get_current_active_user(current_user: User = Depends(get_current_user_allow_reset)) -> User:
-    """Get current active user. Users who must change their password are blocked until they do."""
-    if not current_user.is_active:
+def _require_usable(user: User) -> User:
+    """The user, if their account is active and they are not waiting to change a password (else 400 / 403)."""
+    if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
-    if current_user.must_change_password:
+    if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
-    return current_user
+    return user
+
+
+async def get_current_active_user(current_user: User = Depends(get_current_user)) -> User:
+    """Get current active user. Users who must change their password are blocked until they do."""
+    return _require_usable(current_user)
 
 
 async def get_current_active_user_header_or_query(
@@ -192,12 +197,7 @@ async def get_current_active_user_header_or_query(
     db: AsyncSession = Depends(get_db),
 ) -> User:
     """Like get_current_active_user, but the token may also arrive as ``?access_token=`` (media elements, WebSockets)."""
-    user = await user_from_token(token or access_token, db)
-    if not user.is_active:
-        raise HTTPException(status_code=400, detail="Inactive user")
-    if user.must_change_password:
-        raise HTTPException(status_code=403, detail="Password change required")
-    return user
+    return _require_usable(await user_from_token(token or access_token, db))
 
 
 async def get_current_admin(current_user: User = Depends(get_current_active_user)) -> User:
