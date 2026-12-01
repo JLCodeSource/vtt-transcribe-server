@@ -1,6 +1,7 @@
 #!/bin/sh
 # Run OpenTofu in a container, using your AWS credentials from ~/.aws (read-only mount) and your ssh key.
-# State (terraform.tfstate) and terraform.tfvars stay in this folder, untracked (see .gitignore): never commit them.
+# State lives in the S3 backend (backend.tf, docs/AWS_EDGE.md "OpenTofu state"); terraform.tfvars and backend.hcl stay in
+# this folder, untracked (see .gitignore): never commit them.
 #
 # GUARD: the live state is not in git. Without state, plan/apply/destroy would try to create a SECOND box, so they are
 # refused. State is either a local terraform.tfstate here, or a remote S3 backend (backend.tf) that `tofu init` has
