@@ -261,6 +261,9 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     except BaseException:
         shutil.rmtree(directory, ignore_errors=True)
         raise
+    if size == 0:
+        shutil.rmtree(directory, ignore_errors=True)
+        raise HTTPException(status_code=422, detail="The uploaded file is empty")
     job["audio_path"] = str(path)
     return size
 
@@ -279,7 +282,12 @@ async def _enqueue(job: dict[str, Any], size: int) -> dict[str, str]:
         progress_updates=asyncio.Queue(maxsize=MAX_PROGRESS_QUEUE_SIZE),  # live events for the job's websocket
     )
     jobs[job_id] = job
-    await store.save(job)
+    try:
+        await store.save(job)
+    except BaseException:
+        jobs.pop(job_id, None)
+        await asyncio.to_thread(shutil.rmtree, _job_dir(job_id), ignore_errors=True)
+        raise
     queue.ensure_running()
     return {"job_id": job_id, "status": "pending", "message": "Job queued"}
 
