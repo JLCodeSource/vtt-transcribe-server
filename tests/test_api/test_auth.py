@@ -646,7 +646,7 @@ class TestAuthRoutes:
             await register(user_data, mock_db)
 
         assert exc_info.value.status_code == 400
-        assert "Username already registered" in exc_info.value.detail
+        assert exc_info.value.detail == "Username or email is already registered"
 
     @pytest.mark.asyncio
     async def test_register_duplicate_email(self) -> None:
@@ -672,7 +672,7 @@ class TestAuthRoutes:
             await register(user_data, mock_db)
 
         assert exc_info.value.status_code == 400
-        assert "Email already registered" in exc_info.value.detail
+        assert exc_info.value.detail == "Username or email is already registered"
 
     @pytest.mark.asyncio
     async def test_login_route_success(self) -> None:
