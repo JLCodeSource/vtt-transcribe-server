@@ -1,0 +1,33 @@
+"""deploy/aws-test/audit-box.sh wires every hardening check of audit-lib.sh to the probe that feeds it on the box."""
+
+import subprocess
+
+import pytest
+
+from tests import AWS_TEST
+
+PROBES = [
+    ("check_ufw", "sudo ufw status verbose"),
+    ("check_unattended_upgrades", "apt-config dump APT::Periodic"),
+    ("check_unattended_upgrades", "systemctl is-active apt-daily-upgrade.timer"),
+    ("check_unattended_upgrades", "dpkg-query -W"),
+    ("check_fail2ban", "sudo fail2ban-client status"),
+    ("check_swap", "swapon --show --noheadings --bytes"),
+    ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
+]
+
+
+@pytest.mark.parametrize(("check", "probe"), PROBES)
+def test_each_hardening_check_is_run_on_the_box_with_its_probe(check: str, probe: str) -> None:
+    script = (AWS_TEST / "audit-box.sh").read_text()
+
+    assert check in script
+    assert probe in script
+
+
+@pytest.mark.parametrize("name", ["audit-box.sh", "audit-lib.sh", "deploy.sh", "harden-host.sh"])
+def test_the_deploy_scripts_parse_as_posix_sh(name: str) -> None:
+    """audit-box.sh runs under `sh -s` on the box and harden-host.sh under sudo: a syntax error there only shows live."""
+    result = subprocess.run(["/bin/sh", "-n", str(AWS_TEST / name)], capture_output=True, text=True, check=False)
+
+    assert result.returncode == 0, result.stderr
