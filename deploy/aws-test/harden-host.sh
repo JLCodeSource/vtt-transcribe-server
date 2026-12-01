@@ -39,6 +39,7 @@ sshd -t || {
 systemctl reload ssh
 
 export DEBIAN_FRONTEND=noninteractive
+apt-get update -q
 apt-get install -y -q ufw unattended-upgrades fail2ban
 
 # Host firewall. SSH is allowed in BEFORE ufw is enabled, so enabling can never cut this session off.
