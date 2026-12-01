@@ -23,7 +23,7 @@ docker run --rm -v vtt-edge_data:/data -v vtt-edge_models:/m -v vtt-edge_jobs:/j
 sudo cp vtt-edge-update.service vtt-edge-update.timer /etc/systemd/system/
 # key-only ssh, no root login; validate before reloading so a bad file can never lock us out
 sudo install -m 644 sshd-hardening.conf /etc/ssh/sshd_config.d/10-vtt-hardening.conf
-sudo sshd -t
+sudo sshd -t || { sudo rm -f /etc/ssh/sshd_config.d/10-vtt-hardening.conf; echo 'sshd -t rejected the drop-in; removed it' >&2; exit 1; }
 sudo systemctl reload ssh
 sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
