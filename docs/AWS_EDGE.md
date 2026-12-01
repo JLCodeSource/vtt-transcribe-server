@@ -16,8 +16,8 @@ Everything is in `deploy/aws-test/`:
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets are generated there and never leave it. Idempotent. |
 | `update.sh` | The poller: pull `server`, recreate only what changed, print the running image digests. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
-| `sshd-hardening.conf` | sshd drop-in installed by `deploy.sh`: key-only logins, no root login. |
-| `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` (see "Host hardening" below). |
+| `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
+| `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert). |
@@ -104,11 +104,14 @@ The OpenTofu state and `terraform.tfvars` stay in `deploy/aws-test/tofu/`, untra
 
 ## Host hardening
 
-`deploy.sh` runs `harden-host.sh <SSH_CIDR>` on the box as root after the sshd drop-in. It is idempotent and the
-only way these are set (never by hand):
+One script, `harden-host.sh <SSH_CIDR>`, does all of this on the box, as root. It runs from two places: OpenTofu's
+`user_data` on first boot (a fresh box, `NEW_BOX=1`, comes up hardened with no manual step; the script and its config
+files are embedded in `user_data`) and `deploy.sh` (the existing box: `user_data` has `ignore_changes`, so it never
+re-runs there). It is idempotent and the only way these are set (never by hand). AWS-side rules stay in OpenTofu.
 
 | What | How |
 | --- | --- |
+| SSH | The `sshd-hardening.conf` drop-in: key-only logins, no root login. Validated with `sshd -t` before sshd is reloaded, and removed again if sshd rejects it. |
 | Firewall | `ufw` deny incoming; 22 and 8000 from `SSH_CIDR` only; 80 and 443 open (Caddy, `vtt-c7f`). SSH is allowed in before `ufw` is enabled, and a malformed or `/0` CIDR is refused, so it cannot lock the box or open SSH to the world. The 8000 rule goes with the security-group rule (`vtt-edge-close-ports`). |
 | Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
 | Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
