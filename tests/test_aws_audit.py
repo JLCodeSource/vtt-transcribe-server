@@ -359,12 +359,10 @@ New profiles: skip
 To                         Action      From
 --                         ------      ----
 """
-UFW_RULES = [
-    "22/tcp ALLOW IN 203.0.113.4",
-    "8000/tcp ALLOW IN 203.0.113.4",
-    "80/tcp ALLOW IN Anywhere",
-    "443/tcp ALLOW IN Anywhere",
-]
+UFW_RULES = ["22/tcp LIMIT IN Anywhere", "80/tcp ALLOW IN Anywhere", "443/tcp ALLOW IN Anywhere"]
+UFW_PORTS = (
+    "22 80 443"  # Docker publishes around ufw, so the host firewall never has an 8000 rule: the security group gates it
+)
 
 
 def ufw(*rules: str, header: str = UFW_HEADER) -> str:
@@ -372,38 +370,46 @@ def ufw(*rules: str, header: str = UFW_HEADER) -> str:
     return header + "\n".join(rules or UFW_RULES) + "\n"
 
 
-def test_ufw_passes_when_deny_by_default_and_only_documented_ports_are_allowed() -> None:
-    status, out = check("check_ufw", ufw(*UFW_RULES, "80/tcp (v6) ALLOW IN Anywhere (v6)"), ALLOWED_PORTS)
+def test_ufw_passes_when_deny_by_default_ssh_is_rate_limited_and_only_web_ports_are_open() -> None:
+    rules = ufw(*UFW_RULES, "22/tcp (v6) LIMIT IN Anywhere (v6)", "80/tcp (v6) ALLOW IN Anywhere (v6)")
+    status, out = check("check_ufw", rules, UFW_PORTS)
 
     assert status == 0
     assert out.startswith("PASS ufw")
 
 
 def test_ufw_fails_when_inactive() -> None:
-    status, out = check("check_ufw", "Status: inactive\n", ALLOWED_PORTS)
+    status, out = check("check_ufw", "Status: inactive\n", UFW_PORTS)
 
     assert status == 1
     assert "inactive" in out
 
 
 def test_ufw_fails_when_incoming_is_not_denied_by_default() -> None:
-    status, out = check("check_ufw", ufw(header=UFW_HEADER.replace("deny (incoming)", "allow (incoming)")), ALLOWED_PORTS)
+    status, out = check("check_ufw", ufw(header=UFW_HEADER.replace("deny (incoming)", "allow (incoming)")), UFW_PORTS)
 
     assert status == 1
     assert "default" in out
 
 
-@pytest.mark.parametrize("port", ["22", "8000"])
-def test_ufw_fails_when_a_restricted_port_is_open_to_everyone(port: str) -> None:
-    rules = [rule for rule in UFW_RULES if not rule.startswith(f"{port}/")] + [f"{port}/tcp ALLOW IN Anywhere"]
-    status, out = check("check_ufw", ufw(*rules), ALLOWED_PORTS)
+def test_ufw_fails_when_ssh_is_allowed_but_not_rate_limited() -> None:
+    status, out = check("check_ufw", ufw("22/tcp ALLOW IN Anywhere", *UFW_RULES[1:]), UFW_PORTS)
+
+    assert status == 1
+    assert "22" in out
+    assert "limit" in out
+
+
+def test_ufw_fails_when_there_is_no_ssh_rule() -> None:
+    status, out = check("check_ufw", ufw(*UFW_RULES[1:]), UFW_PORTS)
+
+    assert status == 1
+    assert "22" in out
+
+
+@pytest.mark.parametrize("port", ["8000", "2375"])
+def test_ufw_fails_on_a_port_that_is_not_documented(port: str) -> None:
+    status, out = check("check_ufw", ufw(*UFW_RULES, f"{port}/tcp ALLOW IN Anywhere"), UFW_PORTS)
 
     assert status == 1
     assert port in out
-
-
-def test_ufw_fails_on_a_port_that_is_not_documented() -> None:
-    status, out = check("check_ufw", ufw(*UFW_RULES, "2375/tcp ALLOW IN 203.0.113.4"), ALLOWED_PORTS)
-
-    assert status == 1
-    assert "2375" in out
