@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.database import get_db
+from vtt_server.email_address import normalize_email
 from vtt_server.models import User
 
 # Security configuration
@@ -67,11 +68,6 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 # OAuth2 scheme for token authentication
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
-
-
-def normalize_email(email: str) -> str:
-    """The form an email is stored and compared in: trimmed and lower-cased, so ``Alice@X.com`` is ``alice@x.com``."""
-    return email.strip().lower()
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:

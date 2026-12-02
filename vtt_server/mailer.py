@@ -23,6 +23,7 @@ from email.message import EmailMessage
 from typing import Any
 
 from vtt_server.access import RateLimiter
+from vtt_server.email_address import normalize_email
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +99,7 @@ def send_email_sync(to: str, subject: str, text: str, html_body: str) -> bool:
     if settings is None:
         logger.info("Email skipped: SMTP is not configured", extra={"subject": subject})
         return False
-    if not (mail_recipient_limiter.allow(to.strip().lower()) and mail_total_limiter.allow("all")):
+    if not (mail_recipient_limiter.allow(normalize_email(to)) and mail_total_limiter.allow("all")):
         logger.warning("Email skipped: rate limit reached", extra={"subject": subject})
         return False
     try:
