@@ -3,7 +3,9 @@
 The S3 path runs against moto's in-process fake: no real AWS, no credentials.
 """
 
+import os
 import shutil
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -115,3 +117,30 @@ def test_bytes_of_counts_what_is_stored_for_the_given_jobs(store_name: str, requ
         shutil.rmtree(store.cache)  # S3 counts the bucket, not whatever happens to be cached
     assert store.bytes_of(mine) == 1234
     assert store.bytes_of([]) == 0
+
+
+def test_s3_orphan_sweep_deletes_objects_no_job_points_at_once_past_the_cutoff(s3: Any, s3_store: media.S3MediaStore) -> None:
+    """A crash between the upload and saving the job's row leaves objects nothing points at."""
+    upload(s3_store, "crashed", user_id=7)
+    upload(s3_store, "live", user_id=7)
+    assert s3_store.sweep_orphans(time.time() - 3600, known={"live"}) == []  # too young: may be mid-upload
+    assert s3_store.sweep_orphans(time.time() + 3600, known={"live"}) == ["crashed"]
+    assert keys(s3) == ["users/7/jobs/live/input.wav"]
+    assert not s3_store.job_dir("crashed").exists()
+
+
+def test_releasing_a_job_drops_only_its_cache(s3: Any, s3_store: media.S3MediaStore) -> None:
+    job = upload(s3_store, "done")
+    s3_store.release(job)
+    assert not s3_store.job_dir("done").exists()
+    assert keys(s3) == ["users/7/jobs/done/input.wav"]
+
+
+def test_trimming_the_cache_keeps_jobs_in_progress_and_recent_files(s3_store: media.S3MediaStore) -> None:
+    for job_id in ("old-finished", "old-running", "recent"):
+        upload(s3_store, job_id)
+    stale = time.time() - 7200
+    for job_id in ("old-finished", "old-running"):
+        os.utime(s3_store.job_dir(job_id), (stale, stale))
+    assert s3_store.trim_cache(time.time() - 3600, keep={"old-running"}) == ["old-finished"]
+    assert [p.name for p in sorted(s3_store.cache.iterdir())] == ["old-running", "recent"]

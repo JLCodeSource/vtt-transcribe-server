@@ -110,3 +110,12 @@ class S3MediaStore:
             for obj in self._objects(f"{owner_prefix(owner)}jobs/")
             if job_id_of(obj["Key"]) in ids
         )
+
+    def release(self, job: dict[str, Any]) -> None:
+        """Stub."""
+
+    def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:  # type: ignore[empty-body]
+        """Stub."""
+
+    def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:  # type: ignore[empty-body]
+        """Stub."""
