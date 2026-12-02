@@ -7,7 +7,6 @@ import { ok } from './helpers/fetchMock';
 
 const user = (over: Record<string, unknown> = {}) => ({
   id: 2,
-  username: 'alice',
   email: 'alice@example.com',
   is_active: true,
   is_superuser: false,
@@ -34,18 +33,17 @@ describe('Admin', () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       ok({
         total: 2,
-        users: [
-          user(),
-          user({ id: 1, username: 'admin', email: 'admin@example.com', is_superuser: true }),
-        ],
+        users: [user(), user({ id: 1, email: 'admin@example.com', is_superuser: true })],
       })
     );
-    render(Admin, { token: 'tok', currentUsername: 'admin' });
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
     await screen.findByText('alice@example.com');
     expect(calls()[0][0]).toContain('/admin/users');
     expect((calls()[0][1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
     expect(screen.getAllByText('Deactivate')).toHaveLength(1); // not for "admin" (you)
     expect(screen.getByText('you')).toBeTruthy();
+    expect(screen.queryByRole('columnheader', { name: 'User' })).toBeNull(); // the email is the account
+    expect(screen.getByPlaceholderText('Search email')).toBeTruthy();
   });
 
   it('deactivates a user and reloads', async () => {
@@ -53,7 +51,7 @@ describe('Admin', () => {
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok(user({ is_active: false })))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ is_active: false })] }));
-    render(Admin, { token: 'tok', currentUsername: 'admin' });
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
     await fireEvent.click(await screen.findByText('Deactivate'));
     await screen.findByText('Activate');
     expect(calls()[1][0]).toBe('/admin/users/2/deactivate');
@@ -65,9 +63,11 @@ describe('Admin', () => {
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok({ user_id: 2, temporary_password: 'tmp-secret-123' }))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ must_change_password: true })] }));
-    render(Admin, { token: 'tok', currentUsername: 'admin' });
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
     await fireEvent.click(await screen.findByText('Reset password'));
     await screen.findByText('tmp-secret-123');
+    expect(screen.getByRole('status').textContent).toContain('alice@example.com');
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('alice@example.com'));
     expect(screen.getByText('must reset')).toBeTruthy();
     await fireEvent.click(screen.getByText('Dismiss'));
     expect(screen.queryByText('tmp-secret-123')).toBeNull();
@@ -77,7 +77,7 @@ describe('Admin', () => {
     const f = fetch as ReturnType<typeof vi.fn>;
     f.mockResolvedValue(ok({ total: 1, users: [user()] }));
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
-    render(Admin, { token: 'tok', currentUsername: 'admin' });
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
     await fireEvent.click(await screen.findByText('Delete'));
     expect(calls().some(([, init]) => init?.method === 'DELETE')).toBe(false);
 
@@ -98,7 +98,7 @@ describe('Admin', () => {
       json: async () => ({ detail: 'Cannot delete the last active administrator' }),
     });
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
-    render(Admin, { token: 'tok', currentUsername: 'admin' });
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
     await fireEvent.click(await screen.findByText('Delete'));
     await screen.findByText('Cannot delete the last active administrator');
   });

@@ -204,7 +204,6 @@ describe('Profile page: translation language', () => {
   it('is a dropdown that keeps an earlier free-text choice', async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       ok({
-        username: 'u',
         email: 'u@example.com',
         retention_mode: 'default',
         retention_days: null,
@@ -219,6 +218,9 @@ describe('Profile page: translation language', () => {
       })
     );
     render(Profile, { token: 't' });
+    expect((await screen.findByText(/Signed in as/)).textContent).toBe(
+      'Signed in as u@example.com'
+    );
     const select = (await screen.findByLabelText(
       'Default translation language'
     )) as HTMLSelectElement;

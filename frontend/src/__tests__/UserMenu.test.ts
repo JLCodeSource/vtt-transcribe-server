@@ -4,7 +4,7 @@ import UserMenu from '../components/UserMenu.svelte';
 
 describe('UserMenu', () => {
   describe('Rendering - Logged Out State', () => {
-    it('renders with guest username by default', () => {
+    it('renders as Guest by default', () => {
       render(UserMenu);
       expect(screen.getByText('Guest')).toBeTruthy();
     });
@@ -35,31 +35,31 @@ describe('UserMenu', () => {
   });
 
   describe('Rendering - Logged In State', () => {
-    it('shows username when provided', () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'John' } });
+    it('shows the email when provided', () => {
+      render(UserMenu, { props: { isLoggedIn: true, email: 'John' } });
       expect(screen.getByText('John')).toBeTruthy();
     });
 
-    it('shows first letter of username in avatar when logged in', () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+    it('shows the first letter of the email in the avatar when logged in', () => {
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       expect(screen.getByText('A')).toBeTruthy();
     });
 
     it('uppercases first letter in avatar', () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'bob' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'bob' } });
       expect(screen.getByText('B')).toBeTruthy();
     });
 
-    it('handles single character username', () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'X' } });
-      // Both avatar and username show 'X', use getAllByText
+    it('handles a single character email', () => {
+      render(UserMenu, { props: { isLoggedIn: true, email: 'X' } });
+      // Both avatar and email show 'X', use getAllByText
       const xElements = screen.getAllByText('X');
-      expect(xElements.length).toBe(2); // Avatar and username
+      expect(xElements.length).toBe(2); // Avatar and email
     });
 
-    it('handles long username', () => {
+    it('handles a long email', () => {
       const longName = 'VeryLongUsername';
-      render(UserMenu, { props: { isLoggedIn: true, username: longName } });
+      render(UserMenu, { props: { isLoggedIn: true, email: longName } });
       expect(screen.getByText(longName)).toBeTruthy();
       expect(screen.getByText('V')).toBeTruthy(); // First letter only in avatar
     });
@@ -143,7 +143,7 @@ describe('UserMenu', () => {
 
   describe('Dropdown Menu Content - Logged In', () => {
     it('shows Settings menu item when logged in', async () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -151,7 +151,7 @@ describe('UserMenu', () => {
     });
 
     it('shows Logout menu item when logged in', async () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -159,7 +159,7 @@ describe('UserMenu', () => {
     });
 
     it('shows logout icon when logged in', async () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -167,7 +167,7 @@ describe('UserMenu', () => {
     });
 
     it('does not show API key message when logged in', async () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -175,7 +175,7 @@ describe('UserMenu', () => {
     });
 
     it('shows menu divider before logout', async () => {
-      const { container } = render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      const { container } = render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -227,7 +227,7 @@ describe('UserMenu', () => {
   describe('Logout Click Handler', () => {
     it('calls onlogout callback when Logout is clicked', async () => {
       const onlogout = vi.fn();
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice', onlogout } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice', onlogout } });
 
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
@@ -241,7 +241,7 @@ describe('UserMenu', () => {
     it('closes menu after Logout is clicked', async () => {
       const onlogout = vi.fn();
       const { container } = render(UserMenu, {
-        props: { isLoggedIn: true, username: 'Alice', onlogout },
+        props: { isLoggedIn: true, email: 'Alice', onlogout },
       });
 
       const button = screen.getByLabelText('User menu');
@@ -255,7 +255,7 @@ describe('UserMenu', () => {
     });
 
     it('works without onlogout callback', async () => {
-      render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+      render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       const button = screen.getByLabelText('User menu');
       await fireEvent.click(button);
 
@@ -322,19 +322,19 @@ describe('UserMenu', () => {
 
   describe('Multiple User Scenarios', () => {
     it('handles transition from logged out to logged in', async () => {
-      const { rerender } = render(UserMenu, { props: { isLoggedIn: false, username: 'Guest' } });
+      const { rerender } = render(UserMenu, { props: { isLoggedIn: false, email: 'Guest' } });
       expect(screen.getByText('👤')).toBeTruthy();
 
-      rerender({ isLoggedIn: true, username: 'Alice' });
+      rerender({ isLoggedIn: true, email: 'Alice' });
       expect(screen.getByText('A')).toBeTruthy();
       expect(screen.getByText('Alice')).toBeTruthy();
     });
 
-    it('handles username change while logged in', async () => {
-      const { rerender } = render(UserMenu, { props: { isLoggedIn: true, username: 'Alice' } });
+    it('handles an email change while logged in', async () => {
+      const { rerender } = render(UserMenu, { props: { isLoggedIn: true, email: 'Alice' } });
       expect(screen.getByText('Alice')).toBeTruthy();
 
-      rerender({ isLoggedIn: true, username: 'Bob' });
+      rerender({ isLoggedIn: true, email: 'Bob' });
       expect(screen.getByText('Bob')).toBeTruthy();
       expect(screen.getByText('B')).toBeTruthy();
     });
