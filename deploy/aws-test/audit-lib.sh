@@ -114,9 +114,10 @@ check_images() {
 
 # check_modes: stdin is `stat -c '%a %n'` for the files that matter on the box. Secrets and keys must be private
 # (.env, authorized_keys and Caddy's certificate .key files 600, .ssh 700); everything else must not be world-writable.
+# Only a file named exactly .env holds secrets: prod-release.env and .release.env hold nothing but a public release tag.
 check_modes() {
   bad=$(awk '{ want = ""
-               if ($2 ~ /\.env$/ || $2 ~ /authorized_keys$/ || $2 ~ /\.key$/) want = "600"
+               if ($2 ~ /(^|\/)\.env$/ || $2 ~ /authorized_keys$/ || $2 ~ /\.key$/) want = "600"
                else if ($2 ~ /\.ssh$/) want = "700"
                if (want != "") { if ($1 != want) printf " %s is %s (want %s);", $2, $1, want }
                else if ($1 ~ /[2367]$/) printf " %s is world-writable (%s);", $2, $1 }')

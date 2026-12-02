@@ -17,7 +17,7 @@ PROBES = [
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
     ("check_prod_smtp", "s/^PROD_SMTP_HOST=//p"),
-    ("check_prod_images", "docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images"),
+    ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
 ]
 
 
@@ -57,5 +57,13 @@ def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
 def test_the_modes_check_covers_the_production_files() -> None:
     stat_line = next(line for line in AUDIT_BOX.splitlines() if line.lstrip().startswith("stat -c '%a %n' .env"))
 
-    for name in (".release.env", "compose.prod.yml", "update-prod.sh", "prod-release.env"):
+    for name in ('"$RELEASE_ENV"', "compose.prod.yml", "update-prod.sh", "prod-release.env"):
         assert name in stat_line.split(), name
+
+
+def test_the_audit_reads_the_shipped_tag_until_production_has_applied_one() -> None:
+    """Before production's first run there is no .release.env: compose and stat must not be pointed at a missing file."""
+    assert "RELEASE_ENV=.release.env" in AUDIT_BOX
+    assert '[ -f "$RELEASE_ENV" ] || RELEASE_ENV=prod-release.env' in AUDIT_BOX
+    assert '--env-file "$RELEASE_ENV"' in AUDIT_BOX
+    assert "--env-file .release.env" not in AUDIT_BOX
