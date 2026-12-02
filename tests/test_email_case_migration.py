@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.pool import NullPool, StaticPool
 
 from vtt_server import database
 from vtt_server.models import User
@@ -36,7 +36,7 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
     if request.param == "sqlite":
         made = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
     else:
-        made = create_async_engine(str(POSTGRES_URL))
+        made = create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own loop
 
     async def create() -> None:
         async with made.begin() as conn:
@@ -55,16 +55,18 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
 
 
 def seed(engine: AsyncEngine, accounts: list[tuple[int, str, str]]) -> None:
+    """Insert accounts in order on a fresh table, so the database numbers them 1, 2, ... as the tuples say."""
+
     async def write() -> None:
         async with engine.begin() as conn:
             for user_id, email, username in accounts:
                 await conn.execute(
                     text(
-                        "INSERT INTO users (id, email, username, hashed_password, is_active, is_superuser, "
-                        "must_change_password, notify_job_ready) VALUES (:id, :email, :username, 'x', true, false, "
+                        "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
+                        "must_change_password, notify_job_ready) VALUES (:email, :username, 'x', true, false, "
                         "false, true)"
                     ),
-                    {"id": user_id, "email": email, "username": username},
+                    {"email": email, "username": username},
                 )
                 await conn.execute(
                     text(
