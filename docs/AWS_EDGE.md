@@ -14,6 +14,7 @@ Everything is in `deploy/aws-test/`:
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
 | `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"). |
+| `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use, backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
@@ -344,6 +345,75 @@ the data back. Take a backup first when an upgrade includes a schema change (`su
 **Stop production** without touching edge: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env down`
 (add `-v` to delete its data). The poller starts it again within 5 minutes: to keep it down, also empty `PROD_SMTP_HOST`.
 
+## Monitoring and alerts
+
+Everything emails the address in `alert_email` through Amazon SNS: no third-party account. The alerts, all defined in
+`deploy/aws-test/tofu/monitoring.tf` (and the budget in `main.tf`):
+
+| Alert | Fires when | Mechanism |
+| --- | --- | --- |
+| Budget | 50% of the month's budget spent, 100% spent, or 100% forecast (budget `monthly_budget_usd`, default USD 25) | AWS Budgets |
+| `vtt-edge-down` | `https://edge.vtt-transcribe.co.uk/health` fails for ~2 minutes | Route 53 health check (every 30 s) + alarm in us-east-1 |
+| `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; off until `monitor_production = true` |
+| `vtt-box-disk-high` | the root filesystem is at 80% or more | `monitor.sh` metric `DiskUsedPercent` |
+| `vtt-box-backup-stale` | `backup-state/last-success` is older than 26 hours or missing, or `backup-state/last-failure` exists | metric `BackupAgeHours` |
+| `vtt-box-update-failed` | `vtt-edge-update.service` (updates edge and production every 5 minutes) is in the failed state | metric `UpdateFailed` |
+| `vtt-box-silent` | no heartbeat for 15 minutes: the box is down or `vtt-monitor.timer` stopped | metric `Heartbeat`, missing data counts as breaching |
+
+Each alarm also emails when it returns to OK. There is no nightly edge smoke test on the box, so none is monitored: the
+`edge` health check covers "edge is up", and a failed update shows as `vtt-box-update-failed`.
+
+**How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes four custom
+metrics into the CloudWatch namespace `VTT/Box` in `eu-west-2`. It runs the AWS CLI from the pinned image
+`amazon/aws-cli:2.22.35 (the image the backup uses)` with `--network host` (IMDSv2 allows one hop, so a bridged container could not read the instance
+role). The box's role (`vtt-box`, made in `backups.tf`) gets one more permission, `cloudwatch:PutMetricData` limited to that
+namespace, as the inline policy `vtt-box-monitor` in `monitoring.tf`: nothing to fill in. The backup state is read from
+`~/vtt-edge/backup-state/` (next to the script), where `backup-prod.sh` writes `last-success` and, after a failed run,
+`last-failure`. Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
+not a fault in the monitor.
+
+**Production before it runs.** The apex answers 502 until production starts, so its health check would alarm at once.
+`monitor_production` is therefore `false`: no production check or alarm exists. Once `curl -s https://vtt-transcribe.co.uk/health`
+works, set `monitor_production = true` in `terraform.tfvars` and apply.
+
+**Cost** (`eu-west-2` and `us-east-1`, list prices): Route 53 health checks USD 0.50 a month each (2: USD 1.00; the
+standard 30-second interval and no string matching are the base price), CloudWatch alarms USD 0.10 each (6: USD 0.60) and
+custom metrics USD 0.30 each (4: USD 1.20). SNS email and AWS Budgets are free here. The CloudWatch free tier (10 alarms,
+10 custom metrics) covers all of the alarms and metrics, so the real bill is about **USD 1 a month** (the health checks),
+and at most about USD 3 if the free tier is already used.
+
+### Applying (you run these; nothing here was applied)
+
+```bash
+cd deploy/aws-test/tofu
+./tofu.sh init -backend-config=backend.hcl    # downloads nothing new: the same providers, a second aws alias
+./tofu.sh plan                                # read it: additions and the budget change (see the PR), no replacement
+./tofu.sh apply
+```
+
+1. **Confirm the subscriptions.** SNS sends **two** "AWS Notification - Subscription Confirmation" emails (one per
+   region) to `alert_email`; click **Confirm subscription** in each. Alerts only reach you once this is done. AWS Budgets
+   emails need no confirmation.
+2. `deploy/aws-test/deploy.sh <ip>` to ship `monitor.sh` and enable the timer (idempotent). Check on the box:
+   `systemctl list-timers vtt-monitor.timer` and `journalctl -u vtt-monitor.service -n 20`.
+3. When production is up: `monitor_production = true`, apply.
+
+### Fire a test alert
+
+Each command makes one alarm go to ALARM, send its email, and clear again (a second "OK" email). Run them on the box
+(`ssh ubuntu@<ip>`, then `cd ~/vtt-edge`); give CloudWatch a few minutes.
+
+| Alert | Command |
+| --- | --- |
+| Disk | `./monitor.sh --fire disk` (publishes 100%; the next 5-minute run restores the real value) |
+| Backup | `./monitor.sh --fire backup` |
+| Update | `./monitor.sh --fire update` |
+| Heartbeat | `sudo systemctl stop vtt-monitor.timer`, wait 15 minutes for the alarm, then `sudo systemctl start vtt-monitor.timer` |
+| Edge or production down | from your own machine: `aws cloudwatch set-alarm-state --region us-east-1 --alarm-name vtt-edge-down --state-value ALARM --state-reason test` (it returns to OK within a minute, because the check is healthy) |
+| Budget | lower `monthly_budget_usd` to 1 and apply: the 50% actual alert arrives within a day (AWS bills lag); put it back to 25 after |
+
+The tests behind this: `tests/test_monitor.py` (stubbed `aws`, `df` and `systemctl`: every metric and every `--fire`),
+`tests/test_tofu_monitoring.py` (thresholds, health checks, topics, the policy) and `tests/test_tofu_budget.py`.
 ## Backups and restore
 
 Production only (edge is test data). Three layers, all set up by `deploy/aws-test/tofu/backups.tf` and `backup-prod.sh`:

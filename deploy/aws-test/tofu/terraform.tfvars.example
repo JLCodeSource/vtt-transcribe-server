@@ -1,3 +1,6 @@
 public_key_path = "~/.ssh/id_ed25519_jlcodesource.pub"
 alert_email     = "you@example.com"
 ssh_cidr        = "203.0.113.4/32" # your own IP: required, 0.0.0.0/0 is refused
+# Optional (monitoring.tf, docs/AWS_EDGE.md "Monitoring and alerts"):
+# monitor_production = true            # once production answers /health; off by default (the apex 502s until it starts)
+# monthly_budget_usd = 25              # the default

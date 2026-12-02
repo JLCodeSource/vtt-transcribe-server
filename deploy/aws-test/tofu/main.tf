@@ -60,12 +60,12 @@ variable "ssh_cidr" {
 
 variable "alert_email" {
   type        = string
-  description = "Where budget alerts go"
+  description = "Where every alert goes: budget, uptime and on-box (an SNS subscription also needs a click to confirm)"
 }
 
 variable "monthly_budget_usd" {
   type    = number
-  default = 15
+  default = 25 # the agreed monthly figure
 }
 
 data "aws_vpc" "default" {
@@ -194,6 +194,13 @@ resource "aws_budgets_budget" "monthly" {
   notification {
     comparison_operator        = "GREATER_THAN"
     threshold                  = 50
+    threshold_type             = "PERCENTAGE"
+    notification_type          = "ACTUAL"
+    subscriber_email_addresses = [var.alert_email]
+  }
+  notification {
+    comparison_operator        = "GREATER_THAN"
+    threshold                  = 100
     threshold_type             = "PERCENTAGE"
     notification_type          = "ACTUAL"
     subscriber_email_addresses = [var.alert_email]
