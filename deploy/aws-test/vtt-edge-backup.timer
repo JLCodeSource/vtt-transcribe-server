@@ -1,1 +1,11 @@
 [Unit]
+Description=Back up production every night
+
+[Timer]
+# 03:30 UTC, after the 03:00 EBS snapshot; Persistent runs a missed backup when the box comes back up.
+OnCalendar=*-*-* 03:30:00 UTC
+RandomizedDelaySec=10min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
