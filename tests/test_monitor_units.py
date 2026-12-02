@@ -34,6 +34,5 @@ def test_deploy_ships_and_enables_the_monitor() -> None:
     assert stack
     for name in ("monitor.sh", "vtt-monitor.service", "vtt-monitor.timer"):
         assert name in stack.group(1).split()
-    assert "chmod +x" in DEPLOY
-    assert "monitor.sh" in DEPLOY.split("chmod +x")[1].splitlines()[0]
+    assert re.search(r"chmod \+x .*monitor\.sh", DEPLOY)
     assert "systemctl enable --now vtt-monitor.timer" in DEPLOY
