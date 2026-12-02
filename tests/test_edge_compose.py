@@ -88,3 +88,8 @@ def test_production_publishes_no_host_port() -> None:
     stack = yaml.safe_load(PROD_COMPOSE.read_text())
 
     assert all("ports" not in service for service in stack["services"].values())
+
+
+def test_caddy_gets_the_maintenance_switch_from_env_defaulting_to_off(stack: dict) -> None:
+    """The Caddyfile reads VTT_MAINTENANCE at load; being in caddy's environment, a change makes compose recreate it."""
+    assert stack["services"]["caddy"]["environment"]["VTT_MAINTENANCE"] == "${VTT_MAINTENANCE:-off}"

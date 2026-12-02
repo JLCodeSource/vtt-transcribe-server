@@ -136,3 +136,18 @@ def test_rerun_keeps_what_the_operator_filled_in_and_the_production_secrets(tmp_
     assert second["PROD_SMTP_USER"] == "mailer"
     assert second["PROD_SECRET_KEY"] == first["PROD_SECRET_KEY"]
     assert (tmp_path / ".env").read_text().count("PROD_SMTP_USER=") == 1
+
+
+def test_the_maintenance_switch_is_added_off(tmp_path: Path) -> None:
+    assert run(tmp_path)["VTT_MAINTENANCE"] == "off"
+
+
+def test_the_maintenance_switch_is_never_overwritten(tmp_path: Path) -> None:
+    """The operator turns maintenance on by editing .env; a later deploy must not turn it off again."""
+    (tmp_path / ".env").write_text("VTT_MAINTENANCE=on\n")
+    os.chmod(tmp_path / ".env", 0o600)
+
+    run(tmp_path)
+
+    assert (tmp_path / ".env").read_text().count("VTT_MAINTENANCE=") == 1
+    assert run(tmp_path)["VTT_MAINTENANCE"] == "on"
