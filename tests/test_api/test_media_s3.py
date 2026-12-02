@@ -6,6 +6,7 @@ Runs against moto's in-process fake S3 (no real AWS).
 import asyncio
 import shutil
 from collections.abc import AsyncGenerator, Iterator
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -128,4 +129,37 @@ def test_account_deletion_deletes_everything_under_the_users_prefix(client: Test
     leftover = f"users/{owner}/jobs/crashed-before-its-row/input.mp3"  # in the bucket, unknown to the server
     s3.put_object(Bucket=BUCKET, Key=leftover, Body=b"x")
     tx.purge_user_jobs(owner)
+    assert objects(s3) == {}
+
+
+def test_the_orphan_sweep_empties_the_bucket_of_jobs_nobody_knows(
+    client: TestClient, s3: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_ORPHAN_GRACE_MINUTES", "60")
+    live = submit(client, login(client, "alice"))["job_id"]
+    s3.put_object(Bucket=BUCKET, Key="users/1/jobs/crashed/input.mp3", Body=b"x")
+    assert asyncio.run(tx.sweep_orphans()) == []  # younger than the grace: may be an upload in progress
+    later = retention.utcnow() + timedelta(hours=2)
+    assert asyncio.run(tx.sweep_orphans(later)) == ["crashed"]
+    assert [k.split("/")[3] for k in objects(s3)] == [live]
+
+
+def test_the_sweep_trims_cached_audio_of_jobs_that_are_not_running(client: TestClient) -> None:
+    alice = login(client, "alice")
+    done = submit(client, alice)["job_id"]
+    waiting = submit(client, alice)["job_id"]
+    tx.jobs[done]["status"] = "completed"  # e.g. fetched again for a speaker clip, then left in the cache
+    later = retention.utcnow() + timedelta(hours=2)
+    asyncio.run(tx.sweep_orphans(later))
+    assert not media.current().job_dir(done).exists()
+    assert media.current().job_dir(waiting).exists()  # the worker still needs it
+
+
+def test_a_job_that_cannot_be_saved_leaves_nothing_in_the_bucket(client: TestClient, s3: Any) -> None:
+    async def database_down(_job: Any) -> None:
+        msg = "database is down"
+        raise RuntimeError(msg)
+
+    with patch.object(store, "save", database_down), pytest.raises(RuntimeError):
+        submit(client, login(client, "alice"))
     assert objects(s3) == {}
