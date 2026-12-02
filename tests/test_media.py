@@ -144,3 +144,31 @@ def test_trimming_the_cache_keeps_jobs_in_progress_and_recent_files(s3_store: me
         os.utime(s3_store.job_dir(job_id), (stale, stale))
     assert s3_store.trim_cache(time.time() - 3600, keep={"old-running"}) == ["old-finished"]
     assert [p.name for p in sorted(s3_store.cache.iterdir())] == ["old-running", "recent"]
+
+
+def test_the_store_defaults_to_local_files_under_the_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VTT_MEDIA_STORE", raising=False)
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    store = media.current()
+    assert isinstance(store, media.LocalMediaStore)
+    assert store.job_dir("j1") == tmp_path / "j1"
+
+
+@pytest.mark.usefixtures("s3")
+def test_s3_is_chosen_by_setting_and_caches_under_the_data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_MEDIA_STORE", "s3")
+    monkeypatch.setenv("VTT_MEDIA_BUCKET", BUCKET)
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    store = media.current()
+    assert isinstance(store, media.S3MediaStore)
+    assert store.bucket == BUCKET
+    assert store.job_dir("j1") == tmp_path / "j1"
+    assert media.current() is store  # one client for the process, not one per request
+
+
+@pytest.mark.parametrize(("kind", "bucket"), [("s3", ""), ("ftp", "x")])
+def test_a_wrong_media_setting_is_refused(kind: str, bucket: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_MEDIA_STORE", kind)
+    monkeypatch.setenv("VTT_MEDIA_BUCKET", bucket)
+    with pytest.raises(media.MediaConfigError):
+        media.current()

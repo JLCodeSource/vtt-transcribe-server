@@ -144,3 +144,11 @@ class S3MediaStore:
                 shutil.rmtree(entry, ignore_errors=True)
                 removed.append(entry.name)
         return removed
+
+
+class MediaConfigError(RuntimeError):
+    """``VTT_MEDIA_STORE`` / ``VTT_MEDIA_BUCKET`` do not describe a usable store."""
+
+
+def current() -> Any:
+    """Stub."""
