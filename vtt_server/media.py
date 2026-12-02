@@ -2,6 +2,7 @@
 
 import shutil
 from collections.abc import Iterable, Iterator
+from itertools import islice
 from pathlib import Path
 from typing import Any
 
@@ -61,13 +62,9 @@ class S3MediaStore:
                 yield obj["Key"]
 
     def _delete_keys(self, keys: Iterable[str]) -> None:
-        batch: list[str] = []
-        for key in [*keys, None]:
-            if key is not None:
-                batch.append(key)
-            if batch and (key is None or len(batch) == 1000):  # delete_objects takes at most 1000 keys
-                self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in batch]})
-                batch = []
+        pending = iter(keys)
+        while batch := list(islice(pending, 1000)):  # delete_objects takes at most 1000 keys
+            self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in batch]})
 
     def delete_job(self, job: dict[str, Any]) -> None:
         job_id, user_id = job["job_id"], job.get("user_id")
