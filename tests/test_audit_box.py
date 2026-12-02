@@ -93,4 +93,4 @@ def test_no_box_command_reads_the_script_from_stdin() -> None:
     readers = [line for line in AUDIT_BOX.splitlines() if re.search(r"\bdocker\b.*\bexec\b", line)]
     assert readers, "expected the maintenance check's docker compose exec"
     for line in readers:
-        assert "</dev/null" in line.replace(" < /dev/null", "</dev/null"), line
+        assert re.search(r"<\s*/dev/null", line), line
