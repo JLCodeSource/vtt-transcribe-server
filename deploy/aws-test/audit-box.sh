@@ -25,7 +25,7 @@ docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" con
 env_value PROD_SMTP_HOST | check_prod_smtp
 
 # Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
-docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE </dev/null 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
 
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)

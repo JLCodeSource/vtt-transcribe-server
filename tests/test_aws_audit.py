@@ -586,6 +586,15 @@ def test_ufw_fails_on_a_port_that_is_not_documented(port: str) -> None:
     assert port in out
 
 
+def test_banner_passes_with_a_note_while_edge_is_in_maintenance() -> None:
+    """In maintenance Caddy serves its own page instead of the app, so there is no app banner to find."""
+    page = "<html><body><h1>vtt-transcribe is down for maintenance</h1></body></html>"
+    status, out = check("check_banner", page)
+
+    assert status == 0, out
+    assert "maintenance" in out
+
+
 def test_banner_passes_when_the_page_says_test_data() -> None:
     status, out = check("check_banner", "<html><body><p>Test data only: not production</p></body></html>")
 
