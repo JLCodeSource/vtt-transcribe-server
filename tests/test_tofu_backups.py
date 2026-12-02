@@ -14,6 +14,11 @@ def block(rtype: str, name: str) -> str:
     return match.group(1)
 
 
+def assumed_by(role: str) -> list[str]:
+    """The service principals in a role's assume-role policy, compared whole (not as a substring of the policy text)."""
+    return re.findall(r'Principal\s*=\s*\{\s*Service\s*=\s*"([^"]+)"', block("aws_iam_role", role))
+
+
 def test_the_bucket_name_comes_from_the_account_id_and_the_bucket_cannot_be_destroyed_by_accident() -> None:
     body = block("aws_s3_bucket", "backups")
 
@@ -56,7 +61,7 @@ def test_the_box_role_can_put_list_and_get_but_never_delete() -> None:
 
 def test_the_role_is_assumed_by_ec2_and_attached_to_the_box() -> None:
     """`tofu validate` rejects aws_iam_instance_profile_association (no such resource): the profile goes on the instance."""
-    assert "ec2.amazonaws.com" in block("aws_iam_role", "box")
+    assert assumed_by("box") == ["ec2.amazonaws.com"]
     assert "aws_iam_instance_profile_association" not in BACKUPS
     assert re.search(r"iam_instance_profile\s*=\s*aws_iam_instance_profile\.box\.name", (TOFU_DIR / "main.tf").read_text())
 
@@ -73,7 +78,7 @@ def test_ebs_snapshots_run_daily_and_keep_seven() -> None:
     body = block("aws_dlm_lifecycle_policy", "ebs")
 
     assert re.search(r"count\s*=\s*7\b", body)
-    assert "dlm.amazonaws.com" in block("aws_iam_role", "dlm")
+    assert assumed_by("dlm") == ["dlm.amazonaws.com"]
 
 
 def test_no_account_id_or_address_is_written_in_the_file() -> None:
