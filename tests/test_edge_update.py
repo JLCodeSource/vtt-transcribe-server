@@ -27,48 +27,53 @@ def test_the_poller_lets_compose_recreate_caddy_when_its_environment_changes() -
     assert "--no-recreate" not in up
 
 
+class Poller:
+    """update.sh in a throwaway stack: production's updater, the image clean-up and docker are stubs that write to log."""
+
+    def __init__(self, root: Path, prod: str = "", prune: str = "", docker: str = "") -> None:
+        self.stack = root / "stack"
+        self.stack.mkdir()
+        self.log = root / "log"
+        self.log.write_text("")
+        write_executable(self.stack / "update.sh", (AWS_TEST_DIR / "update.sh").read_text())
+        write_executable(self.stack / "update-prod.sh", f"#!/bin/sh\n{prod}\n")
+        write_executable(self.stack / "prune-images.sh", f"#!/bin/sh\n{prune}\n")
+        bindir = root / "bin"
+        bindir.mkdir()
+        write_executable(bindir / "docker", f"#!/bin/sh\n{docker}\n")
+        self.env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
+
+    def run(self) -> subprocess.CompletedProcess[str]:
+        return subprocess.run([str(self.stack / "update.sh")], capture_output=True, text=True, env=self.env, check=False)
+
+    @property
+    def logged(self) -> list[str]:
+        return self.log.read_text().splitlines()
+
+
 def test_two_poller_runs_never_overlap(tmp_path: Path) -> None:
     """The timer and a deploy's run must not recreate containers at the same moment (seen live: a name conflict)."""
-    stack = tmp_path / "stack"
-    stack.mkdir()
-    write_executable(stack / "update.sh", (AWS_TEST_DIR / "update.sh").read_text())
-    write_executable(stack / "update-prod.sh", "#!/bin/sh\nexit 0\n")
-    write_executable(stack / "prune-images.sh", "#!/bin/sh\nexit 0\n")
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
     log = tmp_path / "log"
-    write_executable(
-        bindir / "docker",
-        f'#!/bin/sh\ncase "$*" in *" up "*) echo "start $$" >> "{log}"; sleep 0.5; echo "end $$" >> "{log}";; esac\n',
+    poller = Poller(
+        tmp_path, docker=f'case "$*" in *" up "*) echo "start $$" >> "{log}"; sleep 0.5; echo "end $$" >> "{log}";; esac'
     )
-    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
 
-    runs = [subprocess.Popen([str(stack / "update.sh")], env=env, stdout=subprocess.DEVNULL) for _ in range(2)]
+    runs = [subprocess.Popen([str(poller.stack / "update.sh")], env=poller.env, stdout=subprocess.DEVNULL) for _ in range(2)]
     assert [run.wait(timeout=30) for run in runs] == [0, 0]
 
-    events = [line.split()[0] for line in log.read_text().splitlines()]
-    assert events == ["start", "end", "start", "end"]
+    assert [line.split()[0] for line in poller.logged] == ["start", "end", "start", "end"]
 
 
 def run_poller(tmp_path: Path, prod_exit: int = 0, prune_exit: int = 0) -> tuple[subprocess.CompletedProcess[str], list[str]]:
-    """update.sh in a stack whose production updater and image clean-up are stubs that log what they saw."""
-    stack = tmp_path / "stack"
-    stack.mkdir()
+    """Run update.sh once; production and the clean-up log their turn, the clean-up also whether the lock is held."""
     log = tmp_path / "log"
-    log.write_text("")
-    write_executable(stack / "update.sh", (AWS_TEST_DIR / "update.sh").read_text())
-    write_executable(stack / "update-prod.sh", f'#!/bin/sh\necho prod >> "{log}"\nexit {prod_exit}\n')
-    write_executable(
-        stack / "prune-images.sh",
-        f'#!/bin/sh\nflock -n .update.lock true && echo "prune unlocked" >> "{log}" || echo "prune locked" >> "{log}"\n'
-        f"exit {prune_exit}\n",
+    poller = Poller(
+        tmp_path,
+        prod=f'echo prod >> "{log}"; exit {prod_exit}',
+        prune=f'if flock -n .update.lock true; then echo unlocked; else echo "prune locked"; fi >> "{log}"; exit {prune_exit}',
     )
-    bindir = tmp_path / "bin"
-    bindir.mkdir()
-    write_executable(bindir / "docker", "#!/bin/sh\nexit 0\n")
-    env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
-    result = subprocess.run([str(stack / "update.sh")], capture_output=True, text=True, env=env, check=False)
-    return result, log.read_text().splitlines()
+    result = poller.run()
+    return result, poller.logged
 
 
 def test_unused_images_are_removed_after_both_updates_while_the_lock_is_held(tmp_path: Path) -> None:
