@@ -155,17 +155,23 @@ async def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) 
 
 
 def purge_job(job_id: str) -> None:
-    """Forget a job in memory and delete its stored audio and files."""
+    """Delete a job's stored audio (local folder, or S3 objects and cache), then forget it in memory.
+
+    The media goes first: if the store cannot be reached the error propagates and the job is still there to retry.
+    """
+    owner = (jobs.get(job_id) or {}).get("user_id")
+    media.current().delete_job({"job_id": job_id, "user_id": owner})
     jobs.pop(job_id, None)
-    shutil.rmtree(_job_dir(job_id), ignore_errors=True)
 
 
 def purge_user_jobs(user_id: int) -> None:
-    """Forget all of a user's jobs in memory and on disk (account deletion). Running jobs are told to stop."""
+    """Forget all of a user's jobs in memory and in the media store (account deletion), including stored files no
+    job points at. Running jobs are told to stop."""
     for job_id, job in list(jobs.items()):
         if job.get("user_id") == user_id:
             job["cancel_requested"] = True
             purge_job(job_id)
+    media.current().delete_user(user_id)
 
 
 async def remove_job(job_id: str) -> None:
