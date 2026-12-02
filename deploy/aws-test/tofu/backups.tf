@@ -8,12 +8,8 @@
 
 data "aws_caller_identity" "backups" {}
 
-locals {
-  backup_bucket = "vtt-backups-${data.aws_caller_identity.backups.account_id}" # derived, so no account id is in the repo
-}
-
 resource "aws_s3_bucket" "backups" {
-  bucket = "vtt-backups-${data.aws_caller_identity.backups.account_id}"
+  bucket = "vtt-backups-${data.aws_caller_identity.backups.account_id}" # derived from the account id: none is in the repo
 
   # The only off-box copy of production's data: never let a stray `destroy` remove it.
   lifecycle {
