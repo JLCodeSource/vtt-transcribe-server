@@ -1,0 +1,3 @@
+# stub so the tests load; the real scratch stack follows in the next commit
+name: vtt-restore
+services: {}
