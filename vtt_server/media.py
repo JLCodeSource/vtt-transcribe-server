@@ -6,6 +6,11 @@ from typing import Any
 import boto3
 
 
+def file_name(job: dict[str, Any]) -> str:
+    """The audio's file name inside the job's folder (``input.<ext>``); the folder itself depends on the store."""
+    return Path(job["audio_path"]).name
+
+
 class S3MediaStore:
     def __init__(self, bucket: str, cache: Path, *, region: str | None = None, endpoint_url: str | None = None) -> None:
         self.bucket = bucket
@@ -16,13 +21,13 @@ class S3MediaStore:
         return self.cache / job_id
 
     def key(self, job: dict[str, Any]) -> str:
-        return f"users/{job['user_id']}/jobs/{job['job_id']}/{Path(job['audio_path']).name}"
+        return f"users/{job['user_id']}/jobs/{job['job_id']}/{file_name(job)}"
 
     def commit(self, job: dict[str, Any]) -> None:
         self.client.upload_file(job["audio_path"], self.bucket, self.key(job))
 
     def local_path(self, job: dict[str, Any]) -> Path:
-        path = self.job_dir(job["job_id"]) / Path(job["audio_path"]).name
+        path = self.job_dir(job["job_id"]) / file_name(job)
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
             self.client.download_file(self.bucket, self.key(job), str(path))
