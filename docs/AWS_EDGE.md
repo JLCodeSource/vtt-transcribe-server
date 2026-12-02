@@ -356,7 +356,7 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 | `vtt-edge-down` | `https://edge.vtt-transcribe.co.uk/health` fails for ~2 minutes | Route 53 health check (every 30 s) + alarm in us-east-1 |
 | `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; off until `monitor_production = true` |
 | `vtt-box-disk-high` | the root filesystem is at 80% or more | `monitor.sh` metric `DiskUsedPercent` |
-| `vtt-box-backup-stale` | the backup's `last-success` marker is older than 26 hours, or missing | metric `BackupAgeHours` |
+| `vtt-box-backup-stale` | `backup-state/last-success` is older than 26 hours or missing, or `backup-state/last-failure` exists | metric `BackupAgeHours` |
 | `vtt-box-update-failed` | `vtt-edge-update.service` (updates edge and production every 5 minutes) is in the failed state | metric `UpdateFailed` |
 | `vtt-box-silent` | no heartbeat for 15 minutes: the box is down or `vtt-monitor.timer` stopped | metric `Heartbeat`, missing data counts as breaching |
 
@@ -365,12 +365,12 @@ Each alarm also emails when it returns to OK. There is no nightly edge smoke tes
 
 **How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes four custom
 metrics into the CloudWatch namespace `VTT/Box` in `eu-west-2`. It runs the AWS CLI from the pinned image
-`amazon/aws-cli:2.22.0` with `--network host` (IMDSv2 allows one hop, so a bridged container could not read the instance
-role). The box's role needs one permission, `cloudwatch:PutMetricData` limited to that namespace, which `monitoring.tf`
-puts in the policy `vtt-box-monitor`. The backup config creates the role; give its name as `box_role_name` to attach the
-policy. The backup marker is read from `/var/lib/vtt-backup/last-success` (`VTT_BACKUP_MARKER` in `monitor.sh`): if the
-backup job writes it elsewhere, change that one line. Until a first backup succeeds the marker is missing, so
-`vtt-box-backup-stale` fires: that is correct, not a fault in the monitor.
+`amazon/aws-cli:2.22.35 (the image the backup uses)` with `--network host` (IMDSv2 allows one hop, so a bridged container could not read the instance
+role). The box's role (`vtt-box`, made in `backups.tf`) gets one more permission, `cloudwatch:PutMetricData` limited to that
+namespace, as the inline policy `vtt-box-monitor` in `monitoring.tf`: nothing to fill in. The backup state is read from
+`~/vtt-edge/backup-state/` (next to the script), where `backup-prod.sh` writes `last-success` and, after a failed run,
+`last-failure`. Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
+not a fault in the monitor.
 
 **Production before it runs.** The apex answers 502 until production starts, so its health check would alarm at once.
 `monitor_production` is therefore `false`: no production check or alarm exists. Once `curl -s https://vtt-transcribe.co.uk/health`
@@ -387,17 +387,16 @@ and at most about USD 3 if the free tier is already used.
 ```bash
 cd deploy/aws-test/tofu
 ./tofu.sh init -backend-config=backend.hcl    # downloads nothing new: the same providers, a second aws alias
-./tofu.sh plan                                # read it: only additions (see the PR), no change to the box
+./tofu.sh plan                                # read it: additions and the budget change (see the PR), no replacement
 ./tofu.sh apply
 ```
 
 1. **Confirm the subscriptions.** SNS sends **two** "AWS Notification - Subscription Confirmation" emails (one per
    region) to `alert_email`; click **Confirm subscription** in each. Alerts only reach you once this is done. AWS Budgets
    emails need no confirmation.
-2. Put the box's role name in `box_role_name` once the backup config exists, and apply again.
-3. `deploy/aws-test/deploy.sh <ip>` to ship `monitor.sh` and enable the timer (idempotent). Check on the box:
+2. `deploy/aws-test/deploy.sh <ip>` to ship `monitor.sh` and enable the timer (idempotent). Check on the box:
    `systemctl list-timers vtt-monitor.timer` and `journalctl -u vtt-monitor.service -n 20`.
-4. When production is up: `monitor_production = true`, apply.
+3. When production is up: `monitor_production = true`, apply.
 
 ### Fire a test alert
 

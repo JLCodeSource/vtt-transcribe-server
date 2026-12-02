@@ -123,7 +123,7 @@ resource "aws_cloudwatch_metric_alarm" "disk" {
 
 resource "aws_cloudwatch_metric_alarm" "backup" {
   alarm_name          = "vtt-box-backup-stale"
-  alarm_description   = "The last successful backup is more than 26 hours old, or no backup has ever succeeded"
+  alarm_description   = "The last successful backup is more than 26 hours old, the last run failed, or no backup has ever succeeded"
   namespace           = "VTT/Box"
   metric_name         = "BackupAgeHours"
   statistic           = "Maximum"
