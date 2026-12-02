@@ -50,10 +50,11 @@ def test_each_site_has_an_https_health_check_on_slash_health(name: str, host: st
     assert attr(body, "request_interval") == "30"
 
 
-def test_production_monitoring_is_off_by_default_because_the_apex_502s_until_it_starts() -> None:
+def test_production_is_monitored_by_default_now_that_it_is_live() -> None:
+    """The check stays behind the switch, so it can be turned off again (the apex 502s while production is down)."""
     variable = re.search(r'variable "monitor_production" \{(.*?)\n\}', TF, flags=re.DOTALL)
     assert variable
-    assert attr(variable.group(1), "default") == "false"
+    assert attr(variable.group(1), "default") == "true"
     for kind in ("aws_route53_health_check", "aws_cloudwatch_metric_alarm"):
         for name, body in blocks(kind).items():
             if "production" in name:
