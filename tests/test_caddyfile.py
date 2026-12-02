@@ -10,12 +10,15 @@ CADDYFILE = AWS_TEST_DIR / "Caddyfile"
 DOMAIN = "vtt-transcribe.co.uk"
 
 
+def blocks() -> dict[str, str]:
+    """{address or (snippet): body} for every top-level block of the Caddyfile."""
+    return dict(re.findall(r"^(\S+) \{\n(.*?)^\}", CADDYFILE.read_text(), flags=re.DOTALL | re.MULTILINE))
+
+
 @pytest.fixture
 def sites() -> dict[str, str]:
     """{site address: block body}. Caddy serves HTTPS, and redirects HTTP to it, for every named site by default."""
-    text = CADDYFILE.read_text()
-    blocks = re.findall(r"^(\S+) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE)
-    return {address: body for address, body in blocks if not address.startswith("(")}  # (snippets) are not sites
+    return {address: body for address, body in blocks().items() if not address.startswith("(")}  # (snippets) are not sites
 
 
 def test_edge_is_proxied_to_the_server_container(sites: dict[str, str]) -> None:
@@ -56,9 +59,7 @@ def test_forwarded_headers_from_clients_are_not_trusted() -> None:
 @pytest.fixture
 def maintenance() -> str:
     """The body of the (maintenance) snippet: the switch every proxied site imports."""
-    text = CADDYFILE.read_text()
-    found = re.search(r"^\(maintenance\) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE)
-    return found.group(1) if found else ""
+    return blocks().get("(maintenance)", "")
 
 
 def test_maintenance_is_switched_by_vtt_maintenance_read_when_caddy_loads_its_config(maintenance: str) -> None:
