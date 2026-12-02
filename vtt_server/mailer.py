@@ -135,11 +135,11 @@ def _link(path: str = "") -> str:
     return f"{base}/{path}" if base else ""
 
 
-def welcome_message(username: str) -> tuple[str, str, str]:
+def welcome_message() -> tuple[str, str, str]:
     """(subject, plain text, html)."""
     link = _link()
-    text = f"Hi {username},\n\nYour VTT Transcribe account has been created."
-    body = f"<p>Hi {html.escape(username)},</p><p>Your VTT Transcribe account has been created.</p>"
+    text = "Hello,\n\nYour VTT Transcribe account has been created."
+    body = "<p>Hello,</p><p>Your VTT Transcribe account has been created.</p>"
     if link:
         text += f"\n\nSign in: {link}"
         body += f'<p><a href="{html.escape(link)}">Sign in</a></p>'
@@ -148,7 +148,7 @@ def welcome_message(username: str) -> tuple[str, str, str]:
     return "Welcome to VTT Transcribe", text, body
 
 
-def job_message(username: str, job: dict[str, Any]) -> tuple[str, str, str]:
+def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
     name = job.get("filename") or "your file"
     link = _link(f"?job={job['job_id']}") if job.get("job_id") else ""
     if job.get("status") == "completed":
@@ -157,8 +157,8 @@ def job_message(username: str, job: dict[str, Any]) -> tuple[str, str, str]:
     else:
         subject = f"Transcription failed: {name}"
         lead = f"Your job for {name} did not finish: {job.get('error') or 'unknown error'}."
-    text = f"Hi {username},\n\n{lead}"
-    body = f"<p>Hi {html.escape(username)},</p><p>{html.escape(lead)}</p>"
+    text = f"Hello,\n\n{lead}"
+    body = f"<p>Hello,</p><p>{html.escape(lead)}</p>"
     if link:
         text += f"\n\nOpen the job: {link}"
         body += f'<p><a href="{html.escape(link)}">Open the job</a></p>'
@@ -168,12 +168,12 @@ def job_message(username: str, job: dict[str, Any]) -> tuple[str, str, str]:
     return subject, text, body
 
 
-def notify_welcome(email: str, username: str) -> None:
+def notify_welcome(email: str) -> None:
     """Fire-and-forget welcome email."""
     if not email_configured():
         logger.info("Welcome email skipped: SMTP is not configured")
         return
-    subject, text, body = welcome_message(username)
+    subject, text, body = welcome_message()
     _spawn(send_email(email, subject, text, body))
 
 
@@ -199,7 +199,7 @@ async def _notify_job(job: dict[str, Any]) -> None:
             user = (await db.execute(select(User).where(User.id == job["user_id"]))).scalar_one_or_none()
         if user is None or not user.notify_job_ready or not user.email:
             return
-        subject, text, body = job_message(user.username, job)
+        subject, text, body = job_message(job)
         await send_email(user.email, subject, text, body)
     except Exception:
         logger.exception("Job email failed", extra={"job_id": job.get("job_id")})

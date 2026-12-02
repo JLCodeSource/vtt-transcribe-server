@@ -99,7 +99,7 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    mailer.notify_welcome(new_user.email, new_user.email)  # background; skipped when SMTP is not configured
+    mailer.notify_welcome(new_user.email)  # background; skipped when SMTP is not configured
 
     return new_user
 
