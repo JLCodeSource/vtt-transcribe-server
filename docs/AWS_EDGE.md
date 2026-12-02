@@ -3,7 +3,7 @@
 "Edge" is the latest `main` of all three vtt repos, running on the AWS test box. **Test data only; not production.**
 A push to `main` in `vtt-transcribe` (core, built into the server image) or `vtt-transcribe-server`
 publishes a new `edge` image, and the box picks it up within about 10 minutes (build 2-3 min, plus a poll every 5 min),
-with no manual step.
+with no manual step. Diagrams of the whole setup: [ARCHITECTURE.md](ARCHITECTURE.md).
 
 **The web app is not on the box.** `vtt-transcribe-web` is a standalone static app served by GitHub Pages from its `main`:
 <https://jlcodesource.github.io/vtt-transcribe-web/>.
