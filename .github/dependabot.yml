@@ -1,17 +1,19 @@
-# Low-noise dependency updates: weekly, grouped so one PR covers each ecosystem, and a small cap on open PRs.
-# Security fixes arrive immediately regardless of this schedule (Dependabot security updates are enabled in repo settings).
+# Maintenance mode (bead vtt-maintenance-mode): one grouped PR per ecosystem per month, minor and patch only.
+# Major versions are not proposed (do them deliberately); security updates still arrive immediately regardless of
+# this schedule (Dependabot security updates are enabled in repo settings).
 version: 2
 updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 3
+      interval: "monthly"
+    open-pull-requests-limit: 1
     groups:
       python-minor-and-patch:
         update-types: ["minor", "patch"]
     ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
       # passlib breaks with bcrypt 5 (pyproject pins bcrypt<5 on purpose); revisit when passlib is replaced
       - dependency-name: "bcrypt"
         update-types: ["version-update:semver-major"]
@@ -21,15 +23,14 @@ updates:
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 3
+      interval: "monthly"
+    open-pull-requests-limit: 1
     groups:
       frontend-minor-and-patch:
         update-types: ["minor", "patch"]
     ignore:
-      # svelte-check and typescript-eslint do not run on TypeScript 7 yet
-      - dependency-name: "typescript"
+      # no majors by bot (e.g. svelte-check and typescript-eslint do not run on TypeScript 7 yet)
+      - dependency-name: "*"
         update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps(frontend)"
@@ -38,7 +39,7 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 1
     groups:
       actions:
         patterns: ["*"]
@@ -49,7 +50,7 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
-    open-pull-requests-limit: 2
+    open-pull-requests-limit: 1
     ignore:
       # the image stays on Python 3.12 (onnxruntime and other dependencies have no wheels for newer interpreters yet)
       - dependency-name: "python"
