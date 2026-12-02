@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, write_executable
 
 SCRIPT = AWS_TEST_DIR / "backup-prod.sh"
 ACCOUNT = "111111111111"  # a made-up account id: the script reads the real one from STS at run time
@@ -35,14 +35,12 @@ class Box:
     def __init__(self, root: Path) -> None:
         self.dir = root / "stack"
         self.dir.mkdir()
-        (self.dir / "backup-prod.sh").write_text(SCRIPT.read_text())
-        (self.dir / "backup-prod.sh").chmod(0o755)
+        write_executable(self.dir / "backup-prod.sh", SCRIPT.read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.3.0-local\n")
         self.bin = root / "bin"
         self.bin.mkdir()
-        (self.bin / "docker").write_text(STUB_DOCKER)
-        (self.bin / "docker").chmod(0o755)
+        write_executable(self.bin / "docker", STUB_DOCKER)
         self.log = root / "docker.log"
         self.log.write_text("")
 
