@@ -11,6 +11,26 @@ def file_name(job: dict[str, Any]) -> str:
     return Path(job["audio_path"]).name
 
 
+class LocalMediaStore:
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def job_dir(self, job_id: str) -> Path:
+        return self.root / job_id
+
+    def commit(self, job: dict[str, Any]) -> None:
+        pass
+
+    def local_path(self, job: dict[str, Any]) -> Path:
+        return Path(job["audio_path"])
+
+    def delete_job(self, job_id: str, user_id: int | None) -> None:
+        pass
+
+    def delete_user(self, user_id: int, job_ids: list[str]) -> None:
+        pass
+
+
 class S3MediaStore:
     def __init__(self, bucket: str, cache: Path, *, region: str | None = None, endpoint_url: str | None = None) -> None:
         self.bucket = bucket
@@ -32,3 +52,9 @@ class S3MediaStore:
             path.parent.mkdir(parents=True, exist_ok=True)
             self.client.download_file(self.bucket, self.key(job), str(path))
         return path
+
+    def delete_job(self, job_id: str, user_id: int | None) -> None:
+        pass
+
+    def delete_user(self, user_id: int, job_ids: list[str]) -> None:
+        pass
