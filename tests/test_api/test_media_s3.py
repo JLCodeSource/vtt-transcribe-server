@@ -18,7 +18,7 @@ from tests import TEST_SECRET_KEY
 from tests.conftest import MEDIA_BUCKET as BUCKET
 from tests.conftest import OpenDb
 from tests.test_api.test_queue import PASSWORD, login, submit
-from vtt_server import jobqueue, media
+from vtt_server import jobqueue, media, retention
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
@@ -103,3 +103,29 @@ def test_the_worker_refetches_a_lost_cache_and_drops_it_when_done(client: TestCl
     assert tx.jobs[job_id]["status"] == "completed", tx.jobs[job_id].get("error")
     assert heard == [b"audio"]
     assert not cache.exists()  # nothing of the user's is left on the box once the job is done
+
+
+def test_deleting_a_job_deletes_its_audio_from_s3(client: TestClient, s3: Any) -> None:
+    alice = login(client, "alice")
+    gone = submit(client, alice)["job_id"]
+    kept = submit(client, alice)["job_id"]
+    assert client.delete(f"/api/jobs/{gone}", headers=alice).status_code == 204
+    assert [k.split("/")[3] for k in objects(s3)] == [kept]
+
+
+def test_retention_expiry_deletes_the_audio_from_s3(client: TestClient, s3: Any) -> None:
+    job_id = submit(client, login(client, "alice"), retention_mode="delete")["job_id"]
+    job = tx.jobs[job_id]
+    job.update(status="completed", completed_at="2026-01-01T00:00:00+00:00")
+    retention.apply_expiry(job)
+    assert asyncio.run(tx.sweep_expired()) == [job_id]
+    assert objects(s3) == {}
+
+
+def test_account_deletion_deletes_everything_under_the_users_prefix(client: TestClient, s3: Any) -> None:
+    job_id = submit(client, login(client, "alice"))["job_id"]
+    owner = tx.jobs[job_id]["user_id"]
+    leftover = f"users/{owner}/jobs/crashed-before-its-row/input.mp3"  # in the bucket, unknown to the server
+    s3.put_object(Bucket=BUCKET, Key=leftover, Body=b"x")
+    tx.purge_user_jobs(owner)
+    assert objects(s3) == {}
