@@ -228,6 +228,9 @@ async def get_or_create_oauth_user(
         await db.refresh(existing)
         return existing
 
+    if not identity.email_trusted:
+        logger.warning("Refused a new OAuth account via %s: the provider did not verify the email", provider)
+        return None
     user = User(
         email=normalize_email(identity.email),
         # Random password for OAuth users (they can ONLY log in via OAuth)
@@ -252,6 +255,10 @@ ERROR_MESSAGES = {
     ),
     "invalid_provider": ("Invalid authentication provider. Please use one of the supported providers."),
     "account_disabled": "This account has been deactivated. Please contact an administrator.",
+    "email_unverified": (
+        "Your sign-in provider did not confirm your email address, so we can't create an account from it. "
+        "Please sign up with your email and a password instead."
+    ),
     "account_mismatch": (
         "This email is already registered with a different login method. Please use your original login method."
     ),
@@ -293,8 +300,13 @@ async def oauth_callback(
     user = await get_or_create_oauth_user(db, identity, provider)
 
     if not user:
-        # No account for this subject, and the email is missing or belongs to someone else
-        error = "account_mismatch" if identity.email else "no_email"
+        # No account for this subject, and the email is missing, unverified, or belongs to someone else
+        if not identity.email:
+            error = "no_email"
+        elif not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
+            error = "email_unverified"
+        else:
+            error = "account_mismatch"
         return RedirectResponse(url=f"{FRONTEND_URL}#error={error}")
 
     if not user.is_active:
