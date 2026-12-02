@@ -45,6 +45,10 @@ verdict secrets "$leaked" "secret value found in an image:" "no .env secret appe
 state=$(systemctl is-active vtt-edge-update.timer)
 verdict timer "$([ "$state" = active ] || echo "vtt-edge-update.timer is $state")" "update timer not active: " "update timer active"
 
+# The nightly production backup runs from its own timer: it must be on.
+state=$(systemctl is-active vtt-edge-backup.timer)
+verdict backup-timer "$([ "$state" = active ] || echo "vtt-edge-backup.timer is $state")" "backup timer not active: " "backup timer active"
+
 # IMDSv2 only: a plain (token-less) metadata request must be refused.
 code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/meta-data/)
 verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"

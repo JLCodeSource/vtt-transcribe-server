@@ -19,3 +19,9 @@ HARDENING_FILES = (
 
 # 82 bytes: HS512 wants a key of at least 64 bytes (RFC 7518 section 3.2), or PyJWT warns
 TEST_SECRET_KEY = "test-secret-key-for-jwt-signing-only-padded-to-at-least-sixty-four-bytes-for-hs512"
+
+
+def write_executable(path: Path, text: str) -> None:
+    """Write a script (or a stub binary) and make it executable: the pattern every shell-script test fixture repeats."""
+    path.write_text(text)
+    path.chmod(0o755)

@@ -20,12 +20,14 @@ Everything is in `deploy/aws-test/`:
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
 | `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, then run `update-prod.sh`. |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
+| `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
+| `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `memory-budget.yml` | The 2 GB memory budget: a cap per container, the measured peak and the swap it assumes (see "What fits in 2 GB"). Not copied to the box; `tests/test_memory_budget.py` keeps it in step with `compose.yml`. |
-| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
+| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, and in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
 it is limited to our own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
@@ -293,7 +295,7 @@ and a pinned **release** image, not `edge`. `https://vtt-transcribe.co.uk` goes 
 redirects there. Edge and its data are untouched.
 
 - **PostgreSQL, not SQLite.** The server supports it (asyncpg is a dependency, and the main `docker-compose.yml` runs the
-  same URL), it keeps the data off the application volume, and it is what the backup bead (`vtt-o7j`) dumps. It sits on the
+  same URL), it keeps the data off the application volume, and it is what the nightly backup dumps. It sits on the
   stack's default network, publishes no port, and is capped at 192m (`memory-budget.yml`).
 - **Image:** `ghcr.io/jlcodesource/vtt-transcribe-server:<version>-local` (the `-local` variant carries the transcription
   model; model `base`, server capped at 1100m). The tag is `VTT_SERVER_TAG` in `prod-release.env`, the only place it is written.
@@ -336,11 +338,69 @@ line is the review and the audit trail. A release tag is not strictly immutable 
 (`@sha256:...` is accepted by the audit but not by the updater).
 
 **Data and upgrades.** A release that migrates the database changes it forward; a rollback of the image does **not** roll
-the data back. Until backups with a tested restore exist (`vtt-o7j`), treat an upgrade that includes a schema change as
-one-way, and take a dump first: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env exec db pg_dump -U vtt vtt > backup.sql`.
+the data back. Take a backup first when an upgrade includes a schema change (`sudo systemctl start vtt-edge-backup.service`, see
+"Backups and restore"); the data rolls back only by restoring one.
 
 **Stop production** without touching edge: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env down`
 (add `-v` to delete its data). The poller starts it again within 5 minutes: to keep it down, also empty `PROD_SMTP_HOST`.
+
+## Backups and restore
+
+Production only (edge is test data). Three layers, all set up by `deploy/aws-test/tofu/backups.tf` and `backup-prod.sh`:
+
+| What | Where | Kept |
+| --- | --- | --- |
+| `pg_dump -Fc` of the `vtt` database, a tar of the production `data`, `jobs` and `uploads` volumes (not `models`: a download), per-table row counts, checksums | S3 bucket `vtt-backups-<your AWS account id>`, under `prod/<UTC timestamp>/` | **30 days** (lifecycle rule), matching the privacy notice in the README |
+| EBS snapshot of the whole root volume (a safety net: both stacks, the OS, certificates) | DLM policy, daily 03:00 UTC | **7 days** |
+
+- **Bucket:** private, versioned, SSE-S3, all public access blocked, TLS-only policy, ACLs off, `prevent_destroy`. The 30-day rule expires
+  current objects, then removes the noncurrent versions and delete markers a day later, so a backup is gone about 32 days
+  after it was written. A deleted job or account therefore leaves the backups within about 32 days (and the snapshots within 7).
+- **Who writes:** the box's instance role `vtt-box` may put, list and get objects in that bucket and nothing else, so a compromised
+  box cannot delete backups. Other AWS work from the box adds its own policy to this role. The AWS CLI is the pinned
+  `amazon/aws-cli` image, run as your user on the host network (IMDSv2 allows one network hop, so the container shares the host's
+  to reach the role's credentials). No long-lived keys exist anywhere.
+- **Schedule:** `vtt-edge-backup.timer` runs `backup-prod.sh` at 03:30 UTC (with up to 10 minutes of jitter; `Persistent` catches up a
+  missed run). It prints `SKIP backup: production is not running` and exits 0 while production has not started. A backup is
+  complete once `SHA256SUMS` is in its prefix (uploaded last).
+- **Marker for monitoring:** `~/vtt-edge/backup-state/last-success` holds `<UTC time> <prefix>` and is rewritten by every success.
+  A failure exits 1 (the unit shows `failed` in `journalctl -u vtt-edge-backup.service`), writes `backup-state/last-failure`
+  (`<UTC time> <step that failed>`) and leaves `last-success` alone. Alert when `last-failure` exists or `last-success` is
+  older than about 26 hours.
+- **Cost (London, 2026):** S3 storage is cents a month for a database this size (30 days of nightly copies); requests are
+  negligible. EBS snapshots are incremental and billed for changed blocks at about $0.05 per GB-month: roughly $1 a month for a
+  30 GB volume that is part full. The DLM policy and IAM are free.
+
+### Turning it on (you run these)
+
+1. `cd deploy/aws-test/tofu && ./tofu.sh plan`, read it (new: bucket and its settings, the `vtt-box` and `vtt-dlm` roles, the
+   instance profile, the snapshot policy and a tag on the root volume; changed in place: the instance gets the profile; nothing
+   is replaced), then `./tofu.sh apply`.
+2. `deploy/aws-test/deploy.sh <ip>` ships the scripts and enables the timer; `deploy/aws-test/audit.sh <ip>` shows `backup-timer`.
+3. Once production is running: `sudo systemctl start vtt-edge-backup.service`, then
+   `cat ~/vtt-edge/backup-state/last-success` and `docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp amazon/aws-cli:2.22.35 s3 ls s3://vtt-backups-<account id>/prod/ --recursive`.
+
+### Restore drill
+
+Run it after the first backup and then every few months, and before relying on a backup. On the box, from `~/vtt-edge`:
+
+```bash
+./restore-prod-backup.sh            # the latest complete backup; or ./restore-prod-backup.sh 20261202T030000Z
+```
+
+It lists the bucket, downloads the backup (the latest one that has `SHA256SUMS`), checks the checksums, starts a scratch
+PostgreSQL (`compose.restore.yml`, project `vtt-restore`, its own volume, no published port, about 100 MB of RAM), runs
+`pg_restore`, compares **every table's row count** with `tables.txt` taken from production at backup time (and requires
+`users`, `transcription_jobs` and `api_keys`), unpacks the files archive and checks it holds `data`, `jobs` and `uploads`,
+then removes the scratch stack and its downloads. It prints `RESTORE OK prod/<id>`, or `RESTORE FAILED while <step>` and
+exits 1. It never uses the `vtt-prod` project or its volumes. `KEEP=1 ./restore-prod-backup.sh` leaves the scratch database up to
+look at (`docker compose -p vtt-restore -f compose.restore.yml exec db psql -U vtt vtt`); the next run removes it. Disk: the
+downloads need as much space as the backup.
+
+**A real recovery** (production lost): `tofu apply` and `deploy.sh` rebuild the box, and `KEEP=1 ./restore-prod-backup.sh` leaves the
+verified `db.dump` and `files.tar.gz` in `restore-work/`; stop `vtt-prod`, restore the dump into `vtt-prod_pgdata`'s database with
+`pg_restore --clean --if-exists --no-owner -U vtt -d vtt`, unpack the archive into the `data`, `jobs` and `uploads` volumes as
+uid 1000, and start production. Rehearse the first half with the drill; the second half touches production, so do it by hand.
 
 ## Security audit
 
@@ -372,6 +432,7 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `prod-images` (box) | The images production would run: the server is `<version>-local` (or a digest), never `edge`, `latest` or the lean image; the database is the pinned `postgres:16.9-alpine`. |
 | `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
+| `backup-timer` (box) | `vtt-edge-backup.timer` is active. (That a backup actually succeeded is `backup-state/last-success`, below.) |
 | `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
 
 **What changed with HTTPS (`vtt-c7f`) and what closing 8000 changes (`vtt-edge-close-ports`):**

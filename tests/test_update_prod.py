@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, write_executable
 
 SCRIPT = AWS_TEST_DIR / "update-prod.sh"
 STUB_DOCKER = """#!/bin/sh
@@ -42,16 +42,13 @@ class Box:
     def __init__(self, root: Path) -> None:
         self.dir = root / "stack"
         self.dir.mkdir()
-        (self.dir / "update-prod.sh").write_text(SCRIPT.read_text())
-        (self.dir / "update-prod.sh").chmod(0o755)
+        write_executable(self.dir / "update-prod.sh", SCRIPT.read_text())
         (self.dir / ".env").write_text(ENV)
         (self.dir / "prod-release.env").write_text("VTT_SERVER_TAG=0.1.0-local\n")  # what deploy.sh ships
         self.bin = root / "bin"
         self.bin.mkdir()
-        (self.bin / "docker").write_text(STUB_DOCKER)
-        (self.bin / "docker").chmod(0o755)
-        (self.bin / "curl").write_text(STUB_CURL)
-        (self.bin / "curl").chmod(0o755)
+        write_executable(self.bin / "docker", STUB_DOCKER)
+        write_executable(self.bin / "curl", STUB_CURL)
         self.log = root / "docker.log"
         self.log.write_text("")
         self.remote = root / "remote.env"
