@@ -1,2 +1,71 @@
 #!/bin/sh
-exit 0
+# On-box monitor: publish four CloudWatch custom metrics (namespace VTT/Box) every 5 minutes (vtt-monitor.timer).
+# The alarms on them live in tofu/monitoring.tf and email the SNS topic there.
+#   DiskUsedPercent  root filesystem use, in percent
+#   BackupAgeHours   hours since the backup's last-success marker was touched (9999 if it does not exist)
+#   UpdateFailed     1 while vtt-edge-update.service is in the failed state, else 0
+#   Heartbeat        always 1: if it stops arriving, the box or this timer is dead
+# `monitor.sh --fire disk|backup|update` publishes one breaching value so the alarm can be seen to fire (the next
+# regular run puts the real value back and the alarm clears). See "Monitoring and alerts" in docs/AWS_EDGE.md.
+# The AWS CLI runs from a pinned image on the host network (IMDSv2 allows one hop, so a bridged container could not read
+# the instance role). The only permission it needs is cloudwatch:PutMetricData (tofu/monitoring.tf).
+# VTT_AWS, VTT_DF, VTT_SYSTEMCTL and VTT_BACKUP_MARKER replace the real commands in the tests.
+set -eu
+
+REGION="eu-west-2"
+NAMESPACE="VTT/Box"
+AWS_CLI_IMAGE="amazon/aws-cli:2.22.0"
+UPDATE_UNIT="vtt-edge-update.service"
+BACKUP_MARKER="${VTT_BACKUP_MARKER:-/var/lib/vtt-backup/last-success}"
+MISSING_BACKUP_HOURS=9999
+
+aws_cli() {
+  if [ -n "${VTT_AWS:-}" ]; then
+    "$VTT_AWS" "$@"
+  else
+    docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp "$AWS_CLI_IMAGE" "$@"
+  fi
+}
+
+publish() { # publish <metric=value>...
+  set --  $(for kv in "$@"; do
+    name="${kv%%=*}"
+    echo "MetricName=$name,Value=${kv#*=}"
+  done)
+  aws_cli cloudwatch put-metric-data --region "$REGION" --namespace "$NAMESPACE" --metric-data "$@"
+}
+
+disk_used_percent() {
+  "${VTT_DF:-df}" --output=pcent / | tail -n 1 | tr -dc '0-9'
+}
+
+backup_age_hours() {
+  if [ ! -e "$BACKUP_MARKER" ]; then
+    echo "$MISSING_BACKUP_HOURS"
+    return
+  fi
+  awk -v now="$(date +%s)" -v then="$(stat -c %Y "$BACKUP_MARKER")" 'BEGIN { printf "%.2f", (now - then) / 3600 }'
+}
+
+update_failed() {
+  if [ "$("${VTT_SYSTEMCTL:-systemctl}" is-failed "$UPDATE_UNIT" || true)" = "failed" ]; then echo 1; else echo 0; fi
+}
+
+case "${1:-}" in
+  "")
+    publish "DiskUsedPercent=$(disk_used_percent)" "BackupAgeHours=$(backup_age_hours)" \
+      "UpdateFailed=$(update_failed)" "Heartbeat=1"
+    ;;
+  --fire)
+    case "${2:-}" in
+      disk) publish "DiskUsedPercent=100" ;;
+      backup) publish "BackupAgeHours=$MISSING_BACKUP_HOURS" ;;
+      update) publish "UpdateFailed=1" ;;
+      *) echo "usage: monitor.sh [--fire disk|backup|update]" >&2; exit 2 ;;
+    esac
+    ;;
+  *)
+    echo "usage: monitor.sh [--fire disk|backup|update]" >&2
+    exit 2
+    ;;
+esac
