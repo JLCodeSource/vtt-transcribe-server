@@ -60,6 +60,8 @@ services:
     restart: unless-stopped
     environment:
       ACME_EMAIL: ${ACME_EMAIL:?set ACME_EMAIL in .env (make-env.sh does)}
+      # The maintenance switch (Caddyfile): "on" answers 503 everywhere but /health. A change recreates this container.
+      VTT_MAINTENANCE: ${VTT_MAINTENANCE:-off}
     ports:
       - "80:80"
       - "443:443"
