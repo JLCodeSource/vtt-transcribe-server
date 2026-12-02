@@ -30,6 +30,9 @@ class LocalMediaStore:
     def delete_job(self, job: dict[str, Any]) -> None:
         shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
 
+    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:  # type: ignore[empty-body]
+        ...
+
     def delete_user(self, user_id: int) -> None:
         """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
 
@@ -76,3 +79,6 @@ class S3MediaStore:
 
     def delete_user(self, user_id: int) -> None:
         self._delete_keys(self._keys(f"users/{user_id}/"))
+
+    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:  # type: ignore[empty-body]
+        ...

@@ -103,3 +103,15 @@ def test_local_store_keeps_files_in_the_job_folder_and_deletes_them(local_store:
     assert local_store.local_path(job).read_bytes() == b"RIFF-audio"
     local_store.delete_job({"job_id": "j1", "user_id": None})
     assert not local_store.job_dir("j1").exists()
+
+
+@pytest.mark.parametrize("store_name", ["local_store", "s3_store"])
+def test_bytes_of_counts_what_is_stored_for_the_given_jobs(store_name: str, request: pytest.FixtureRequest) -> None:
+    """What the 1 GB upload buffer will count: the bytes really stored, the same answer from either store."""
+    store = request.getfixturevalue(store_name)
+    mine = [upload(store, "a", user_id=7, payload=b"x" * 1000), upload(store, "b", user_id=7, payload=b"y" * 234)]
+    upload(store, "theirs", user_id=8, payload=b"z" * 5000)
+    if store_name == "s3_store":
+        shutil.rmtree(store.cache)  # S3 counts the bucket, not whatever happens to be cached
+    assert store.bytes_of(mine) == 1234
+    assert store.bytes_of([]) == 0
