@@ -55,9 +55,18 @@ def test_the_box_role_can_put_list_and_get_but_never_delete() -> None:
 
 
 def test_the_role_is_assumed_by_ec2_and_attached_to_the_box() -> None:
+    """`tofu validate` rejects aws_iam_instance_profile_association (no such resource): the profile goes on the instance."""
     assert "ec2.amazonaws.com" in block("aws_iam_role", "box")
-    assert "aws_iam_instance_profile.box.name" in block("aws_iam_instance_profile_association", "box")
-    assert "aws_instance.vtt.id" in block("aws_iam_instance_profile_association", "box")
+    assert "aws_iam_instance_profile_association" not in BACKUPS
+    assert "iam_instance_profile = aws_iam_instance_profile.box.name" in (TOFU_DIR / "main.tf").read_text()
+
+
+def test_the_snapshot_policy_description_uses_only_characters_dlm_accepts() -> None:
+    """DLM refuses a description with punctuation such as a colon or comma (`tofu validate` fails on it)."""
+    description = re.search(r'description\s*=\s*"([^"]*)"', block("aws_dlm_lifecycle_policy", "ebs"))
+
+    assert description
+    assert re.fullmatch(r"[0-9A-Za-z _\-]+", description.group(1))
 
 
 def test_ebs_snapshots_run_daily_and_keep_seven() -> None:
