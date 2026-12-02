@@ -89,46 +89,25 @@
       if (oauthError) {
         // Display user-friendly error message
         loginError = oauthErrorMessages[oauthError] || `OAuth login failed: ${oauthError}`;
-        // Clean URL fragment
-        window.history.replaceState({}, document.title, window.location.pathname);
+        clearUrlFragment();
         return;
       }
 
       if (tokenFromUrl && emailFromUrl) {
-        // Validate token before storing by making an API call
+        clearUrlFragment(); // the token must not linger in the address bar or the history
         try {
+          // Validate the token before storing it
           const response = await fetch('/auth/me', {
             headers: {
               Authorization: `Bearer ${tokenFromUrl}`,
             },
           });
-
-          if (!response.ok) {
-            loginError = 'OAuth login failed: invalid or expired token';
-            // Clean URL fragment
-            window.history.replaceState({}, document.title, window.location.pathname);
-            return;
-          }
-
-          // OAuth login successful - token verified
-          accessToken = tokenFromUrl;
-          userEmail = emailFromUrl;
-          isAuthenticated = true;
-
-          // Store credentials
-          localStorage.setItem('access_token', tokenFromUrl);
-          localStorage.setItem('email', emailFromUrl);
-          localStorage.removeItem('username');
-
-          // Clean URL fragment
-          window.history.replaceState({}, document.title, window.location.pathname);
-          return;
+          if (response.ok) startSession(tokenFromUrl, emailFromUrl);
+          else loginError = 'OAuth login failed: invalid or expired token';
         } catch {
           loginError = 'OAuth login failed: unable to verify token';
-          // Clean URL fragment
-          window.history.replaceState({}, document.title, window.location.pathname);
-          return;
         }
+        return;
       }
 
       // Check for stored credentials
@@ -188,6 +167,19 @@
     mustChangePassword = false;
   }
 
+  function clearUrlFragment() {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  // Signed in (password, sign-up or OAuth): keep the token and the email for the next visit.
+  function startSession(token: string, email: string) {
+    adoptToken(token);
+    userEmail = email;
+    isAuthenticated = true;
+    localStorage.setItem('email', email);
+    localStorage.removeItem('username'); // left by versions before 0.4
+  }
+
   // A password change ends every older session; the server returns a new token for this one.
   function adoptToken(token: string) {
     accessToken = token;
@@ -222,13 +214,10 @@
     loginError = '';
 
     try {
-      const token = await loginWithPassword(event.detail.email, event.detail.password);
-      adoptToken(token);
-      userEmail = event.detail.email;
-      isAuthenticated = true;
-
-      // Persist to localStorage
-      localStorage.setItem('email', event.detail.email);
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      );
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
@@ -257,13 +246,10 @@
         throw new Error(error.detail || 'Registration failed');
       }
 
-      const token = await loginWithPassword(event.detail.email, event.detail.password);
-
-      adoptToken(token);
-      userEmail = event.detail.email;
-      isAuthenticated = true;
-
-      localStorage.setItem('email', event.detail.email);
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      );
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
