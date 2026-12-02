@@ -39,12 +39,14 @@ The box's address is `tofu output public_ip` (an Elastic IP, so it survives rest
 | --- | --- | --- |
 | Server (API + UI), HTTPS | `https://edge.vtt-transcribe.co.uk` | Once DNS and certificates are in (below). |
 | Production hostname | `https://vtt-transcribe.co.uk` | The production stack (see "Production"); 502 until it is configured and running. `www` redirects to it. |
-| Server (API + UI), direct | `http://<ip>:8000` | `GET /health` reports `version`, `core_version` and `build.server_sha` / `build.core_sha`. |
+| Server health | `https://edge.vtt-transcribe.co.uk/health` | `GET /health` reports `version`, `core_version` and `build.server_sha` / `build.core_sha`. |
+| Server, debug | `http://localhost:8000` through an ssh tunnel | See "Debugging through an ssh tunnel". |
 | Mailpit (every email the server sends) | `http://127.0.0.1:8025` **on the box** | Loopback only: `ssh -L 8025:127.0.0.1:8025 ubuntu@<ip>`, then open `http://localhost:8025`. |
 
-Port 8000 is only reachable from where the AWS security group lets them in (see the allow-list below). It is a
-temporary back door: once HTTPS works it closes (bead `vtt-edge-close-ports`). Ports 80 and 443 belong to Caddy, which
-fronts both edge and, later, production.
+Edge is reachable only through Caddy. Ports 80 and 443 belong to Caddy, which fronts both edge and production.
+Port 8000 (and 8080) is not open in the AWS security group, and the server's port is published on the box's loopback
+only (`127.0.0.1:8000`), so it is not reachable from the internet at all. Caddy reaches the server on the compose
+network. `EDGE_BIND` no longer exists: nothing in `.env` can widen the binding.
 
 ## DNS and certificates
 
@@ -71,7 +73,7 @@ config or the state. Don't print or copy that file.
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
-4. Run `audit.sh` (it now expects 80 and 443 to listen).
+4. Run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH).
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
    Caddy's certificates are real, so Full (strict) works. Set `proxied = true` in `main.tf` and apply. Beware that
    the server then sees Cloudflare's addresses, not the visitor's, unless Caddy is told to trust Cloudflare's ranges
@@ -81,8 +83,26 @@ config or the state. Don't print or copy that file.
 Certificates and their private keys live in the `caddy_data` volume (`vtt-edge_caddy_data`), which survives redeploys.
 Don't delete it: Let's Encrypt rate-limits new orders.
 
-**Follow-up: `vtt-edge-close-ports`.** Once step 3 passes, port 8000 can close: remove its security-group rule, set
-`EDGE_BIND=127.0.0.1` in the box's `.env`, and tighten the audit (see "What changed with HTTPS" under "Security audit").
+## Debugging through an ssh tunnel
+
+The server's port is bound to the box's loopback only, so reach it from your laptop with a tunnel (SSH is open to
+`ssh_cidr`):
+
+```bash
+ssh -L 8000:127.0.0.1:8000 ubuntu@<ip>      # then open http://localhost:8000
+ssh -L 8025:127.0.0.1:8025 ubuntu@<ip>      # Mailpit, http://localhost:8025
+```
+
+Requests through the tunnel reach the server directly, not through Caddy: they are seen at the Docker gateway's address,
+not yours, and carry no `X-Forwarded-*` headers. That is right for debugging and wrong for anything about rate limits or
+client addresses: test those through `https://edge.vtt-transcribe.co.uk`.
+
+**Closing the old port (done by `vtt-edge-close-ports`).** Two steps, in this order, and the user approves each:
+
+1. `./tofu.sh apply` from the folder holding the state: removes the security-group rule for 8000 (read the plan first:
+   it must be one in-place change to `aws_security_group.vtt`, one ingress rule fewer, and nothing replaced).
+2. `deploy/aws-test/deploy.sh <ip>`: copies the new `compose.yml`, which recreates the server with the loopback-only
+   binding. Then run `audit.sh <ip>`.
 
 ## First deploy / refresh
 
@@ -92,7 +112,7 @@ deploy/aws-test/deploy.sh <ip> [path-to-ssh-key]
 
 The argument is only where to ssh to (an address is fine). The links the server puts in emails use the public hostname
 instead: `PUBLIC_HOST` (default `edge.vtt-transcribe.co.uk`), so `.env` gets `https://edge.vtt-transcribe.co.uk` with no port
-and no address. The values are rewritten on every run, so an older box that still has `http://<ip>:8000` is fixed by
+and no address. The values are rewritten on every run, so an older box that still has an `http://<ip>:8000` link is fixed by
 the next deploy. Before DNS and the certificate work (see "DNS and certificates"), links point at a name that does not
 answer yet: do the DNS step first.
 
@@ -101,7 +121,7 @@ The deploy takes no IP address: the AWS security group (`ssh_cidr` in the OpenTo
 Run it again whenever the config in this folder changes (it copies the files and restarts only what differs). To check:
 
 ```bash
-curl -s http://<ip>:8000/health
+curl -s https://edge.vtt-transcribe.co.uk/health
 ssh ubuntu@<ip> 'cd vtt-edge && docker compose ps && journalctl -u vtt-edge-update.service -n 20 --no-pager'
 ```
 
@@ -125,8 +145,8 @@ To go back to following `edge`, delete those lines and run `./update.sh`. Data l
 
 Per-address rate limits key on the client address, so the server must believe `X-Forwarded-For` only from the reverse
 proxy. `compose.yml` puts `server` and `caddy` on the `edge` network (`172.31.40.0/24`), fixes Caddy at `172.31.40.10`
-and sets the server's `FORWARDED_ALLOW_IPS` to exactly that address (never `*`). Clients that reach `:8000` directly are
-seen at their own address, and a forged header from them is ignored. Caddy's `reverse_proxy` discards an incoming
+and sets the server's `FORWARDED_ALLOW_IPS` to exactly that address (never `*`). A client on the loopback debug port (an ssh
+tunnel) is seen at its own address, and a forged header from it is ignored. Caddy's `reverse_proxy` discards an incoming
 `X-Forwarded-For` from an untrusted client and sets it to the client's address (it only keeps one from `trusted_proxies`,
 which we leave unset (never add it to the `Caddyfile`). Tests:
 `tests/test_edge_compose.py` (the config) and `tests/test_api/test_proxy_address.py` (two clients, separate budgets; a
@@ -141,10 +161,9 @@ compose publishes only the intended ones (everything else, like Mailpit's UI, bi
 - **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). It has no default and
   `0.0.0.0/0` is refused. If your IP changes, edit the value and run `./tofu.sh apply`.
 - **80 and 443** are open to the world: Caddy listens on them (HTTP redirects to HTTPS; certificates are ordered over 80/443).
-- **8000** (edge server) must be allowed from the same CIDR, or reached through an ssh tunnel
-  (`ssh -L 8000:localhost:8000 ubuntu@<ip>`).
-- **8000 is temporary.** It stays open until HTTPS is confirmed to work, then this rule is removed (bead
-  `vtt-edge-close-ports`).
+- **8000 and 8080 are closed.** The edge server is reached only through Caddy; for debugging use an ssh tunnel
+  (see "Debugging through an ssh tunnel"). A rule for either port in `tofu/main.tf` is refused by
+  `tests/test_tofu_hardening.py`, and an open or widely-bound 8000 fails the audit.
 - Anything that changes the group, or the instance, is a `tofu apply`: read the plan first.
 - **Why the instance has `ignore_changes = [ami, user_data]`:** the Ubuntu AMI is looked up as "latest", so whenever
   Canonical publishes a new image `tofu plan` wants to *replace* the running box, which would destroy its data. The
@@ -260,7 +279,7 @@ re-runs there). It is idempotent and the only way these are set (never by hand).
 | What | How |
 | --- | --- |
 | SSH | The `sshd-hardening.conf` drop-in: key-only logins, no root login. Validated with `sshd -t` before sshd is reloaded, and removed again if sshd rejects it. |
-| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy, `vtt-c7f`). No address and no 8000 rule: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates 8000. |
+| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy, `vtt-c7f`). No address and no rule for any other port: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates them. |
 | Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
 | Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
 | Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
@@ -330,13 +349,14 @@ deploy/aws-test/audit.sh <ip> [path-to-ssh-key]
 ```
 
 Read-only; prints `PASS`/`FAIL` per check and exits 1 if any fails. Run it from your allow-listed address (then the
-port scan sees 22 and 8000 as well as 80/443) and re-run it after every `deploy.sh`, `tofu apply` or change of
+port scan sees 22 as well as 80/443) and re-run it after every `deploy.sh`, `tofu apply` or change of
 the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py`.
 
 | Check | Passes when |
 | --- | --- |
-| `ports` (laptop) | Of ports 1-1024 and a list of common service ports, only 22, 80, 443 and 8000 answer. Mailpit (8025, 1025) and Docker (2375) must not. |
-| `banner` (laptop) | The page at `:8000` says "test data". |
+| `ports` (laptop) | Of ports 1-1024 and a list of common service ports, only 22, 80 and 443 answer (8000 and 8080 must not). Mailpit (8025, 1025) and Docker (2375) must not. |
+| `banner` (laptop) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data". The banner is in the server UI's initial HTML. |
+| `http-redirect` (laptop) | Plain `http://edge.vtt-transcribe.co.uk/` answers 301/308 to an `https://` location and serves no content. |
 | `repo-secrets` (laptop) | `deploy/aws-test/.env` is git-ignored and no tracked file assigns a long `SECRET_KEY`/`SESSION_SECRET`/`ENCRYPTION_KEY`. |
 | `ssh` (box) | `sshd -T` shows password and keyboard-interactive logins off, root login off, public keys on. |
 | `listeners` (box) | Beyond loopback, only the documented ports listen, so Mailpit's UI is on `127.0.0.1` only; and 80 and 443 **do** listen (a stopped Caddy fails). |
@@ -344,7 +364,7 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `images` (box) | Every image the stack runs, and any `SERVER_IMAGE` pin in `.env`, is `ghcr.io/jlcodesource/*` or the pinned Mailpit or Caddy. The poller (`update.sh`) pulls `server` only. |
 | `modes` (box) | `.env`, `.release.env` and `authorized_keys` are 600, `~/.ssh` is 700, every certificate private key (`*.key`) in the `caddy_data` volume is 600, nothing in the stack, the `Caddyfile` or that volume is world-writable. |
 | `secrets` (box) | No `.env` secret value (edge's or `PROD_*`) appears in a running image's config or history. |
-| `ufw` (box) | `ufw` is active, denies incoming by default, SSH (22) is rate limited, and only 22, 80 and 443 have rules (`AUDIT_UFW_PORTS`; none for 8000). |
+| `ufw` (box) | `ufw` is active, denies incoming by default, SSH (22) is rate limited, and only 22, 80 and 443 have rules (`AUDIT_UFW_PORTS`; none for 8000: Docker bypasses ufw, so the security group and the `listeners` check are what close it). |
 | `updates` (box) | `unattended-upgrades` is installed, the daily list refresh and upgrade are on, and `apt-daily-upgrade.timer` is active. |
 | `fail2ban` (box) | `fail2ban` is running the `sshd` jail. |
 | `swap` (box) | At least 2 GB of swap is active. |
@@ -358,10 +378,10 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 
 - Caddy listens on 80/443: the audit now requires both to be listening, and `images` allows the pinned Caddy image
   (`AUDIT_PINNED_IMAGES`, kept in step with `compose.yml` by a test). The `caddy_data` volume joins `modes`.
-- Still to do with `vtt-edge-close-ports`: once the `8000` rule is gone from the security group (and
-  `EDGE_BIND=127.0.0.1`), set `AUDIT_ALLOWED_PORTS="22 80 443"` (or drop 8000 from the default in `audit-lib.sh`) so a
-  reopened 8000 fails the audit; point `banner` and the other web probes at `https://edge.vtt-transcribe.co.uk/`, and
-  check that port 80 only redirects to HTTPS.
+- `vtt-edge-close-ports` closed 8000: the default `AUDIT_ALLOWED_PORTS` is `22 80 443` (also the ufw list), so an open
+  port 8000 fails `ports` and a listener on 8000 beyond loopback fails `listeners`. The server's loopback-only
+  `127.0.0.1:8000` is ignored by `listeners` on purpose. `banner` reads the public page and `http-redirect` checks that
+  port 80 only redirects.
 - Production (`vtt-prod-stack`) is covered too: see "Production" below for `prod-images` and `prod-smtp`.
 
 ## What fits in 2 GB

@@ -1,5 +1,6 @@
 """deploy/aws-test/audit-box.sh wires every hardening check of audit-lib.sh to the probe that feeds it on the box."""
 
+import re
 import subprocess
 
 import pytest
@@ -34,10 +35,16 @@ def test_the_deploy_scripts_parse_as_posix_sh(name: str) -> None:
     assert result.returncode == 0, result.stderr
 
 
-def test_the_ufw_check_gets_its_own_port_list_without_the_edge_port() -> None:
-    """ufw has no 8000 rule (Docker bypasses ufw; the security group gates it), so it must not share the exposure list."""
+def test_the_ufw_check_gets_its_own_port_list() -> None:
+    """The ufw check reads its own list, so a change to the exposure list cannot silently loosen the firewall check."""
     assert 'check_ufw "$AUDIT_UFW_PORTS"' in AUDIT_BOX
     assert ': "${AUDIT_UFW_PORTS:=22 80 443}"' in (AWS_TEST_DIR / "audit-lib.sh").read_text()
+
+
+@pytest.mark.parametrize("name", ["deploy.sh", "update.sh"])
+def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> None:
+    """Edge is reached through Caddy: a message offering http://<ip>:8000 sends the operator to a closed port."""
+    assert not re.search(r"http://[^\s\"]*:8000", (AWS_TEST_DIR / name).read_text())
 
 
 @pytest.mark.parametrize(

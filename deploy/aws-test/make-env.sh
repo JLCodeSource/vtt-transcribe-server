@@ -34,7 +34,8 @@ add SMTP_FROM noreply@vtt.test
 # in the repo; pass ACME_EMAIL=... when the file is first created, or edit .env, to use another.
 add ACME_EMAIL "${ACME_EMAIL:-admin@vtt-transcribe.co.uk}"
 # Links the server emails and builds. A hostname is served by Caddy over HTTPS (443, no port); a bare IPv4 address has
-# no certificate, so it keeps the direct http://<ip>:8000 address.
+# no certificate and port 8000 is closed to the world, so that URL only works through an ssh tunnel to the loopback
+# port: deploy.sh always passes the hostname, so this branch is for hand-run use.
 case "$HOST" in
   *[!0-9.]*) PUBLIC_URL="https://$HOST" ;;
   *) PUBLIC_URL="http://$HOST:8000" ;;

@@ -3,7 +3,7 @@
 #
 # Lives in its own compose project ("vtt-edge"), with its own volumes, so a pinned-release production stack can sit
 # beside it; both are reached through the one Caddy below, which owns 80/443.
-#   caddy   host :80/:443 HTTPS front    server   host :8000 API + UI (closes once HTTPS works: vtt-edge-close-ports)
+#   caddy   host :80/:443 HTTPS front    server   no public port: Caddy reaches it on the edge network (127.0.0.1:8000 for an ssh tunnel)
 #   mailpit 127.0.0.1:8025 (ssh tunnel only)
 #
 # Secrets come from ./.env, generated on the host by make-env.sh. Images update themselves: update.sh runs every
@@ -19,13 +19,13 @@ services:
       DATABASE_URL: sqlite+aiosqlite:////data/vtt.db
       VTT_LOCAL_MODEL: tiny # test data; production uses base (see docs/AWS_EDGE.md, "What fits in 2 GB")
       # Trust X-Forwarded-For from Caddy's fixed address only, never "*": a trusted address can name any client.
-      # Direct clients on :8000 are seen at their own address. Keep in step with caddy's address below.
+      # Clients on the loopback debug port are seen at their own address. Keep in step with caddy's address below.
       FORWARDED_ALLOW_IPS: 172.31.40.10
     networks:
       - default # reaches mailpit
       - edge
     ports:
-      - "${EDGE_BIND:-0.0.0.0}:8000:8000"
+      - "127.0.0.1:8000:8000" # loopback only, for an ssh tunnel (docs/AWS_EDGE.md); Caddy uses the edge network
     volumes:
       - data:/data
       - models:/app/models

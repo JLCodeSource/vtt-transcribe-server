@@ -2,9 +2,13 @@
 # Exposure audit for the AWS box. Run from your laptop; safe to re-run (read-only: it changes nothing).
 #   deploy/aws-test/audit.sh <box-ip-or-host> [ssh-key]
 # Prints PASS/FAIL per check and exits 1 if any failed. See docs/AWS_EDGE.md ("Security audit") for the check list.
-# Run it from an allow-listed address: the port scan then sees 22 and 8000 as well as 80/443. From elsewhere only
-# 80/443 should answer.
-# Overrides: AUDIT_ALLOWED_PORTS (default "22 80 443 8000"), AUDIT_UFW_PORTS (default "22 80 443"), AUDIT_PINNED_IMAGES, AUDIT_SCAN_PORTS (extra ports to probe).
+# Run it from an allow-listed address: the port scan then sees 22 as well as 80/443. From elsewhere only 80/443 should
+# answer. Edge is reachable only through Caddy: 8000 (and 8080) must be closed.
+# Overrides (environment variables):
+#   AUDIT_ALLOWED_PORTS  ports allowed to be open / listening beyond loopback (default "22 80 443")
+#   AUDIT_UFW_PORTS      ports ufw may have rules for (default "22 80 443")
+#   AUDIT_EDGE_URL       the page the banner check reads (default https://edge.vtt-transcribe.co.uk/)
+#   AUDIT_PINNED_IMAGES  third-party images allowed to run; AUDIT_SCAN_PORTS  extra ports to probe
 set -u
 HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
@@ -21,12 +25,10 @@ EXTRA="${AUDIT_SCAN_PORTS:-1025 2375 2376 3000 3306 5000 5432 6379 8000 8025 808
 { seq 1 1024; for p in $EXTRA; do echo "$p"; done; } |
   xargs -P 64 -I{} sh -c 'nc -z -w2 "$1" "$2" >/dev/null 2>&1 && echo "$2"' _ "$HOST" {} | sort -un | check_open_ports "$AUDIT_ALLOWED_PORTS" >>"$out"
 
-# The edge page must say it is test data. It is served by the server image; a failure here means the banner is missing.
-if curl -s -m10 "http://$HOST:8000/" | grep -qi 'test data'; then
-  echo "PASS banner: the edge page says it is test data" >>"$out"
-else
-  echo "FAIL banner: the edge page at :8000 does not say 'test data only' (needs a banner in the server UI)" >>"$out"
-fi
+# The edge page, through Caddy (8000 is closed), must say it is test data, and plain http must only redirect to https.
+EDGE_URL="${AUDIT_EDGE_URL:-https://edge.vtt-transcribe.co.uk/}"
+curl -sL -m10 "$EDGE_URL" | check_banner >>"$out"
+curl -sI -m10 "http://${EDGE_URL#https://}" | check_http_redirect >>"$out"
 
 # Secrets are never in the repo: .env is ignored and no tracked file assigns a long secret. Excluded: tests, docs,
 # .env.example (placeholders) and CI workflows (throwaway values for the test container, not the box's).
