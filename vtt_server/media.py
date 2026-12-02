@@ -24,10 +24,10 @@ class LocalMediaStore:
     def local_path(self, job: dict[str, Any]) -> Path:
         return Path(job["audio_path"])
 
-    def delete_job(self, job_id: str, user_id: int | None) -> None:
+    def delete_job(self, job: dict[str, Any]) -> None:
         pass
 
-    def delete_user(self, user_id: int, job_ids: list[str]) -> None:
+    def delete_user(self, user_id: int) -> None:
         pass
 
 
@@ -53,8 +53,8 @@ class S3MediaStore:
             self.client.download_file(self.bucket, self.key(job), str(path))
         return path
 
-    def delete_job(self, job_id: str, user_id: int | None) -> None:
+    def delete_job(self, job: dict[str, Any]) -> None:
         pass
 
-    def delete_user(self, user_id: int, job_ids: list[str]) -> None:
+    def delete_user(self, user_id: int) -> None:
         pass

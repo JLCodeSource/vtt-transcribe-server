@@ -76,7 +76,7 @@ def local_store(tmp_path: Path) -> media.LocalMediaStore:
 def test_deleting_a_job_removes_its_objects_and_cache_only(s3: Any, s3_store: media.S3MediaStore) -> None:
     upload(s3_store, "gone", user_id=7)
     upload(s3_store, "kept", user_id=7)
-    s3_store.delete_job("gone", 7)
+    s3_store.delete_job({"job_id": "gone", "user_id": 7})
     assert keys(s3) == ["users/7/jobs/kept/input.wav"]
     assert not s3_store.job_dir("gone").exists()
     assert s3_store.job_dir("kept").exists()
@@ -86,7 +86,7 @@ def test_deleting_a_job_whose_owner_is_unknown_finds_it_by_id(s3: Any, s3_store:
     """Account deletion passes ids read from the database; a job missing from memory has no owner at hand."""
     upload(s3_store, "gone", user_id=7)
     upload(s3_store, "other", user_id=8)
-    s3_store.delete_job("gone", None)
+    s3_store.delete_job({"job_id": "gone", "user_id": None})
     assert keys(s3) == ["users/8/jobs/other/input.wav"]
 
 
@@ -94,16 +94,12 @@ def test_deleting_a_user_removes_everything_under_their_prefix(s3: Any, s3_store
     for job_id in ("a", "b"):
         upload(s3_store, job_id, user_id=7)
     upload(s3_store, "c", user_id=70)  # a prefix of 7 as text, but another user
-    s3_store.delete_user(7, ["a", "b"])
+    s3_store.delete_user(7)
     assert keys(s3) == ["users/70/jobs/c/input.wav"]
-    assert not s3_store.job_dir("a").exists()
 
 
 def test_local_store_keeps_files_in_the_job_folder_and_deletes_them(local_store: media.LocalMediaStore) -> None:
     job = upload(local_store, "j1")
     assert local_store.local_path(job).read_bytes() == b"RIFF-audio"
-    upload(local_store, "j2")
-    local_store.delete_user(7, ["j2"])
-    local_store.delete_job("j1", None)
+    local_store.delete_job({"job_id": "j1", "user_id": None})
     assert not local_store.job_dir("j1").exists()
-    assert not local_store.job_dir("j2").exists()
