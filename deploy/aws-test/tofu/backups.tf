@@ -142,10 +142,13 @@ resource "aws_iam_instance_profile" "box" {
 # The profile is attached with iam_instance_profile on aws_instance.vtt in main.tf (an in-place change: no replacement).
 
 # Daily EBS snapshots of the root volume (the whole box: both stacks' Docker volumes). Incremental, 7 kept.
-resource "aws_ec2_tag" "root_volume_backup" {
-  resource_id = aws_instance.vtt.root_block_device[0].volume_id
-  key         = "vtt-backup"
-  value       = "daily"
+# The root volume's "vtt-backup" = "daily" tag is set on aws_instance.vtt's root_block_device (main.tf): a separate
+# aws_ec2_tag fought those tags, and every later plan would strip it. Forget that resource without deleting the tag.
+removed {
+  from = aws_ec2_tag.root_volume_backup
+  lifecycle {
+    destroy = false
+  }
 }
 
 resource "aws_iam_role" "dlm" {
