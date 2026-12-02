@@ -44,6 +44,20 @@ class LocalMediaStore:
     def delete_user(self, user_id: int) -> None:
         """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
 
+    def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:
+        """Delete job folders not in ``known`` last changed before ``cutoff`` (epoch seconds); other files are left."""
+        if not self.root.is_dir():
+            return []
+        removed = []
+        for entry in sorted(self.root.iterdir()):
+            if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed.append(entry.name)
+        return removed
+
+    def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:  # type: ignore[empty-body]
+        """Nothing to do: there is no cache, the job folders are the store."""
+
 
 def owner_prefix(user_id: Any) -> str:
     """Everything a user has in the bucket: ``users/<id>/`` (deleting an account deletes this prefix)."""

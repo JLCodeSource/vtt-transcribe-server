@@ -215,23 +215,12 @@ def _orphan_grace() -> timedelta:
     return timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))
 
 
-def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
-    root = media.data_root()
-    if not root.is_dir():
-        return []
-    removed = []
-    for entry in sorted(root.iterdir()):
-        if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
-            shutil.rmtree(entry, ignore_errors=True)
-            removed.append(entry.name)
-    return removed
-
-
 async def sweep_orphans(now: Any = None) -> list[str]:
-    """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
+    """Delete stored audio no job points at (a crash between saving the audio and the row), once older than the grace,
+    and trim the cache of jobs that are not queued or running (S3 mode). Returns the orphaned job ids.
 
-    A folder is an orphan only if it is in neither the database nor memory; if the database cannot be read, nothing
-    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    Audio is an orphan only if its job is in neither the database nor memory; if the database cannot be read, nothing
+    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps uploads still in progress safe.
     """
     now = now or retention.utcnow()
     cutoff = (now - _orphan_grace()).timestamp()
@@ -241,7 +230,11 @@ async def sweep_orphans(now: Any = None) -> list[str]:
         # Memory alone is not enough: after a boot with the database down it is empty while the audio is real.
         logger.warning("Orphan sweep skipped: the job store could not be read", exc_info=True)
         return []
-    return await asyncio.to_thread(_remove_orphans, cutoff, known)
+    media_store = media.current()
+    removed = await asyncio.to_thread(media_store.sweep_orphans, cutoff, known)
+    active = {job_id for job_id, job in jobs.items() if job.get("status") in {"pending", "processing"}}
+    await asyncio.to_thread(media_store.trim_cache, cutoff, active)
+    return removed
 
 
 def _check_engine(engine: str, api_key: str | None) -> None:
@@ -363,7 +356,7 @@ async def _enqueue(job: dict[str, Any], size: int) -> dict[str, str]:
         await store.save(job)
     except BaseException:
         jobs.pop(job_id, None)
-        await asyncio.to_thread(shutil.rmtree, _job_dir(job_id), ignore_errors=True)
+        await asyncio.to_thread(media.current().delete_job, job)  # S3: the upload is already in the bucket
         raise
     queue.ensure_running()
     return {"job_id": job_id, "status": "pending", "message": "Job queued"}
