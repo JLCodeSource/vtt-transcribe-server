@@ -82,3 +82,15 @@ def test_the_audit_reads_the_shipped_tag_until_production_has_applied_one() -> N
     assert '[ -f "$RELEASE_ENV" ] || RELEASE_ENV=prod-release.env' in AUDIT_BOX
     assert '--env-file "$RELEASE_ENV"' in AUDIT_BOX
     assert "--env-file .release.env" not in AUDIT_BOX
+
+
+def test_no_box_command_reads_the_script_from_stdin() -> None:
+    """audit.sh feeds this script to `sh -s` on stdin: a docker exec without </dev/null swallows the rest of it.
+
+    Seen live: the maintenance check's `docker compose exec` ate part of the script, sh stopped with "Unterminated
+    quoted string", and the checks after it silently never ran.
+    """
+    readers = [line for line in AUDIT_BOX.splitlines() if re.search(r"\bdocker\b.*\bexec\b", line)]
+    assert readers, "expected the maintenance check's docker compose exec"
+    for line in readers:
+        assert "</dev/null" in line.replace(" < /dev/null", "</dev/null"), line
