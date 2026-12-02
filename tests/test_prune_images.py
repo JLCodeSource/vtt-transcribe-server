@@ -7,6 +7,7 @@ pinned images come from them, as on the box.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -145,3 +146,12 @@ def test_after_a_rollback_the_applied_release_is_kept_even_if_production_is_down
 
     assert result.returncode == 0, result.stderr
     assert f"{RELEASE}:0.1.0-local" in box.left
+
+
+def test_deploy_ships_the_clean_up_and_makes_it_executable() -> None:
+    deploy = (AWS_TEST_DIR / "deploy.sh").read_text()
+    stack_files = re.search(r'^STACK_FILES="([^"]*)"', deploy, flags=re.MULTILINE)
+
+    assert stack_files
+    assert "prune-images.sh" in stack_files[1].split()
+    assert re.search(r"chmod \+x .*prune-images\.sh", deploy)
