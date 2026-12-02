@@ -15,13 +15,16 @@ docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged
 { docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
 
 # Production: pinned release and database images, and real SMTP (never the Mailpit sink edge uses).
-docker compose -f compose.prod.yml --env-file .env --env-file .release.env config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
+# The applied tag (.release.env) exists only after production's first run: until then, audit the shipped one.
+RELEASE_ENV=.release.env
+[ -f "$RELEASE_ENV" ] || RELEASE_ENV=prod-release.env
+docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
 sed -n 's/^PROD_SMTP_HOST=//p' .env | check_prod_smtp
 
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)
 {
-  stat -c '%a %n' .env .release.env compose.yml compose.prod.yml prod-release.env Caddyfile update.sh update-prod.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
+  stat -c '%a %n' .env "$RELEASE_ENV" compose.yml compose.prod.yml prod-release.env Caddyfile update.sh update-prod.sh make-env.sh "$HOME/.ssh" "$HOME/.ssh/authorized_keys"
   sudo stat -c '%a %n' "$caddy_data"
   sudo find "$caddy_data" -name '*.key' -exec stat -c '%a %n' {} +
 } | check_modes
