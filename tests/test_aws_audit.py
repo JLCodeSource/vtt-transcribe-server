@@ -636,3 +636,39 @@ def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() ->
     assert "check_banner" in audit
     assert "check_http_redirect" in audit
     assert "$HOST:8000" not in audit
+
+
+@pytest.mark.parametrize(("state", "meaning"), [("on", "503 everywhere but /health"), ("off", "served normally")])
+def test_maintenance_reports_the_state_caddy_runs_with(state: str, meaning: str) -> None:
+    """stdin: VTT_MAINTENANCE inside the running Caddy; argument: the value in the box's .env."""
+    status, out = check("check_maintenance", f"{state}\n", state)
+
+    assert status == 0, out
+    assert out.startswith(f"PASS maintenance: {state}")
+    assert meaning in out
+
+
+def test_maintenance_treats_an_unset_switch_as_off_like_compose_and_the_caddyfile() -> None:
+    status, out = check("check_maintenance", "\n", "")
+
+    assert status == 0, out
+    assert out.startswith("PASS maintenance: off")
+
+
+def test_maintenance_fails_when_caddy_has_not_picked_up_the_switch_yet() -> None:
+    """.env says on, but Caddy still runs with off: the sites are not in maintenance until update.sh recreates it."""
+    status, out = check("check_maintenance", "off\n", "on")
+
+    assert status == 1
+    assert out.startswith("FAIL maintenance")
+    assert "./update.sh" in out
+
+
+@pytest.mark.parametrize("value", ["ON", "yes", "true", "1"])
+def test_maintenance_fails_for_a_value_that_is_neither_on_nor_off(value: str) -> None:
+    """Only "on" switches the Caddyfile on: anything else would silently leave the sites open."""
+    status, out = check("check_maintenance", f"{value}\n", value)
+
+    assert status == 1
+    assert out.startswith("FAIL maintenance")
+    assert value in out

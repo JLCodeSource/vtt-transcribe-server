@@ -13,7 +13,7 @@ Everything is in `deploy/aws-test/`:
 | File | What it does |
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
-| `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"). |
+| `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"), and the maintenance switch (see "Maintenance mode"). |
 | `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use, backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
@@ -127,6 +127,35 @@ Run it again whenever the config in this folder changes (it copies the files and
 curl -s https://edge.vtt-transcribe.co.uk/health
 ssh ubuntu@<ip> 'cd vtt-edge && docker compose ps && journalctl -u vtt-edge-update.service -n 20 --no-pager'
 ```
+
+## Maintenance mode
+
+One switch puts **both sites** into maintenance: `VTT_MAINTENANCE` in the box's `~/vtt-edge/.env` (`on` or `off`).
+`make-env.sh` adds it as `off` and never changes it afterwards, so a deploy keeps whatever you chose.
+
+With it `on`, Caddy answers every request on `edge.vtt-transcribe.co.uk` and `vtt-transcribe.co.uk` (the API and the
+sign-up page included) with **503**, `Retry-After: 3600`, `Cache-Control: no-store` and a small self-contained page,
+"vtt-transcribe is down for maintenance". `www` still redirects to the apex, which shows the page. **`/health` is the
+exception:** it still reaches the servers, so the Route 53 health checks and their alarms keep reporting the real servers
+(no need to touch `monitor_production`). HSTS and the HTTP-to-HTTPS redirect are unchanged. With it `off`, everything
+is proxied as before.
+
+How it works: `compose.yml` hands `VTT_MAINTENANCE` to the `caddy` container, and the `Caddyfile` reads it
+(`{$VTT_MAINTENANCE:off}`) when Caddy loads its config. Only the exact value `on` turns it on. A change takes effect when
+Caddy is recreated, which `update.sh` does by itself: its `docker compose up -d server caddy` recreates any container whose
+environment changed (a recreate takes a second or two; certificates are kept in `caddy_data`).
+
+**Turn it on** (on the box; the first `deploy.sh` after this change adds the line):
+
+```bash
+cd ~/vtt-edge
+sed -i 's/^VTT_MAINTENANCE=.*/VTT_MAINTENANCE=on/' .env
+./update.sh                      # or wait up to 5 minutes for the timer
+```
+
+**Turn it off:** the same with `off`. **Check** from anywhere: `curl -sI https://vtt-transcribe.co.uk/` and
+`curl -sI https://edge.vtt-transcribe.co.uk/` answer `503` with `Retry-After` while it is on, and `/health` on both
+still answers 200 (or 502 while production itself is down). `audit.sh` prints the state on its `maintenance` line.
 
 ## Rolling back
 
@@ -500,6 +529,7 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `swap` (box) | At least 2 GB of swap is active. |
 | `docker-logs` (box) | `/etc/docker/daemon.json` sets `json-file` with `max-size` and `max-file`. |
 | `prod-images` (box) | The images production would run: the server is `<version>-local` (or a digest), never `edge`, `latest` or the lean image; the database is the pinned `postgres:16.9-alpine`. |
+| `maintenance` (box) | Informational: says whether maintenance is `on` or `off`, and passes either way. Fails only if `VTT_MAINTENANCE` in `.env` differs from what the running Caddy was created with (run `./update.sh`), or is neither `on` nor `off`. |
 | `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `backup-timer` (box) | `vtt-edge-backup.timer` is active. (That a backup actually succeeded is `backup-state/last-success`, below.) |

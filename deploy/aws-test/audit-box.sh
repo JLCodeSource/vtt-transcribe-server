@@ -24,6 +24,9 @@ RELEASE_ENV=.release.env
 docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
 env_value PROD_SMTP_HOST | check_prod_smtp
 
+# Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
+
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)
 {
@@ -38,7 +41,7 @@ leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
   for key in $secret_keys; do
-    value=$(sed -n "s/^$key=//p" .env | tail -1) # the last line wins, as for compose
+    value=$(env_value "$key")
     [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
   done
 done
