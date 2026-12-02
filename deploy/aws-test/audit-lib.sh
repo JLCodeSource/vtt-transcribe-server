@@ -205,7 +205,7 @@ check_prod_images() {
 # check_prod_smtp: stdin is the value of PROD_SMTP_HOST in the box's .env (empty or absent when unset). Production sends
 # real mail: unset, or pointing at a local sink (Mailpit, MailHog, loopback), fails.
 check_prod_smtp() {
-  host=$(head -n 1 | tr 'A-Z' 'a-z')
+  host=$(tail -n 1 | tr 'A-Z' 'a-z') # the last value wins, as in docker compose (make-env.sh leaves an empty placeholder first)
   case "$host" in
     "") problem=" PROD_SMTP_HOST is not set (production does not start without it)" ;;
     mailpit* | mailhog* | localhost* | 127.* | ::1 | "[::1]") problem=" PROD_SMTP_HOST is a local sink ($host)" ;;
