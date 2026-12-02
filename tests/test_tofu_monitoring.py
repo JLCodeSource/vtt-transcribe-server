@@ -102,15 +102,16 @@ def test_a_missing_heartbeat_alarms_because_the_box_or_its_timer_is_dead() -> No
 
 
 def test_the_box_may_only_put_metrics_into_its_own_namespace() -> None:
-    policy = blocks("aws_iam_policy")["monitor"]
+    policy = blocks("aws_iam_role_policy")["monitor"]
 
     assert set(re.findall(r'"cloudwatch:(\w+)"', policy)) == {"PutMetricData", "namespace"}, "one action, one condition"
     assert '"VTT/Box"' in policy
     assert re.search(r"cloudwatch:namespace", policy)
 
 
-def test_the_policy_attaches_only_when_the_box_role_name_is_given() -> None:
-    attachment = blocks("aws_iam_role_policy_attachment")["monitor"]
+def test_the_policy_is_an_inline_policy_on_the_backup_configs_box_role() -> None:
+    policy = blocks("aws_iam_role_policy")["monitor"]
 
-    assert "var.box_role_name" in attachment
-    assert "count" in attachment
+    assert re.search(r"role\s*=\s*aws_iam_role\.box\.(id|name)", policy)
+    assert "var.box_role_name" not in TF, "the role is a resource now: nothing to set by hand"
+    assert "aws_iam_policy" not in TF
