@@ -14,11 +14,8 @@ $C pull --quiet server
 # caddy is pinned (never pulled here) but must be running: it is the only thing listening on 80/443.
 $C up -d --remove-orphans server caddy
 docker image prune -f >/dev/null
-# What is running now (digests are what to pin for a rollback).
-for s in server; do
-  img=$($C ps -q "$s" | xargs docker inspect --format '{{.Config.Image}} {{.Image}}')
-  echo "running $s: $img"
-done
+# What the server is running now (the digest is what to pin for a rollback).
+echo "running server: $($C ps -q server | xargs docker inspect --format '{{.Config.Image}} {{.Image}}')"
 # Production: the release pinned in the repo (prod-release.env), applied by its own script so edge and production
 # fail separately. Its exit status is this poller's, so a failed production update shows in the unit's status.
 ./update-prod.sh
