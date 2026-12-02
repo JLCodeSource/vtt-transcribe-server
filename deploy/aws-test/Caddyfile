@@ -13,9 +13,36 @@
 	header Strict-Transport-Security "max-age=31536000"
 }
 
+# Maintenance switch: VTT_MAINTENANCE=on in the box's .env (compose hands it to this container) makes every request
+# except /health answer 503 with the page below. /health still reaches the server, so the Route 53 health checks keep
+# reporting the real server. {$VTT_MAINTENANCE} is read when Caddy loads this file, so a change applies when the caddy
+# container is recreated, which update.sh does (compose sees its environment change). Anything but "on" is off.
+(maintenance) {
+	@maintenance {
+		expression `"{$VTT_MAINTENANCE:off}" == "on"`
+		not path /health
+	}
+	handle @maintenance {
+		header Retry-After 3600
+		header Cache-Control no-store
+		header Content-Type "text/html; charset=utf-8"
+		respond <<HTML
+			<!doctype html>
+			<html lang="en">
+			<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Down for maintenance</title></head>
+			<body style="font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5">
+			<h1>vtt-transcribe is down for maintenance</h1>
+			<p>We are getting accounts and storage ready. Please come back later.</p>
+			</body>
+			</html>
+			HTML 503
+	}
+}
+
 # The edge stack (latest main, test data).
 edge.vtt-transcribe.co.uk {
 	import hsts
+	import maintenance
 	reverse_proxy server:8000
 }
 
@@ -23,6 +50,7 @@ edge.vtt-transcribe.co.uk {
 # alias. If it is down (or not yet configured, see update-prod.sh) Caddy answers 502.
 vtt-transcribe.co.uk {
 	import hsts
+	import maintenance
 	reverse_proxy prod-server:8000
 }
 
