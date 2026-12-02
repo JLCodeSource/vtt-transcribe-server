@@ -39,6 +39,21 @@ class LocalMediaStore:
         """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
 
 
+def owner_prefix(user_id: Any) -> str:
+    """Everything a user has in the bucket: ``users/<id>/`` (deleting an account deletes this prefix)."""
+    return f"users/{user_id}/"
+
+
+def job_prefix(user_id: Any, job_id: str) -> str:
+    return f"{owner_prefix(user_id)}jobs/{job_id}/"
+
+
+def job_id_of(key: str) -> str | None:
+    """The job a key belongs to (``users/<id>/jobs/<job>/<file>``), or ``None`` for anything else."""
+    parts = key.split("/")
+    return parts[3] if len(parts) >= 5 and parts[0] == "users" and parts[2] == "jobs" else None
+
+
 class S3MediaStore:
     def __init__(self, bucket: str, cache: Path, *, region: str | None = None, endpoint_url: str | None = None) -> None:
         self.bucket = bucket
@@ -49,7 +64,7 @@ class S3MediaStore:
         return self.cache / job_id
 
     def key(self, job: dict[str, Any]) -> str:
-        return f"users/{job['user_id']}/jobs/{job['job_id']}/{file_name(job)}"
+        return job_prefix(job["user_id"], job["job_id"]) + file_name(job)
 
     def commit(self, job: dict[str, Any]) -> None:
         self.client.upload_file(job["audio_path"], self.bucket, self.key(job))
@@ -76,13 +91,13 @@ class S3MediaStore:
     def delete_job(self, job: dict[str, Any]) -> None:
         job_id, user_id = job["job_id"], job.get("user_id")
         if user_id is not None:
-            self._delete_keys(self._keys(f"users/{user_id}/jobs/{job_id}/"))
+            self._delete_keys(self._keys(job_prefix(user_id, job_id)))
         else:  # owner unknown: find the job by id (a scan, but only for jobs missing from memory)
-            self._delete_keys(k for k in self._keys("users/") if f"/jobs/{job_id}/" in k)
+            self._delete_keys(k for k in self._keys("users/") if job_id_of(k) == job_id)
         shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
     def delete_user(self, user_id: int) -> None:
-        self._delete_keys(self._keys(f"users/{user_id}/"))
+        self._delete_keys(self._keys(owner_prefix(user_id)))
 
     def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
         """Bytes in the bucket for the given jobs: one listing per owner, not one per job."""
@@ -92,6 +107,6 @@ class S3MediaStore:
         return sum(
             obj["Size"]
             for owner, ids in wanted.items()
-            for obj in self._objects(f"users/{owner}/jobs/")
-            if obj["Key"].split("/")[3] in ids
+            for obj in self._objects(f"{owner_prefix(owner)}jobs/")
+            if job_id_of(obj["Key"]) in ids
         )
