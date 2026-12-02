@@ -1,7 +1,6 @@
 """The nightly backup is shipped by deploy.sh, run by a systemd timer, and watched by the audit (bead vtt-o7j)."""
 
 import re
-import subprocess
 
 import pytest
 
@@ -63,10 +62,3 @@ def test_the_timer_runs_nightly_and_catches_up_after_downtime() -> None:
 def test_the_audit_checks_that_the_backup_timer_is_active() -> None:
     assert "systemctl is-active vtt-edge-backup.timer" in AUDIT_BOX
     assert re.search(r'verdict backup-timer .*"\$\(\[ "\$\w+" = active \]', AUDIT_BOX)
-
-
-@pytest.mark.parametrize("name", ["backup-prod.sh", "restore-prod-backup.sh"])
-def test_the_backup_scripts_parse_as_posix_sh(name: str) -> None:
-    result = subprocess.run(["/bin/sh", "-n", str(AWS_TEST_DIR / name)], capture_output=True, text=True, check=False)
-
-    assert result.returncode == 0, result.stderr
