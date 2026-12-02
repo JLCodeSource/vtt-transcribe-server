@@ -1,0 +1,24 @@
+# A SCRATCH PostgreSQL for the restore drill (restore-prod-backup.sh; docs/AWS_EDGE.md, "Backups and restore").
+# Its own compose project ("vtt-restore"), its own volume, no published port, no external network and nothing shared with
+# production: the drill can be run, and thrown away, without touching vtt-prod. The image is production's database image
+# (a test checks they match), because pg_restore wants the same PostgreSQL major version that took the dump.
+name: vtt-restore
+
+services:
+  db:
+    image: postgres:16.9-alpine
+    environment:
+      POSTGRES_DB: vtt
+      POSTGRES_USER: vtt
+      POSTGRES_PASSWORD: ${RESTORE_POSTGRES_PASSWORD:?set by restore-prod-backup.sh}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    mem_limit: 192m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vtt -d vtt"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  pgdata:

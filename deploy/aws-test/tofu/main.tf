@@ -135,6 +135,7 @@ resource "aws_instance" "vtt" {
   ami                    = data.aws_ami.ubuntu.id
   instance_type          = var.instance_type
   key_name               = aws_key_pair.vtt.key_name
+  iam_instance_profile   = aws_iam_instance_profile.box.name # backups.tf: lets the box write backups to S3
   vpc_security_group_ids = [aws_security_group.vtt.id]
 
   root_block_device {

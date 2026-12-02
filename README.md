@@ -6,6 +6,13 @@ app (`frontend/`), and Docker / docker-compose deployment.
 This repo was extracted (with full git history) from
 [JLCodeSource/vtt-transcribe](https://github.com/JLCodeSource/vtt-transcribe).
 
+## Status
+
+**Maintenance mode.** Security fixes, plus one grouped minor/patch dependency update a month; no new features are planned. Issues are welcome.
+
+- Latest release: [0.3.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.3.0) (PyPI and GHCR).
+- Production: https://vtt-transcribe.co.uk. Edge (latest `main`, test data): https://edge.vtt-transcribe.co.uk.
+
 ## Install and run
 
 Pick one. All three serve the web app and the API from one address; sign up in the browser to create the first account.
@@ -207,11 +214,11 @@ carries a short privacy notice (linked from the sign-in page and the footer) tha
   directory the user owned, whether or not the job is held in memory.
 - **Audio leaves the server only for the OpenAI engine**, and only when the user chooses it. The local engine and speaker
   identification run on the server.
-- **Backups** are not made by this application: the operator makes them (tracked as `vtt-o7j`: PostgreSQL dumps and
-  upload/version files to S3, with a lifecycle rule that expires old backups, plus EBS snapshots). Deleting a job or an
-  account does not reach into backups already taken: its data stays in them until they expire under that S3 lifecycle
-  rule, so the backup retention period is the longest a deleted item can persist. Set the lifecycle expiry to match what
-  the privacy notice promises users.
+- **Backups** are not made by this application: the operator makes them (`deploy/aws-test/`, `docs/AWS_EDGE.md` "Backups and
+  restore"). Production is dumped nightly to a private, encrypted S3 bucket, and its disk is snapshotted daily. Deleting a job
+  or an account does not reach into backups already taken: its data stays in them until they expire, **30 days** after the
+  backup was written for the dumps (a lifecycle rule; gone within about 32 days) and 7 days for the disk snapshots. That
+  retention period is the longest a deleted item can persist. The privacy notice says backups expire on a schedule, without a number.
 
 ## Security
 
