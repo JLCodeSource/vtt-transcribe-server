@@ -41,7 +41,7 @@ leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
   for key in $secret_keys; do
-    value=$(sed -n "s/^$key=//p" .env | tail -1) # the last line wins, as for compose
+    value=$(env_value "$key")
     [ -n "$value" ] && printf '%s' "$dump" | grep -qF -- "$value" && leaked="$leaked $key-in-$image"
   done
 done
