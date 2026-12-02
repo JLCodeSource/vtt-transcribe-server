@@ -486,7 +486,7 @@ def test_email_is_skipped_without_smtp_and_never_fails(monkeypatch: pytest.Monke
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert mailer.email_configured() is False
     assert mailer.send_email_sync("a@example.com", "Hi", "text", "<p>html</p>") is False
-    mailer.notify_welcome("a@example.com", "alice")  # no error, nothing sent
+    mailer.notify_welcome("a@example.com")  # no error, nothing sent
     mailer.notify_job_finished({"job_id": "j", "user_id": 1})
 
 
@@ -512,11 +512,12 @@ def test_send_failures_are_logged_not_raised(smtp: type[FakeSMTP], monkeypatch: 
 
 def test_job_message_links_to_the_job_and_escapes_html(smtp: type[FakeSMTP]) -> None:
     job = {"job_id": "abc", "filename": "<script>.mp3", "status": "completed", "expires_at": "2026-06-08T12:00:00+00:00"}
-    subject, text, body = mailer.job_message("al<ice>", job)
+    subject, text, body = mailer.job_message(job)
     assert "https://vtt.example.com/?job=abc" in text and "https://vtt.example.com/?job=abc" in body
-    assert "<script>" not in body and "al<ice>" not in body
+    assert "<script>" not in body
+    assert text.startswith("Hello,\n")  # no login name to greet by
     assert "2026-06-08" in text
-    failed = mailer.job_message("alice", {"job_id": "x", "filename": "f.mp3", "status": "failed", "error": "boom"})
+    failed = mailer.job_message({"job_id": "x", "filename": "f.mp3", "status": "failed", "error": "boom"})
     assert "failed" in failed[0].lower()
     assert "boom" in failed[1]
 

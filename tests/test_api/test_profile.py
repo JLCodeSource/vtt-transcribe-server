@@ -276,7 +276,8 @@ def test_registration_sends_a_welcome_email_when_smtp_is_configured(
     r = client.post("/auth/register", json={"email": "carol@example.com", "password": PASSWORD})
     assert r.status_code == 201
     # TestClient drops its loop after the request; run the pending welcome send the way the server would
-    subject, text, body = mailer.welcome_message("carol")
+    subject, text, body = mailer.welcome_message()
+    assert text.startswith("Hello,\n")  # no login name to greet by
     asyncio.run(mailer.send_email("carol@example.com", subject, text, body))
     assert sent[-1]["To"] == "carol@example.com"
     assert sent[-1]["Subject"] == "Welcome to VTT Transcribe"
