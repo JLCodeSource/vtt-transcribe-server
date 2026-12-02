@@ -42,16 +42,12 @@ check_open_ports() {
 # check_banner: stdin is the edge page's HTML, fetched through Caddy. It must say it is test data (a banner in the UI).
 check_banner() {
   page=$(cat)
-  if printf '%s' "$page" | grep -qi 'test data'; then
-    echo "PASS banner: the edge page says it is test data"
-    return 0
-  fi
+  passed="the edge page says it is test data"
   if printf '%s' "$page" | grep -qi 'down for maintenance'; then
-    echo "PASS banner: edge is in maintenance (Caddy's page); the app's banner is checked once it is back"
-    return 0
+    passed="edge is in maintenance (Caddy's page); the app's banner is checked once it is back"
   fi
-  echo "FAIL banner: the edge page does not say 'test data only' (or did not answer)"
-  return 1
+  verdict banner "$(printf '%s' "$page" | grep -qi 'test data\|down for maintenance' || echo " no 'test data only' (or no answer)")" \
+    "the edge page does not say it is test data:" "$passed"
 }
 
 # check_http_redirect: stdin is the response headers of a plain-http request to the edge hostname. Caddy must answer
