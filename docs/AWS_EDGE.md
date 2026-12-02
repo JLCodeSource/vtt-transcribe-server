@@ -19,7 +19,7 @@ Everything is in `deploy/aws-test/`:
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
-| `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, then run `update-prod.sh`. |
+| `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, then run `update-prod.sh`. One run at a time: it holds a lock (`.update.lock`), so the timer, `deploy.sh` and a hand-run update wait for each other (up to 10 minutes, then fail). |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
