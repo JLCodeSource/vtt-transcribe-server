@@ -27,7 +27,8 @@ docker compose -f compose.yml create --quiet-pull >/dev/null
 # the server runs as uid 1000: let it write the fresh volumes
 docker run --rm -v vtt-edge_data:/data -v vtt-edge_models:/m -v vtt-edge_jobs:/j -v vtt-edge_uploads:/u alpine:3.20.3 \
   chown -R 1000:1000 /data /m /j /u
-sudo cp vtt-edge-update.service vtt-edge-update.timer vtt-edge-backup.service vtt-edge-backup.timer vtt-monitor.service vtt-monitor.timer /etc/systemd/system/
+sudo cp vtt-edge-update.service vtt-edge-update.timer vtt-edge-backup.service vtt-edge-backup.timer /etc/systemd/system/
+sudo cp vtt-monitor.service vtt-monitor.timer /etc/systemd/system/
 sudo systemctl daemon-reload
 sudo systemctl enable --now vtt-edge-update.timer
 sudo systemctl enable --now vtt-edge-backup.timer # nightly production backup (backup-prod.sh)
