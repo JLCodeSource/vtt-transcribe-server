@@ -213,3 +213,5 @@ check_prod_smtp() {
   esac
   verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }
+
+check_maintenance() { :; }

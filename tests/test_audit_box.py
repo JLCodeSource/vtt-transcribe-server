@@ -17,6 +17,8 @@ PROBES = [
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
     ("check_prod_smtp", "env_value PROD_SMTP_HOST"),
+    ("check_maintenance", 'check_maintenance "$(env_value VTT_MAINTENANCE)"'),
+    ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE"),
     ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
 ]
 
