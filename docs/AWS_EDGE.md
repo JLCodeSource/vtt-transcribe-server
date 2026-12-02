@@ -354,7 +354,7 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 | --- | --- | --- |
 | Budget | 50% of the month's budget spent, 100% spent, or 100% forecast (budget `monthly_budget_usd`, default USD 25) | AWS Budgets |
 | `vtt-edge-down` | `https://edge.vtt-transcribe.co.uk/health` fails for ~2 minutes | Route 53 health check (every 30 s) + alarm in us-east-1 |
-| `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; off until `monitor_production = true` |
+| `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; on by default (`monitor_production`, set false while production is deliberately down) |
 | `vtt-box-disk-high` | the root filesystem is at 80% or more | `monitor.sh` metric `DiskUsedPercent` |
 | `vtt-box-backup-stale` | `backup-state/last-success` is older than 26 hours or missing, or `backup-state/last-failure` exists | metric `BackupAgeHours` |
 | `vtt-box-update-failed` | `vtt-edge-update.service` (updates edge and production every 5 minutes) is in the failed state | metric `UpdateFailed` |
@@ -373,8 +373,8 @@ namespace, as the inline policy `vtt-box-monitor` in `monitoring.tf`: nothing to
 not a fault in the monitor.
 
 **Production before it runs.** The apex answers 502 until production starts, so its health check would alarm at once.
-`monitor_production` is therefore `false`: no production check or alarm exists. Once `curl -s https://vtt-transcribe.co.uk/health`
-works, set `monitor_production = true` in `terraform.tfvars` and apply.
+`monitor_production` defaulted to `false` until production went live (2026-12-02); it is now `true`. Set it to `false` in
+`terraform.tfvars` and apply while production is deliberately down, or the alarm fires.
 
 **Cost** (`eu-west-2` and `us-east-1`, list prices): Route 53 health checks USD 0.50 a month each (2: USD 1.00; the
 standard 30-second interval and no string matching are the base price), CloudWatch alarms USD 0.10 each (6: USD 0.60) and
@@ -396,7 +396,7 @@ cd deploy/aws-test/tofu
    emails need no confirmation.
 2. `deploy/aws-test/deploy.sh <ip>` to ship `monitor.sh` and enable the timer (idempotent). Check on the box:
    `systemctl list-timers vtt-monitor.timer` and `journalctl -u vtt-monitor.service -n 20`.
-3. When production is up: `monitor_production = true`, apply.
+3. Production uptime is watched by default (`monitor_production = true`).
 
 ### Fire a test alert
 
