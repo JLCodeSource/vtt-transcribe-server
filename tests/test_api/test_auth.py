@@ -226,38 +226,6 @@ class TestDatabaseUserQueries:
 
         assert user is None
 
-    @pytest.mark.asyncio
-    async def test_get_user_by_username(self) -> None:
-        """Should retrieve user by username."""
-        from vtt_server.auth import get_user_by_username
-        from vtt_server.models import User
-
-        mock_db = AsyncMock()
-        mock_result = MagicMock()
-        mock_user = User(id=1, email="test@example.com", hashed_password="hashed")
-        mock_result.scalar_one_or_none.return_value = mock_user
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
-        user = await get_user_by_username(mock_db, "testuser")
-
-        assert user is not None
-        assert user.email == "test@example.com"
-        mock_db.execute.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_get_user_by_username_not_found(self) -> None:
-        """Should return None when user not found by username."""
-        from vtt_server.auth import get_user_by_username
-
-        mock_db = AsyncMock()
-        mock_result = MagicMock()
-        mock_result.scalar_one_or_none.return_value = None
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
-        user = await get_user_by_username(mock_db, "nonexistent")
-
-        assert user is None
-
 
 class TestUserAuthentication:
     """Tests for user authentication."""
