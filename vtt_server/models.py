@@ -1,11 +1,17 @@
 """Database models for user management and job history."""
 
+import secrets
 from datetime import datetime
 
 from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from vtt_server.database import Base
+
+
+def _unused_login_name() -> str:
+    """A unique, meaningless value for the retired ``username`` column (see ``User.username``)."""
+    return secrets.token_hex(16)
 
 
 class User(Base):
@@ -15,7 +21,9 @@ class User(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)
-    username: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
+    # Retired: the email is the only login name. Databases made before 0.4 have this column NOT NULL UNIQUE and the
+    # start-up migration only adds columns, so every new row still gets a unique placeholder. Never shown or looked up.
+    username: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False, default=_unused_login_name)
     hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     is_superuser: Mapped[bool] = mapped_column(default=False, nullable=False)
@@ -39,7 +47,7 @@ class User(Base):
     )
 
     def __repr__(self) -> str:
-        return f"<User(id={self.id}, username={self.username}, email={self.email})>"
+        return f"<User(id={self.id}, email={self.email})>"
 
 
 class APIKey(Base):

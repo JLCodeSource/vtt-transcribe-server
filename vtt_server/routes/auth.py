@@ -14,8 +14,8 @@ from vtt_server.auth import (
     get_current_user_allow_reset,
     get_password_hash,
     get_user_by_email,
-    get_user_by_username,
     issue_token,
+    normalize_email,
     password_problem,
     verify_password,
 )
@@ -34,9 +34,8 @@ account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)
 
 # Request/Response models
 class UserCreate(BaseModel):
-    """User registration request."""
+    """User registration request: the email is the login name."""
 
-    username: str
     email: EmailStr
     password: str
 
@@ -54,7 +53,6 @@ class UserResponse(BaseModel):
     model_config = {"from_attributes": True}
 
     id: int
-    username: str
     email: str
     is_active: bool
     is_superuser: bool
@@ -76,12 +74,6 @@ class PasswordChange(BaseModel):
     new_password: str
 
 
-class TokenData(BaseModel):
-    """Token payload data."""
-
-    username: str | None = None
-
-
 @router.post(
     "/register",
     response_model=UserResponse,
@@ -92,17 +84,13 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     """Register a new user (unless an administrator has switched sign-ups off with VTT_ALLOW_REGISTRATION=false)."""
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
-    # One answer for both collisions, so the response does not say which of the two exists
-    existing_user = await get_user_by_username(db, user_data.username)
-    existing_email = await get_user_by_email(db, user_data.email)
-    if existing_user or existing_email:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Username or email is already registered")
+    email = normalize_email(user_data.email)
+    if await get_user_by_email(db, email):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered")
 
-    # Create new user
     hashed_password = get_password_hash(user_data.password)
     new_user = User(
-        username=user_data.username,
-        email=user_data.email,
+        email=email,
         hashed_password=hashed_password,
         is_active=True,
         is_superuser=False,
@@ -111,7 +99,7 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    mailer.notify_welcome(new_user.email, new_user.username)  # background; skipped when SMTP is not configured
+    mailer.notify_welcome(new_user.email, new_user.email)  # background; skipped when SMTP is not configured
 
     return new_user
 
@@ -121,18 +109,19 @@ async def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     db: AsyncSession = Depends(get_db),
 ) -> Token:
-    """Login with username and password to get access token."""
-    account_limiter.check(form_data.username)  # unknown names count too, so a refusal says nothing about the account
-    user = await authenticate_user(db, form_data.username, form_data.password)
+    """Sign in with email and password (the OAuth2 form's ``username`` field carries the email) to get a token."""
+    email = normalize_email(form_data.username)
+    account_limiter.check(email)  # unknown emails count too, so a refusal says nothing about the account
+    user = await authenticate_user(db, email, form_data.password)
     if not user:
-        account_limiter.hit(form_data.username)
+        account_limiter.hit(email)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Incorrect username or password",
+            detail="Incorrect email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    account_limiter.reset(form_data.username)
+    account_limiter.reset(email)
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
 
@@ -150,11 +139,11 @@ def confirm_password(user: User, password: str | None, wrong_detail: str) -> Non
 
     Wrong guesses count against the same per-account budget as the sign-in form.
     """
-    account_limiter.check(user.username)
+    account_limiter.check(user.email)
     if not (password and verify_password(password, user.hashed_password)):
-        account_limiter.hit(user.username)
+        account_limiter.hit(user.email)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=wrong_detail)
-    account_limiter.reset(user.username)
+    account_limiter.reset(user.email)
 
 
 @router.post("/change-password", response_model=Token)
