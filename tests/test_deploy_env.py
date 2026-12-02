@@ -17,6 +17,12 @@ def run(directory: Path, host: str = "203.0.113.7", **env: str) -> dict[str, str
     return dict(line.split("=", 1) for line in lines if line and not line.startswith("#"))
 
 
+def seed_env(directory: Path, text: str) -> None:
+    """Leave a .env as an earlier run (or the operator) would: private, with this content."""
+    (directory / ".env").write_text(text)
+    os.chmod(directory / ".env", 0o600)
+
+
 def test_creates_private_env_with_generated_secrets(tmp_path: Path) -> None:
     env = run(tmp_path)
 
@@ -46,8 +52,7 @@ def test_rerun_keeps_existing_secrets(tmp_path: Path) -> None:
 
 
 def test_rerun_adds_missing_keys_without_touching_the_rest(tmp_path: Path) -> None:
-    (tmp_path / ".env").write_text("SECRET_KEY=keepme\n")
-    os.chmod(tmp_path / ".env", 0o600)
+    seed_env(tmp_path, "SECRET_KEY=keepme\n")
 
     env = run(tmp_path)
 
@@ -144,8 +149,7 @@ def test_the_maintenance_switch_is_added_off(tmp_path: Path) -> None:
 
 def test_the_maintenance_switch_is_never_overwritten(tmp_path: Path) -> None:
     """The operator turns maintenance on by editing .env; a later deploy must not turn it off again."""
-    (tmp_path / ".env").write_text("VTT_MAINTENANCE=on\n")
-    os.chmod(tmp_path / ".env", 0o600)
+    seed_env(tmp_path, "VTT_MAINTENANCE=on\n")
 
     run(tmp_path)
 
