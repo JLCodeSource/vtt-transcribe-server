@@ -39,7 +39,7 @@ class Box:
         self.stub("df", f'printf "Use%%\\n %s%%\\n" {percent}')
 
     def set_update_state(self, state: str) -> None:
-        self.stub("systemctl", f'echo {state}; [ {state} = failed ]')
+        self.stub("systemctl", f"echo {state}; [ {state} = failed ]")
 
     def set_backup_age_hours(self, hours: float) -> None:
         self.marker.write_text("ok\n")
