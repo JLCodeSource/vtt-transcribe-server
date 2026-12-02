@@ -189,5 +189,7 @@ def test_keep_leaves_the_scratch_stack_up_for_inspection(box: Box) -> None:
     result = box.run(KEEP="1")
 
     assert result.returncode == 0, result.stderr
-    assert not any(c.endswith("down -v --remove-orphans") for c in box.calls[1:])
+    assert not box.calls[-1].endswith(
+        "down -v --remove-orphans"
+    )  # the opening down clears an earlier drill; the last must not
     assert (box.dir / "restore-work").exists()
