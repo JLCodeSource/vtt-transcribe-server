@@ -19,13 +19,13 @@ def client(three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.Mo
     account_limiter.hits.clear()
 
 
-def attempt(client: TestClient, username: str, password: str) -> int:
-    return client.post("/auth/token", data={"username": username, "password": password}).status_code
+def attempt(client: TestClient, name: str, password: str) -> int:
+    return client.post("/auth/token", data={"username": f"{name}@example.com", "password": password}).status_code
 
 
 def test_an_account_is_locked_after_repeated_failures_even_for_the_right_password(client: TestClient) -> None:
     assert [attempt(client, "alice", "wrong-password") for _ in range(3)] == [401, 401, 401]
-    locked = client.post("/auth/token", data={"username": "alice", "password": PASSWORD})
+    locked = client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD})
     assert locked.status_code == 429
     assert int(locked.headers["retry-after"]) > 0
 

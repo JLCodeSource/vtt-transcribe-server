@@ -39,8 +39,8 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
     return TestClient(app)
 
 
-def login(client: TestClient, username: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+def login(client: TestClient, name: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -96,13 +96,13 @@ def test_admin_route_refuses_deactivated_administrator(
 
 
 def test_forged_and_malformed_tokens_are_refused(client: TestClient) -> None:
-    expired = token_for("alice", exp=datetime.now(UTC) - timedelta(minutes=1))
-    wrong_key = token_for("alice", key="x" * 80)
-    unsigned = {"Authorization": "Bearer " + jwt.encode({"sub": "alice"}, key=None, algorithm="none")}
-    other_algorithm = {"Authorization": "Bearer " + jwt.encode({"sub": "alice"}, TEST_SECRET_KEY, algorithm="HS256")}
+    expired = token_for("2", exp=datetime.now(UTC) - timedelta(minutes=1))
+    wrong_key = token_for("2", key="x" * 80)
+    unsigned = {"Authorization": "Bearer " + jwt.encode({"sub": "2"}, key=None, algorithm="none")}
+    other_algorithm = {"Authorization": "Bearer " + jwt.encode({"sub": "2"}, TEST_SECRET_KEY, algorithm="HS256")}
     for headers in (expired, wrong_key, unsigned, other_algorithm, {"Authorization": "Bearer nonsense"}):
         assert client.get("/auth/me", headers=headers).status_code == 401
-    assert client.get("/auth/me", headers=token_for("alice")).status_code == 200  # the control: the same shape, valid
+    assert client.get("/auth/me", headers=token_for("2")).status_code == 200  # the control: the same shape, valid
 
 
 def test_token_of_a_deleted_account_is_refused(client: TestClient) -> None:
@@ -119,8 +119,8 @@ def test_token_of_a_deactivated_account_is_refused(client: TestClient) -> None:
 
 
 def test_login_errors_are_the_same_for_unknown_users_and_wrong_passwords(client: TestClient) -> None:
-    unknown = client.post("/auth/token", data={"username": "nobody", "password": PASSWORD})
-    wrong = client.post("/auth/token", data={"username": "alice", "password": "wrong-password"})
+    unknown = client.post("/auth/token", data={"username": "nobody@example.com", "password": PASSWORD})
+    wrong = client.post("/auth/token", data={"username": "alice@example.com", "password": "wrong-password"})
     assert (unknown.status_code, unknown.json()) == (wrong.status_code, wrong.json())
     assert unknown.status_code == 401
 
@@ -136,8 +136,8 @@ def test_password_login_is_refused_for_oauth_accounts_with_the_same_error(
             await db.commit()
 
     asyncio.run(make_oauth())
-    refused = client.post("/auth/token", data={"username": "alice", "password": PASSWORD})
-    unknown = client.post("/auth/token", data={"username": "nobody", "password": PASSWORD})
+    refused = client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD})
+    unknown = client.post("/auth/token", data={"username": "nobody@example.com", "password": PASSWORD})
     assert (refused.status_code, refused.json()) == (unknown.status_code, unknown.json())
 
 
@@ -155,10 +155,7 @@ def test_sign_up_is_rate_limited_per_client_address(client: TestClient, monkeypa
 
     register_limiter.hits.clear()
     monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "2")
-    body = {"username": "carol", "email": "carol@example.com", "password": PASSWORD}
-    codes = [
-        client.post("/auth/register", json={**body, "username": f"carol{i}", "email": f"c{i}@example.com"}).status_code
-        for i in range(4)
-    ]
+    body = {"email": "carol@example.com", "password": PASSWORD}
+    codes = [client.post("/auth/register", json={**body, "email": f"c{i}@example.com"}).status_code for i in range(4)]
     assert codes == [201, 201, 429, 429]
     register_limiter.hits.clear()

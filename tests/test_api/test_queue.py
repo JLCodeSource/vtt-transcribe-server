@@ -46,8 +46,8 @@ def clean_jobs() -> Iterator[dict[str, dict[str, Any]]]:
 def db(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]:
     async def seed(session: AsyncSession) -> None:
         hashed = get_password_hash(PASSWORD)
-        session.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
-        session.add(User(username="bob", email="bob@example.com", hashed_password=hashed))
+        session.add(User(email="alice@example.com", hashed_password=hashed))
+        session.add(User(email="bob@example.com", hashed_password=hashed))
         await session.commit()
 
     maker = memory_db(seed)
@@ -342,8 +342,8 @@ def client(
     app.dependency_overrides.clear()
 
 
-def login(client: TestClient, username: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+def login(client: TestClient, name: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -393,7 +393,9 @@ def test_cancel_and_retention_endpoints(client: TestClient) -> None:
 def test_user_default_retention_applies_and_item_overrides(client: TestClient, db: Any) -> None:
     async def set_default() -> None:
         async with db() as session:
-            alice = (await session.execute(__import__("sqlalchemy").select(User).where(User.username == "alice"))).scalar_one()
+            alice = (
+                await session.execute(__import__("sqlalchemy").select(User).where(User.email == "alice@example.com"))
+            ).scalar_one()
             alice.retention_mode = "delete"
             await session.commit()
 

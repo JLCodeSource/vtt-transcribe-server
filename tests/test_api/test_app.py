@@ -237,7 +237,7 @@ class TestAPIModels:
         """Should generate readable repr for User."""
         from vtt_server.models import User
 
-        user = User(id=1, username="test", email="test@example.com", hashed_password="hash")
+        user = User(id=1, email="test@example.com", hashed_password="hash")
         repr_str = repr(user)
 
         assert "<User(" in repr_str

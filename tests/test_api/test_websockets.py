@@ -11,7 +11,7 @@ from vtt_server.models import User
 pytestmark = pytest.mark.usefixtures("fake_auth")
 
 # For tests that call the handler directly (bypassing the dependency): an administrator may open any job.
-_ADMIN = User(id=1, username="tester", email="t@example.com", hashed_password="x", is_active=True, is_superuser=True)
+_ADMIN = User(id=1, email="t@example.com", hashed_password="x", is_active=True, is_superuser=True)
 
 
 @pytest.fixture

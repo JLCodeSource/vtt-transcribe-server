@@ -202,7 +202,7 @@ class TestDatabaseUserQueries:
 
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed")
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
@@ -234,14 +234,14 @@ class TestDatabaseUserQueries:
 
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed")
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
         user = await get_user_by_username(mock_db, "testuser")
 
         assert user is not None
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
         mock_db.execute.assert_called_once()
 
     @pytest.mark.asyncio
@@ -273,14 +273,14 @@ class TestUserAuthentication:
         hashed = get_password_hash(password)
 
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password=hashed)
+        mock_user = User(id=1, email="test@example.com", hashed_password=hashed)
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        user = await authenticate_user(mock_db, "testuser", password)
+        user = await authenticate_user(mock_db, "test@example.com", password)
 
         assert user is not None
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
 
     @pytest.mark.asyncio
     async def test_authenticate_user_wrong_password(self) -> None:
@@ -293,11 +293,11 @@ class TestUserAuthentication:
         hashed = get_password_hash(password)
 
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password=hashed)
+        mock_user = User(id=1, email="test@example.com", hashed_password=hashed)
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        user = await authenticate_user(mock_db, "testuser", "wrongpassword")
+        user = await authenticate_user(mock_db, "test@example.com", "wrongpassword")
 
         assert user is None
 
@@ -345,8 +345,8 @@ class TestGetCurrentUser:
         assert exc_info.value.status_code == 401
 
     @pytest.mark.asyncio
-    async def test_get_current_user_no_username_in_token(self) -> None:
-        """Should raise 401 when token has no username."""
+    async def test_get_current_user_no_subject_in_token(self) -> None:
+        """Should raise 401 when token has no subject."""
         from vtt_server.auth import create_access_token, get_current_user
 
         mock_db = AsyncMock()
@@ -383,16 +383,16 @@ class TestGetCurrentUser:
 
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed", is_active=True)
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        token = create_access_token({"sub": "testuser"})
+        token = create_access_token({"sub": "1"})
 
         user = await get_current_user(token=token, db=mock_db)
 
         assert user is not None
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
 
 
 class TestGetCurrentActiveUser:
@@ -404,12 +404,12 @@ class TestGetCurrentActiveUser:
         from vtt_server.auth import get_current_active_user
         from vtt_server.models import User
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed", is_active=True)
 
         user = await get_current_active_user(current_user=mock_user)
 
         assert user is not None
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
 
     @pytest.mark.asyncio
     async def test_get_current_active_user_inactive(self) -> None:
@@ -417,7 +417,7 @@ class TestGetCurrentActiveUser:
         from vtt_server.auth import get_current_active_user
         from vtt_server.models import User
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed", is_active=False)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed", is_active=False)
 
         with pytest.raises(HTTPException) as exc_info:
             await get_current_active_user(current_user=mock_user)
@@ -452,8 +452,8 @@ class TestGetCurrentUserOptional:
         assert user is None
 
     @pytest.mark.asyncio
-    async def test_get_current_user_optional_no_username(self) -> None:
-        """Should return None when token has no username."""
+    async def test_get_current_user_optional_no_subject(self) -> None:
+        """Should return None when token has no subject."""
         from vtt_server.auth import create_access_token, get_current_user_optional
 
         mock_db = AsyncMock()
@@ -487,11 +487,11 @@ class TestGetCurrentUserOptional:
 
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed", is_active=False)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed", is_active=False)
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        token = create_access_token({"sub": "testuser"})
+        token = create_access_token({"sub": "1"})
 
         user = await get_current_user_optional(token=token, db=mock_db)
 
@@ -505,16 +505,16 @@ class TestGetCurrentUserOptional:
 
         mock_db = AsyncMock()
         mock_result = MagicMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hashed", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hashed", is_active=True)
         mock_result.scalar_one_or_none.return_value = mock_user
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        token = create_access_token({"sub": "testuser"})
+        token = create_access_token({"sub": "1"})
 
         user = await get_current_user_optional(token=token, db=mock_db)
 
         assert user is not None
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
 
 
 @pytest.mark.usefixtures("restore_auth_module")
@@ -573,7 +573,7 @@ class TestSecretKeyConfiguration:
             # Create a token to verify secret key is working
             from vtt_server.auth import create_access_token
 
-            token = create_access_token({"sub": "testuser"})
+            token = create_access_token({"sub": "1"})
             assert isinstance(token, str)
 
     def test_secret_key_dev_mode(self) -> None:
@@ -620,7 +620,7 @@ class TestAuthRoutes:
         mock_db.commit = AsyncMock()
         mock_db.refresh = AsyncMock()
 
-        user_data = UserCreate(username="newuser", email="new@example.com", password="password123")
+        user_data = UserCreate(email="new@example.com", password="password123")
 
         with patch("vtt_server.routes.auth.get_password_hash") as mock_hash:
             mock_hash.return_value = "hashed_password"
@@ -631,26 +631,6 @@ class TestAuthRoutes:
             assert mock_db.commit.called
 
     @pytest.mark.asyncio
-    async def test_register_duplicate_username(self) -> None:
-        """Should reject duplicate username."""
-        from vtt_server.models import User
-        from vtt_server.routes.auth import UserCreate, register
-
-        mock_db = AsyncMock()
-        mock_result = MagicMock()
-        existing_user = User(id=1, username="existing", email="other@example.com", hashed_password="hash")
-        mock_result.scalar_one_or_none.return_value = existing_user
-        mock_db.execute = AsyncMock(return_value=mock_result)
-
-        user_data = UserCreate(username="existing", email="new@example.com", password="password123")
-
-        with pytest.raises(HTTPException) as exc_info:
-            await register(user_data, mock_db)
-
-        assert exc_info.value.status_code == 400
-        assert exc_info.value.detail == "Username or email is already registered"
-
-    @pytest.mark.asyncio
     async def test_register_duplicate_email(self) -> None:
         """Should reject duplicate email."""
         from vtt_server.models import User
@@ -658,23 +638,18 @@ class TestAuthRoutes:
 
         mock_db = AsyncMock()
 
-        # First call (username check) returns None, second call (email check) returns user
-        mock_result_username = MagicMock()
-        mock_result_username.scalar_one_or_none.return_value = None
-
         mock_result_email = MagicMock()
-        existing_user = User(id=1, username="other", email="existing@example.com", hashed_password="hash")
+        existing_user = User(id=1, email="existing@example.com", hashed_password="hash")
         mock_result_email.scalar_one_or_none.return_value = existing_user
+        mock_db.execute = AsyncMock(return_value=mock_result_email)
 
-        mock_db.execute = AsyncMock(side_effect=[mock_result_username, mock_result_email])
-
-        user_data = UserCreate(username="newuser", email="existing@example.com", password="password123")
+        user_data = UserCreate(email="existing@example.com", password="password123")
 
         with pytest.raises(HTTPException) as exc_info:
             await register(user_data, mock_db)
 
         assert exc_info.value.status_code == 400
-        assert exc_info.value.detail == "Username or email is already registered"
+        assert exc_info.value.detail == "Email is already registered"
 
     @pytest.mark.asyncio
     async def test_login_route_success(self) -> None:
@@ -684,10 +659,10 @@ class TestAuthRoutes:
 
         mock_db = AsyncMock()
         mock_form = MagicMock()
-        mock_form.username = "testuser"
+        mock_form.username = "test@example.com"
         mock_form.password = "password123"
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True)
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
             with patch("vtt_server.routes.auth.issue_token") as mock_token:
@@ -706,7 +681,7 @@ class TestAuthRoutes:
 
         mock_db = AsyncMock()
         mock_form = MagicMock()
-        mock_form.username = "testuser"
+        mock_form.username = "test@example.com"
         mock_form.password = "wrongpassword"
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
@@ -716,7 +691,7 @@ class TestAuthRoutes:
                 await login(mock_form, mock_db)
 
             assert exc_info.value.status_code == 401
-            assert "Incorrect username or password" in exc_info.value.detail
+            assert "Incorrect email or password" in exc_info.value.detail
 
     @pytest.mark.asyncio
     async def test_read_users_me_route(self) -> None:
@@ -724,11 +699,11 @@ class TestAuthRoutes:
         from vtt_server.models import User
         from vtt_server.routes.auth import read_users_me
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True)
 
         user = await read_users_me(mock_user)
 
-        assert user.username == "testuser"
+        assert user.email == "test@example.com"
         assert user.email == "test@example.com"
 
     def test_create_access_token_with_none_expires_delta(self) -> None:
