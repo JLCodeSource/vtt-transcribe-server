@@ -88,3 +88,21 @@ def test_no_account_id_or_address_is_written_in_the_file() -> None:
 
 def test_inline_policies_are_written_with_jsonencode_never_as_hand_made_strings() -> None:
     assert BACKUPS.count("jsonencode(") >= 3
+
+
+MAIN = (TOFU_DIR / "main.tf").read_text()
+
+
+def test_the_root_volume_backup_tag_is_set_by_the_instance_itself() -> None:
+    """A separate aws_ec2_tag fights root_block_device's tags: every later plan would strip it and stop the snapshots."""
+    root = re.search(r"root_block_device \{(.*?)\n  \}", MAIN, flags=re.DOTALL)
+    assert root, "root_block_device not found in main.tf"
+    assert re.search(r'tags\s*=\s*\{\s*"vtt-backup"\s*=\s*"daily"\s*\}', root.group(1))
+    assert 'resource "aws_ec2_tag"' not in BACKUPS
+
+
+def test_dropping_the_old_tag_resource_keeps_the_tag_on_aws() -> None:
+    removed = re.search(r"^removed \{(.*?)^\}", BACKUPS, flags=re.DOTALL | re.MULTILINE)
+    assert removed, "no removed block for the old aws_ec2_tag"
+    assert "from = aws_ec2_tag.root_volume_backup" in removed.group(1)
+    assert re.search(r"lifecycle \{\s*destroy\s*=\s*false\s*\}", removed.group(1))
