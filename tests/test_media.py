@@ -20,7 +20,11 @@ BUCKET = "vtt-media-test"
 
 @pytest.fixture
 def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    for name, value in (("AWS_ACCESS_KEY_ID", "testing"), ("AWS_SECRET_ACCESS_KEY", "testing"), ("AWS_DEFAULT_REGION", REGION)):
+    for name, value in (
+        ("AWS_ACCESS_KEY_ID", "testing"),
+        ("AWS_SECRET_ACCESS_KEY", "testing"),
+        ("AWS_DEFAULT_REGION", REGION),
+    ):
         monkeypatch.setenv(name, value)
     monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
     monkeypatch.setenv("AWS_CONFIG_FILE", "/nonexistent")
@@ -31,7 +35,8 @@ def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
 
 
 @pytest.fixture
-def s3_store(s3: Any, tmp_path: Path) -> media.S3MediaStore:
+def s3_store(request: pytest.FixtureRequest, tmp_path: Path) -> media.S3MediaStore:
+    request.getfixturevalue("s3")  # the fake S3 must be running before the store makes its client
     return media.S3MediaStore(BUCKET, tmp_path / "cache", region=REGION)
 
 
@@ -55,7 +60,7 @@ def test_commit_puts_the_audio_under_the_owners_prefix(s3: Any, s3_store: media.
     assert s3.get_object(Bucket=BUCKET, Key="users/7/jobs/j1/input.wav")["Body"].read() == b"RIFF-audio"
 
 
-def test_a_lost_cache_is_fetched_back_from_s3(s3: Any, s3_store: media.S3MediaStore) -> None:
+def test_a_lost_cache_is_fetched_back_from_s3(s3_store: media.S3MediaStore) -> None:
     job = upload(s3_store, "j1", payload=b"the real bytes")
     shutil.rmtree(s3_store.cache)  # the box lost its cache (restart, cleanup, new box)
     path = s3_store.local_path(job)
