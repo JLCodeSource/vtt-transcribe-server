@@ -80,6 +80,14 @@ def _add_missing_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(ddl))
 
 
+class EmailCaseConflictError(RuntimeError):
+    """Two accounts have emails that differ only in letter case or surrounding spaces: an operator must resolve them."""
+
+
+def _fold_email_case(sync_conn: Any) -> None:
+    """Stub."""
+
+
 async def init_db() -> None:
     """Initialize database tables."""
     if not database_available or engine is None:
