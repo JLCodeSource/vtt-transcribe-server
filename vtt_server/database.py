@@ -85,7 +85,34 @@ class EmailCaseConflictError(RuntimeError):
 
 
 def _fold_email_case(sync_conn: Any) -> None:
-    """Stub."""
+    """Store every email trimmed and lower-cased, the form sign-in compares; refuse if that would merge two accounts.
+
+    Folding is done here in Python, the same way as at sign-in (SQLite's lower() only folds ASCII). On a clash nothing
+    is changed: an operator decides which account keeps the address, because merging would hand one person's jobs to
+    another.
+    """
+    from sqlalchemy import bindparam, inspect, text
+
+    if "users" not in inspect(sync_conn).get_table_names():
+        return
+    accounts = sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
+    by_folded: dict[str, list[int]] = {}
+    for user_id, email in accounts:
+        by_folded.setdefault(email.strip().lower(), []).append(user_id)
+    clashes = {email: ids for email, ids in by_folded.items() if len(ids) > 1}
+    if clashes:
+        listed = "; ".join(f"{email}: accounts {', '.join(map(str, ids))}" for email, ids in sorted(clashes.items()))
+        msg = (
+            "Cannot start: these accounts' emails differ only in letter case or spaces, and the email is the login "
+            f"name. Change or delete all but one of each, then start again. {listed}"
+        )
+        raise EmailCaseConflictError(msg)
+    update = text("UPDATE users SET email = :email WHERE id = :id").bindparams(bindparam("email"), bindparam("id"))
+    changed = [
+        {"id": user_id, "email": email.strip().lower()} for user_id, email in accounts if email != email.strip().lower()
+    ]
+    if changed:
+        sync_conn.execute(update, changed)
 
 
 async def init_db() -> None:
@@ -100,6 +127,7 @@ async def init_db() -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(_add_missing_columns)
+            await conn.run_sync(_fold_email_case)
     except ImportError:
         # Models not available, skip initialization
         pass
