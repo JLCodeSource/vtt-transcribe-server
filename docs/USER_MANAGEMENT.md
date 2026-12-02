@@ -7,7 +7,9 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 ## Features
 
 ### Authentication & Authorization
-- **User Registration**: Create accounts with email and username
+- **User Registration**: Create accounts with an email and a password. The email is the only login name: there is no
+  separate username. Emails are trimmed and lower-cased when stored and compared, so `Alice@Example.com` and
+  `alice@example.com` are the same account.
 - **JWT-based Authentication**: OAuth2 password flow with secure token-based access
 - **Password Security**: Bcrypt hashing for password storage
 - **Role-based Access**: Support for regular users and superusers
@@ -29,8 +31,9 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 ### Users Table
 ```sql
 - id: Primary key
-- email: Unique email address
-- username: Unique username
+- email: Unique email address, stored trimmed and lower-cased; the login name
+- username: Retired (before 0.4 it was the login name). Kept because existing databases have it NOT NULL UNIQUE:
+  old accounts keep their value, new ones get a random placeholder. Never shown or looked up.
 - hashed_password: Bcrypt-hashed password
 - is_active: Account status flag
 - is_superuser: Admin privileges flag
@@ -68,9 +71,13 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 ## API Endpoints
 
 ### Authentication
-- `POST /auth/register` - Create new user account
-- `POST /auth/token` - Login and receive JWT token
-- `GET /auth/me` - Get current user information
+- `POST /auth/register` - Create an account: `{"email", "password"}`. `400 Email is already registered` when the email
+  exists in any letter case. Answers `{id, email, is_active, is_superuser, must_change_password}`.
+- `POST /auth/token` - Sign in (OAuth2 password form). The form's `username` field carries the **email**, in any letter
+  case; a wrong email or password is `401 Incorrect email or password`. The token's `sub` is the account id.
+- `GET /auth/me` - The signed-in account, the same fields as registration (no username)
+- `GET /oauth/callback/{provider}` - Redirects to the web app with `#token=…&email=…`, or `#error=…`. A new account is
+  created only from an email the provider verified (Google, GitHub); otherwise `#error=email_unverified`.
 
 ### API Key Management
 - `POST /api-keys/` - Create encrypted API key
@@ -138,7 +145,6 @@ curl -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
   -d '{
     "email": "user@example.com",
-    "username": "johndoe",
     "password": "secure_password"
   }'
 ```
@@ -147,7 +153,9 @@ curl -X POST http://localhost:8000/auth/register \
 ```bash
 curl -X POST http://localhost:8000/auth/token \
   -H "Content-Type: application/x-www-form-urlencoded" \
-  -d "username=johndoe&password=secure_password"
+  --data-urlencode "username=user@example.com" --data-urlencode "password=secure_password"
+
+# The OAuth2 form names the field "username"; it carries the email
 
 # Response: {"access_token": "eyJ...", "token_type": "bearer"}
 ```
@@ -209,7 +217,13 @@ curl http://localhost:8000/job-history/stats/summary \
 
 ## Database Migrations
 
-For production use, consider using Alembic for schema migrations:
+On start-up the server adds any columns a newer version introduced and stores every email trimmed and lower-cased (0.4
+made the email the login name). Every account keeps its id, jobs and keys. If two accounts' emails differ only in letter
+case or spaces, the server **refuses to start** and names them (for example `alice@example.com: accounts 2, 5`), and
+changes nothing: merging would hand one person's jobs to another. Change or delete all but one of each by hand (for
+example `UPDATE users SET email = 'alice+old@example.com' WHERE id = 5`), then start again.
+
+For larger schema changes, consider using Alembic:
 
 ```bash
 # Install Alembic
@@ -290,6 +304,6 @@ Accounts that sign in through OAuth have no password to reset.
 Register normally, then promote the account on the server:
 
 ```bash
-docker compose exec <service> python -m vtt_server.manage promote USERNAME
+docker compose exec <service> python -m vtt_server.manage promote you@example.com
 python -m vtt_server.manage list
 ```

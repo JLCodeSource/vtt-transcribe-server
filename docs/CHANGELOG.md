@@ -2,6 +2,17 @@
 
 All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Breaking:** the email is the only login name; usernames are gone from sign-up, sign-in, the API, the web app, the
+  admin page, the `manage` CLI (`promote EMAIL`) and emails. The sign-in form's `username` field carries the email.
+  Emails are stored trimmed and lower-cased and are unique in any letter case.
+- **Upgrade:** start-up folds existing emails and keeps every account and its jobs. It refuses to start, naming the
+  accounts, if two emails differ only in case; resolve them by hand. The `users.username` column stays, unused.
+- Tokens now name the account id; tokens issued before the upgrade stop working, so everyone signs in again.
+- **Security:** an OAuth sign-in creates a new account only from an email the provider verified (`email_unverified`
+  otherwise, which covers Microsoft); accounts already bound to their provider subject sign in as before.
+
 ## 0.3.0
 
 A security and deployment release: the findings of a full security audit are fixed, and the server can now run in
