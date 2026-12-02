@@ -143,11 +143,7 @@ resource "aws_iam_instance_profile" "box" {
   role = aws_iam_role.box.name
 }
 
-# Attached here, not in the instance block, so main.tf is untouched: an in-place change, the box is not replaced.
-resource "aws_iam_instance_profile_association" "box" {
-  instance_id          = aws_instance.vtt.id
-  iam_instance_profile = aws_iam_instance_profile.box.name
-}
+# The profile is attached with iam_instance_profile on aws_instance.vtt in main.tf (an in-place change: no replacement).
 
 # Daily EBS snapshots of the root volume (the whole box: both stacks' Docker volumes). Incremental, 7 kept.
 resource "aws_ec2_tag" "root_volume_backup" {
@@ -174,7 +170,7 @@ resource "aws_iam_role_policy_attachment" "dlm" {
 }
 
 resource "aws_dlm_lifecycle_policy" "ebs" {
-  description        = "vtt: daily snapshots of the box volume, 7 kept"
+  description        = "vtt daily snapshots of the box volume - 7 kept"
   execution_role_arn = aws_iam_role.dlm.arn
   state              = "ENABLED"
 
