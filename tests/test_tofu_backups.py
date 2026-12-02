@@ -58,7 +58,7 @@ def test_the_role_is_assumed_by_ec2_and_attached_to_the_box() -> None:
     """`tofu validate` rejects aws_iam_instance_profile_association (no such resource): the profile goes on the instance."""
     assert "ec2.amazonaws.com" in block("aws_iam_role", "box")
     assert "aws_iam_instance_profile_association" not in BACKUPS
-    assert "iam_instance_profile = aws_iam_instance_profile.box.name" in (TOFU_DIR / "main.tf").read_text()
+    assert re.search(r"iam_instance_profile\s*=\s*aws_iam_instance_profile\.box\.name", (TOFU_DIR / "main.tf").read_text())
 
 
 def test_the_snapshot_policy_description_uses_only_characters_dlm_accepts() -> None:
