@@ -2,21 +2,22 @@
 # On-box monitor: publish four CloudWatch custom metrics (namespace VTT/Box) every 5 minutes (vtt-monitor.timer).
 # The alarms on them live in tofu/monitoring.tf and email the SNS topic there.
 #   DiskUsedPercent  root filesystem use, in percent
-#   BackupAgeHours   hours since the backup's last-success marker was touched (9999 if it does not exist)
+#   BackupAgeHours   hours since backup-state/last-success was written; 9999 if it is missing or backup-state/last-failure exists
 #   UpdateFailed     1 while vtt-edge-update.service is in the failed state, else 0
 #   Heartbeat        always 1: if it stops arriving, the box or this timer is dead
 # `monitor.sh --fire disk|backup|update` publishes one breaching value so the alarm can be seen to fire (the next
 # regular run puts the real value back and the alarm clears). See "Monitoring and alerts" in docs/AWS_EDGE.md.
 # The AWS CLI runs from a pinned image on the host network (IMDSv2 allows one hop, so a bridged container could not read
 # the instance role). The only permission it needs is cloudwatch:PutMetricData (tofu/monitoring.tf).
-# VTT_AWS, VTT_DF, VTT_SYSTEMCTL and VTT_BACKUP_MARKER replace the real commands in the tests.
+# VTT_AWS, VTT_DF and VTT_SYSTEMCTL replace the real commands in the tests.
 set -eu
 
 REGION="eu-west-2"
 NAMESPACE="VTT/Box"
-AWS_CLI_IMAGE="amazon/aws-cli:2.22.0"
+AWS_CLI_IMAGE="amazon/aws-cli:2.22.35"
 UPDATE_UNIT="vtt-edge-update.service"
-BACKUP_MARKER="${VTT_BACKUP_MARKER:-/var/lib/vtt-backup/last-success}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
 MISSING_BACKUP_HOURS=9999
 
 aws_cli() {
@@ -39,11 +40,11 @@ disk_used_percent() {
 }
 
 backup_age_hours() {
-  if [ ! -e "$BACKUP_MARKER" ]; then
+  if [ -e "$BACKUP_STATE/last-failure" ] || [ ! -e "$BACKUP_STATE/last-success" ]; then
     echo "$MISSING_BACKUP_HOURS"
     return
   fi
-  awk -v now="$(date +%s)" -v then="$(stat -c %Y "$BACKUP_MARKER")" 'BEGIN { printf "%.2f", (now - then) / 3600 }'
+  awk -v now="$(date +%s)" -v then="$(stat -c %Y "$BACKUP_STATE/last-success")" 'BEGIN { printf "%.2f", (now - then) / 3600 }'
 }
 
 update_failed() {
