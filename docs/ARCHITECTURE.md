@@ -7,7 +7,7 @@ How the three vtt repositories build and publish, and how the server runs on the
 
 | Repository | What it is | Published as |
 | --- | --- | --- |
-| [vtt-transcribe](https://github.com/JLCodeSource/vtt-transcribe) | The core: transcription, translation and speaker identification, as a Python library and CLI | PyPI `vtt-transcribe`; GHCR `vtt-transcribe` images |
+| [vtt-transcribe](https://github.com/JLCodeSource/vtt-transcribe) | The core: transcription, translation and speaker identification, as a Python library and CLI | PyPI `vtt-transcribe`; Docker Hub and GHCR `vtt-transcribe` images |
 | vtt-transcribe-server (this repo) | FastAPI server with its own Svelte web UI, accounts, job queue, retention and email; depends on the core from PyPI | PyPI `vtt-transcribe-server`; GHCR `vtt-transcribe-server` images |
 | [vtt-transcribe-web](https://github.com/JLCodeSource/vtt-transcribe-web) | A standalone static web app that transcribes in the browser; it talks to no server | GitHub Pages; GHCR `vtt-transcribe-web:edge` |
 
@@ -32,7 +32,7 @@ flowchart LR
 
   coreMain -->|docker-edge.yml| coreEdge["GHCR vtt-transcribe:edge, :edge-local"]
   coreTag -->|release.yml / publish.yml| corePyPI["PyPI vtt-transcribe"]
-  coreTag -->|release.yml| coreRel["GHCR vtt-transcribe:X.Y.Z"]
+  coreTag -->|docker-publish.yml| coreRel["Docker Hub and GHCR vtt-transcribe:X.Y.Z"]
 
   corePyPI -. "dependency vtt-transcribe[sherpa]" .-> srvMain
   srvMain -->|edge.yml| srvEdge["GHCR vtt-transcribe-server:edge, :edge-local"]

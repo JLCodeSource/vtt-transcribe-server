@@ -73,7 +73,7 @@ How the three repos build, publish and deploy, with diagrams: [docs/ARCHITECTURE
 
 | Repo | Visibility | Contents |
 |------|-----------|----------|
-| `vtt-transcribe` | public | Python CLI/library: Whisper transcription, chunking, diarization, translator. Published to PyPI + GHCR. |
+| `vtt-transcribe` | public | Python CLI/library: Whisper transcription, chunking, diarization, translator. Published to PyPI, Docker Hub and GHCR. |
 | `vtt-transcribe-server` (this repo) | public | FastAPI API, users/OAuth/DB, Svelte web app, Docker/compose. **Depends on** `vtt-transcribe`. |
 | `vtt-transcribe-web` | public | Separate static (BYOK/WASM) web app. |
 
