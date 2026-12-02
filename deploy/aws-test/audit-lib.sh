@@ -214,4 +214,23 @@ check_prod_smtp() {
   verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }
 
-check_maintenance() { :; }
+# check_maintenance "<VTT_MAINTENANCE in .env>": stdin is VTT_MAINTENANCE inside the running Caddy. Informational when the
+# two agree (either state passes); fails when .env was changed but Caddy not yet recreated, or the value is not on/off.
+check_maintenance() {
+  wanted=${1:-off}                # unset is off, as in compose.yml and the Caddyfile
+  running=$(tail -n 1)
+  running=${running:-off}
+  case "$wanted" in
+    on) meaning="both sites answer 503 everywhere but /health" ;;
+    off) meaning="sites served normally" ;;
+    *) meaning="" ;;
+  esac
+  if [ -z "$meaning" ]; then
+    problem=" VTT_MAINTENANCE=$wanted in .env is neither on nor off (Caddy treats it as off)"
+  elif [ "$running" != "$wanted" ]; then
+    problem=" .env says $wanted but Caddy runs with $running: run ./update.sh to recreate it"
+  else
+    problem=""
+  fi
+  verdict maintenance "$problem" "switch not applied:" "$wanted ($meaning)"
+}
