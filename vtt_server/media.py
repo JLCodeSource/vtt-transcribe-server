@@ -1,5 +1,7 @@
 """Where a job's media lives: its uploaded audio (the only file a job keeps; texts and versions are in the database)."""
 
+import shutil
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -25,10 +27,10 @@ class LocalMediaStore:
         return Path(job["audio_path"])
 
     def delete_job(self, job: dict[str, Any]) -> None:
-        pass
+        shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
 
     def delete_user(self, user_id: int) -> None:
-        pass
+        """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
 
 
 class S3MediaStore:
@@ -53,8 +55,27 @@ class S3MediaStore:
             self.client.download_file(self.bucket, self.key(job), str(path))
         return path
 
+    def _keys(self, prefix: str) -> Iterator[str]:
+        for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
+            for obj in page.get("Contents", []):
+                yield obj["Key"]
+
+    def _delete_keys(self, keys: Iterable[str]) -> None:
+        batch: list[str] = []
+        for key in [*keys, None]:
+            if key is not None:
+                batch.append(key)
+            if batch and (key is None or len(batch) == 1000):  # delete_objects takes at most 1000 keys
+                self.client.delete_objects(Bucket=self.bucket, Delete={"Objects": [{"Key": k} for k in batch]})
+                batch = []
+
     def delete_job(self, job: dict[str, Any]) -> None:
-        pass
+        job_id, user_id = job["job_id"], job.get("user_id")
+        if user_id is not None:
+            self._delete_keys(self._keys(f"users/{user_id}/jobs/{job_id}/"))
+        else:  # owner unknown: find the job by id (a scan, but only for jobs missing from memory)
+            self._delete_keys(k for k in self._keys("users/") if f"/jobs/{job_id}/" in k)
+        shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
 
     def delete_user(self, user_id: int) -> None:
-        pass
+        self._delete_keys(self._keys(f"users/{user_id}/"))
