@@ -5,6 +5,7 @@ import os
 import warnings
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dotenv import load_dotenv
@@ -193,3 +194,31 @@ def restore_auth_module() -> Iterator[None]:
         importlib.reload(auth)
     finally:
         mp.undo()
+
+
+MEDIA_REGION = "eu-west-2"
+MEDIA_BUCKET = "vtt-media-test"
+
+
+@pytest.fixture
+def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """moto's in-process S3 with an empty media bucket (no real AWS, no real credentials); yields a client for it."""
+    import boto3
+    from moto import mock_aws
+
+    from vtt_server import media
+
+    for name, value in (
+        ("AWS_ACCESS_KEY_ID", "testing"),
+        ("AWS_SECRET_ACCESS_KEY", "testing"),
+        ("AWS_DEFAULT_REGION", MEDIA_REGION),
+        ("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent"),
+        ("AWS_CONFIG_FILE", "/nonexistent"),
+    ):
+        monkeypatch.setenv(name, value)
+    media.reset()  # no client may outlive the fake it was made for
+    with mock_aws():
+        client = boto3.client("s3", region_name=MEDIA_REGION)
+        client.create_bucket(Bucket=MEDIA_BUCKET, CreateBucketConfiguration={"LocationConstraint": MEDIA_REGION})
+        yield client
+    media.reset()

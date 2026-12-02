@@ -6,36 +6,19 @@ The S3 path runs against moto's in-process fake: no real AWS, no credentials.
 import os
 import shutil
 import time
-from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import boto3
 import pytest
-from moto import mock_aws
 
+from tests.conftest import MEDIA_BUCKET as BUCKET
+from tests.conftest import MEDIA_REGION as REGION
 from vtt_server import media
-
-REGION = "eu-west-2"
-BUCKET = "vtt-media-test"
 
 
 @pytest.fixture
-def s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    for name, value in (
-        ("AWS_ACCESS_KEY_ID", "testing"),
-        ("AWS_SECRET_ACCESS_KEY", "testing"),
-        ("AWS_DEFAULT_REGION", REGION),
-    ):
-        monkeypatch.setenv(name, value)
-    monkeypatch.setenv("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent")
-    monkeypatch.setenv("AWS_CONFIG_FILE", "/nonexistent")
-    media.reset()
-    with mock_aws():
-        client = boto3.client("s3", region_name=REGION)
-        client.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION})
-        yield client
-    media.reset()
+def s3(fake_s3: Any) -> Any:
+    return fake_s3
 
 
 @pytest.fixture

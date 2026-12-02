@@ -10,13 +10,12 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-import boto3
 import pytest
 from fastapi.testclient import TestClient
-from moto import mock_aws
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
+from tests.conftest import MEDIA_BUCKET as BUCKET
 from tests.conftest import OpenDb
 from tests.test_api.test_queue import PASSWORD, login, submit
 from vtt_server import jobqueue, media
@@ -27,29 +26,14 @@ from vtt_server.jobstore import store
 from vtt_server.models import User
 from vtt_server.routes import transcription as tx
 
-REGION = "eu-west-2"
-BUCKET = "vtt-media-test"
-
 
 @pytest.fixture
-def s3(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
-    for name, value in (
-        ("AWS_ACCESS_KEY_ID", "testing"),
-        ("AWS_SECRET_ACCESS_KEY", "testing"),
-        ("AWS_DEFAULT_REGION", REGION),
-        ("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent"),
-        ("AWS_CONFIG_FILE", "/nonexistent"),
-        ("VTT_MEDIA_STORE", "s3"),
-        ("VTT_MEDIA_BUCKET", BUCKET),
-        ("VTT_DATA_DIR", str(tmp_path / "cache")),
-    ):
-        monkeypatch.setenv(name, value)
-    media.reset()
-    with mock_aws():
-        client = boto3.client("s3", region_name=REGION)
-        client.create_bucket(Bucket=BUCKET, CreateBucketConfiguration={"LocationConstraint": REGION})
-        yield client
-    media.reset()
+def s3(fake_s3: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """The fake S3, with the server configured the way production is."""
+    monkeypatch.setenv("VTT_MEDIA_STORE", "s3")
+    monkeypatch.setenv("VTT_MEDIA_BUCKET", BUCKET)
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path / "cache"))
+    return fake_s3
 
 
 @pytest.fixture
