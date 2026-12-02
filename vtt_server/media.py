@@ -30,8 +30,10 @@ class LocalMediaStore:
     def delete_job(self, job: dict[str, Any]) -> None:
         shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
 
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:  # type: ignore[empty-body]
-        ...
+    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
+        """Bytes in the given jobs' folders."""
+        folders = (self.job_dir(job["job_id"]) for job in jobs)
+        return sum(f.stat().st_size for folder in folders if folder.is_dir() for f in folder.rglob("*") if f.is_file())
 
     def delete_user(self, user_id: int) -> None:
         """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
@@ -59,10 +61,12 @@ class S3MediaStore:
             self.client.download_file(self.bucket, self.key(job), str(path))
         return path
 
-    def _keys(self, prefix: str) -> Iterator[str]:
+    def _objects(self, prefix: str) -> Iterator[dict[str, Any]]:
         for page in self.client.get_paginator("list_objects_v2").paginate(Bucket=self.bucket, Prefix=prefix):
-            for obj in page.get("Contents", []):
-                yield obj["Key"]
+            yield from page.get("Contents", [])
+
+    def _keys(self, prefix: str) -> Iterator[str]:
+        return (obj["Key"] for obj in self._objects(prefix))
 
     def _delete_keys(self, keys: Iterable[str]) -> None:
         pending = iter(keys)
@@ -80,5 +84,14 @@ class S3MediaStore:
     def delete_user(self, user_id: int) -> None:
         self._delete_keys(self._keys(f"users/{user_id}/"))
 
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:  # type: ignore[empty-body]
-        ...
+    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
+        """Bytes in the bucket for the given jobs: one listing per owner, not one per job."""
+        wanted: dict[Any, set[str]] = {}
+        for job in jobs:
+            wanted.setdefault(job.get("user_id"), set()).add(job["job_id"])
+        return sum(
+            obj["Size"]
+            for owner, ids in wanted.items()
+            for obj in self._objects(f"users/{owner}/jobs/")
+            if obj["Key"].split("/")[3] in ids
+        )
