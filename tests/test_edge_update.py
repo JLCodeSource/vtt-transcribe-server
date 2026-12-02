@@ -1,11 +1,10 @@
 """update.sh keeps the HTTPS front running next to the server."""
 
 import os
-import shutil
 import subprocess
 from pathlib import Path
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, write_executable
 
 
 def poller_up_line() -> str:
@@ -32,17 +31,15 @@ def test_two_poller_runs_never_overlap(tmp_path: Path) -> None:
     """The timer and a deploy's run must not recreate containers at the same moment (seen live: a name conflict)."""
     stack = tmp_path / "stack"
     stack.mkdir()
-    shutil.copy(AWS_TEST_DIR / "update.sh", stack / "update.sh")
-    (stack / "update-prod.sh").write_text("#!/bin/sh\nexit 0\n")
+    write_executable(stack / "update.sh", (AWS_TEST_DIR / "update.sh").read_text())
+    write_executable(stack / "update-prod.sh", "#!/bin/sh\nexit 0\n")
     bindir = tmp_path / "bin"
     bindir.mkdir()
     log = tmp_path / "log"
-    (bindir / "docker").write_text(
-        "#!/bin/sh\n"
-        'case "$*" in *" up "*) echo "start $$" >> "' + str(log) + '"; sleep 0.5; echo "end $$" >> "' + str(log) + '";; esac\n'
+    write_executable(
+        bindir / "docker",
+        f'#!/bin/sh\ncase "$*" in *" up "*) echo "start $$" >> "{log}"; sleep 0.5; echo "end $$" >> "{log}";; esac\n',
     )
-    for script in (stack / "update.sh", stack / "update-prod.sh", bindir / "docker"):
-        script.chmod(0o755)
     env = {**os.environ, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}"}
 
     runs = [subprocess.Popen([str(stack / "update.sh")], env=env, stdout=subprocess.DEVNULL) for _ in range(2)]
