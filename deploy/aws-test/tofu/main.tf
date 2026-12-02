@@ -141,6 +141,7 @@ resource "aws_instance" "vtt" {
   root_block_device {
     volume_size = var.disk_gb
     volume_type = "gp3"
+    tags        = { "vtt-backup" = "daily" } # backups.tf: the DLM policy snapshots volumes with this tag
   }
 
   metadata_options {
