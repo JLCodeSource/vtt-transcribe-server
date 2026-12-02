@@ -5,6 +5,7 @@
 
 import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
@@ -17,14 +18,19 @@ SCRIPT = AWS_TEST_DIR / "monitor.sh"
 
 
 class Box:
-    """A fake host: stub commands in a bin dir, and a backup marker whose age we control."""
+    """A fake ~/vtt-edge: monitor.sh copied into it (it finds backup-state/ next to itself), plus stub commands."""
 
     def __init__(self, root: Path) -> None:
         self.root = root
         self.bin = root / "bin"
         self.bin.mkdir()
+        self.script = root / "monitor.sh"
+        shutil.copy(SCRIPT, self.script)
+        self.state = root / "backup-state"
+        self.state.mkdir()
+        self.marker = self.state / "last-success"
+        self.failure = self.state / "last-failure"
         self.calls = root / "aws-calls"
-        self.marker = root / "last-success"
         self.set_disk(40)
         self.set_update_state("active")
         self.set_backup_age_hours(1)
@@ -53,9 +59,8 @@ class Box:
             "VTT_AWS": str(self.bin / "aws"),
             "VTT_DF": str(self.bin / "df"),
             "VTT_SYSTEMCTL": str(self.bin / "systemctl"),
-            "VTT_BACKUP_MARKER": str(self.marker),
         }
-        return subprocess.run([str(SCRIPT), *args], capture_output=True, text=True, env=env, check=False)
+        return subprocess.run([str(self.script), *args], capture_output=True, text=True, env=env, check=False)
 
     def metrics(self) -> dict[str, float]:
         """{metric name: value} from the put-metric-data calls."""
@@ -110,6 +115,20 @@ def test_a_missing_backup_marker_reads_as_very_stale(box: Box) -> None:
     box.run()
 
     assert box.metrics()["BackupAgeHours"] >= 999
+
+
+def test_an_existing_last_failure_marker_reads_as_a_failed_backup_whatever_the_last_success(box: Box) -> None:
+    box.failure.write_text("2026-12-02T02:00:00Z dump\n")
+
+    box.run()
+
+    assert box.metrics()["BackupAgeHours"] >= 9999
+
+
+def test_the_pinned_aws_cli_image_is_the_one_the_backup_script_uses() -> None:
+    backup = re.search(r"AWSCLI_IMAGE=(\S+)", (AWS_TEST_DIR / "backup-prod.sh").read_text())
+    assert backup
+    assert backup.group(1) in SCRIPT.read_text()
 
 
 def test_a_failed_update_unit_is_reported(box: Box) -> None:
