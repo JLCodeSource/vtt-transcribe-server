@@ -112,10 +112,32 @@ class S3MediaStore:
         )
 
     def release(self, job: dict[str, Any]) -> None:
-        """Stub."""
+        """Drop the job's cached copy (the bucket keeps the original)."""
+        shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
 
-    def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:  # type: ignore[empty-body]
-        """Stub."""
+    def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:
+        """Delete objects of jobs not in ``known`` whose newest object is older than ``cutoff`` (epoch seconds)."""
+        newest: dict[str, float] = {}
+        keys: dict[str, list[str]] = {}
+        for obj in self._objects("users/"):
+            job_id = job_id_of(obj["Key"])
+            if job_id is None or job_id in known:
+                continue
+            newest[job_id] = max(newest.get(job_id, 0.0), obj["LastModified"].timestamp())
+            keys.setdefault(job_id, []).append(obj["Key"])
+        removed = sorted(job_id for job_id, stamp in newest.items() if stamp < cutoff)
+        self._delete_keys(key for job_id in removed for key in keys[job_id])
+        for job_id in removed:
+            shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+        return removed
 
-    def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:  # type: ignore[empty-body]
-        """Stub."""
+    def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:
+        """Remove cached job folders older than ``cutoff``, except ``keep`` (jobs queued or running)."""
+        if not self.cache.is_dir():
+            return []
+        removed = []
+        for entry in sorted(self.cache.iterdir()):
+            if entry.is_dir() and entry.name not in keep and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+                removed.append(entry.name)
+        return removed
