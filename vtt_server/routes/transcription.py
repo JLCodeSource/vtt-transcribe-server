@@ -21,7 +21,7 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import mailer, retention, versions
+from vtt_server import mailer, media, retention, versions
 from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -130,14 +130,9 @@ MAX_SPEAKERS = 12
 SUPPORTED_EXTENSIONS = {".mp3", ".mp4", ".wav", ".m4a", ".ogg", ".mpeg", ".mpga", ".webm"}
 
 
-def _data_root() -> Path:
-    """The folder holding one sub-folder per job (``VTT_DATA_DIR``)."""
-    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
-
-
 def _job_dir(job_id: str) -> Path:
     """Directory holding a job's uploaded audio (kept so speaker sample clips and re-diarization work)."""
-    return _data_root() / job_id
+    return media.data_root() / job_id
 
 
 def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
@@ -205,7 +200,7 @@ def _orphan_grace() -> timedelta:
 
 
 def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
-    root = _data_root()
+    root = media.data_root()
     if not root.is_dir():
         return []
     removed = []
