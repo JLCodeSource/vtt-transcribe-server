@@ -28,11 +28,10 @@ aws_cli() {
 }
 
 publish() { # publish <metric=value>...
-  set --  $(for kv in "$@"; do
-    name="${kv%%=*}"
-    echo "MetricName=$name,Value=${kv#*=}"
-  done)
-  aws_cli cloudwatch put-metric-data --region "$REGION" --namespace "$NAMESPACE" --metric-data "$@"
+  data=""
+  for kv in "$@"; do data="$data MetricName=${kv%%=*},Value=${kv#*=}"; done
+  # shellcheck disable=SC2086 # one shorthand argument per metric, none contains a space
+  aws_cli cloudwatch put-metric-data --region "$REGION" --namespace "$NAMESPACE" --metric-data $data
 }
 
 disk_used_percent() {
