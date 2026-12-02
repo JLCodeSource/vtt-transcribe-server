@@ -128,7 +128,7 @@ def test_an_aws_failure_fails_the_run_so_the_unit_shows_it(box: Box) -> None:
 
 @pytest.mark.parametrize(
     ("kind", "metric", "value"),
-    [("disk", "DiskUsedPercent", 100), ("backup", "BackupAgeHours", 999), ("update", "UpdateFailed", 1)],
+    [("disk", "DiskUsedPercent", 100), ("backup", "BackupAgeHours", 9999), ("update", "UpdateFailed", 1)],
 )
 def test_fire_publishes_one_breaching_value_for_that_alert_only(box: Box, kind: str, metric: str, value: int) -> None:
     result = box.run("--fire", kind)
@@ -147,7 +147,7 @@ def test_fire_refuses_an_unknown_alert(box: Box) -> None:
 def test_the_aws_cli_runs_from_a_pinned_image_that_can_reach_the_instance_role() -> None:
     text = SCRIPT.read_text()
 
-    image = re.search(r"amazon/aws-cli:(\S+)", text)
+    image = re.search(r"amazon/aws-cli:([\w.]+)", text)
     assert image
     assert re.fullmatch(r"\d+\.\d+\.\d+", image.group(1)), "pin an exact version, never latest"
     assert "--network host" in text, "IMDSv2 allows one hop: a bridged container cannot read the instance role"
