@@ -6,6 +6,13 @@ app (`frontend/`), and Docker / docker-compose deployment.
 This repo was extracted (with full git history) from
 [JLCodeSource/vtt-transcribe](https://github.com/JLCodeSource/vtt-transcribe).
 
+## Status
+
+**Maintenance mode.** Security fixes, plus one grouped minor/patch dependency update a month; no new features are planned. Issues are welcome.
+
+- Latest release: [0.3.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.3.0) (PyPI and GHCR).
+- Production: https://vtt-transcribe.co.uk. Edge (latest `main`, test data): https://edge.vtt-transcribe.co.uk.
+
 ## Install and run
 
 Pick one. All three serve the web app and the API from one address; sign up in the browser to create the first account.
