@@ -163,3 +163,44 @@ def test_a_job_that_cannot_be_saved_leaves_nothing_in_the_bucket(client: TestCli
     with patch.object(store, "save", database_down), pytest.raises(RuntimeError):
         submit(client, login(client, "alice"))
     assert objects(s3) == {}
+
+
+def _finished_job(client: TestClient) -> tuple[str, dict[str, str]]:
+    """A completed job whose cached audio was released when it finished: only the bucket has it."""
+    alice = login(client, "alice")
+    job_id = submit(client, alice)["job_id"]
+
+    class Transcriber:
+        def detect_language(self, _path: Any) -> str:
+            return "en"
+
+        def transcribe(self, _path: Any) -> str:
+            return "[00:00:00 - 00:00:05] hello\n[00:00:05 - 00:00:09] again"
+
+    with patch.object(tx, "make_transcriber", return_value=Transcriber()):
+        asyncio.run(tx.run_job(tx.jobs[job_id]))
+    assert not media.current().job_dir(job_id).exists()
+    return job_id, alice
+
+
+def test_rediarizing_a_finished_job_fetches_its_audio_back(client: TestClient) -> None:
+    job_id, alice = _finished_job(client)
+    heard: list[bytes] = []
+
+    def diarizer(path: Path, _speakers: Any) -> list[tuple[float, float, str]]:
+        heard.append(Path(path).read_bytes())
+        return [(0.0, 9.0, "SPEAKER_00")]
+
+    with patch.object(tx, "run_diarizer", diarizer):
+        r = client.post(f"/api/jobs/{job_id}/rediarize", headers=alice, json={"num_speakers": 1})
+    assert r.status_code == 200, r.text
+    assert heard == [b"audio"]
+
+
+def test_audio_gone_from_the_bucket_is_reported_as_unavailable(client: TestClient, s3: Any) -> None:
+    job_id, alice = _finished_job(client)
+    for key in objects(s3):
+        s3.delete_object(Bucket=BUCKET, Key=key)
+    r = client.post(f"/api/jobs/{job_id}/rediarize", headers=alice, json={"num_speakers": 1})
+    assert r.status_code == 404
+    assert "no longer available" in r.json()["detail"]
