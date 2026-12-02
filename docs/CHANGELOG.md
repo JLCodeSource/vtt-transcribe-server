@@ -2,7 +2,10 @@
 
 All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 0.3.0
+
+A security and deployment release: the findings of a full security audit are fixed, and the server can now run in
+production behind an HTTPS reverse proxy.
 
 - **Security:** OAuth accounts are now keyed on the provider's stable user id, not the email. Microsoft does not verify the
   email claim (nOAuth), so a user in another tenant could set a victim's address and sign in to the victim's account. The
@@ -11,6 +14,23 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
   **Existing Microsoft accounts cannot link that way** and are refused with "already registered with a different login
   method" until an administrator removes the old account or binds its subject.
 - A provider token with no stable subject, or a GitHub API failure, now ends in a failed sign-in (`oauth_failed`).
+- **Security:** per-address rate limits see the real client behind a reverse proxy: trust forwarded headers only from
+  the proxy's address (`FORWARDED_ALLOW_IPS`), never `*`. Sign-in, registration and other open routes are rate limited.
+- **Security:** uploads are capped before they are parsed (`/api/transcribe`, `/api/diarize`, `/api/detect-language`),
+  and every job route checks that the job belongs to the caller. Account and auth fixes from the audit (password and
+  session handling).
+- **New:** optional per-user storage cap (`VTT_USER_STORAGE_QUOTA_BYTES`; uploads past it get `413`, usage shows on
+  Profile), and the retention sweep also removes job folders left by a crash. It checks the database first and skips a
+  round if the database cannot be read.
+- **New:** a privacy notice (linked from sign-in and the footer) with the real retention figures. Deleting an account
+  now also removes the folders of jobs that were not loaded in memory.
+- **New:** when `ENVIRONMENT=staging`, every page shows a "test data only" banner in the HTML itself.
+- **Deployment:** `deploy/aws-test` runs an edge stack (latest main) and a production stack (a pinned release with
+  PostgreSQL) side by side behind Caddy with Let's Encrypt, on a hardened host (ufw, fail2ban, unattended upgrades, swap,
+  log rotation), with DNS and OpenTofu state as code, a memory budget for a 2 GB host and an exposure audit. See
+  `docs/AWS_EDGE.md`.
+- Engineering: strict checks (ruff format, `pytest -W error`, svelte-check, ESLint flat config, Prettier) and security
+  scans in CI; dependency updates (including minimatch for an npm advisory).
 
 ## 0.2.2
 
