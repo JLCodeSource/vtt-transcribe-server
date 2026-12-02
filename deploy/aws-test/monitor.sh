@@ -18,7 +18,7 @@ AWS_CLI_IMAGE="amazon/aws-cli:2.22.35"
 UPDATE_UNIT="vtt-edge-update.service"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
-MISSING_BACKUP_HOURS=9999
+NO_GOOD_BACKUP_HOURS=9999
 
 aws_cli() {
   if [ -n "${VTT_AWS:-}" ]; then
@@ -41,7 +41,7 @@ disk_used_percent() {
 
 backup_age_hours() {
   if [ -e "$BACKUP_STATE/last-failure" ] || [ ! -e "$BACKUP_STATE/last-success" ]; then
-    echo "$MISSING_BACKUP_HOURS"
+    echo "$NO_GOOD_BACKUP_HOURS"
     return
   fi
   awk -v now="$(date +%s)" -v then="$(stat -c %Y "$BACKUP_STATE/last-success")" 'BEGIN { printf "%.2f", (now - then) / 3600 }'
@@ -64,7 +64,7 @@ case "${1:-}" in
   --fire)
     case "${2:-}" in
       disk) publish "DiskUsedPercent=100" ;;
-      backup) publish "BackupAgeHours=$MISSING_BACKUP_HOURS" ;;
+      backup) publish "BackupAgeHours=$NO_GOOD_BACKUP_HOURS" ;;
       update) publish "UpdateFailed=1" ;;
       *) usage ;;
     esac
