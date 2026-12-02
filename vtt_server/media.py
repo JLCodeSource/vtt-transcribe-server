@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.exceptions import ClientError
 
 
 def file_name(job: dict[str, Any]) -> str:
@@ -102,7 +103,12 @@ class S3MediaStore:
         path = self.job_dir(job["job_id"]) / file_name(job)
         if not path.exists():
             path.parent.mkdir(parents=True, exist_ok=True)
-            self.client.download_file(self.bucket, self.key(job), str(path))
+            try:
+                self.client.download_file(self.bucket, self.key(job), str(path))
+            except ClientError as exc:
+                if exc.response.get("Error", {}).get("Code") in {"404", "NoSuchKey"}:
+                    raise FileNotFoundError(self.key(job)) from exc
+                raise
         return path
 
     def _objects(self, prefix: str) -> Iterator[dict[str, Any]]:
