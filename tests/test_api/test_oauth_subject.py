@@ -222,3 +222,18 @@ def test_a_legacy_account_is_linked_whatever_case_the_provider_uses(
     make_oauth_user(three_users, "alice", "google", None)
     assert "email=alice%40example.com" in callback(client, "google", google("g-1", "ALICE@example.com"))
     assert users(three_users)["alice"].oauth_subject == "g-1"
+
+
+def test_an_unverified_email_never_creates_an_account(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    location = callback(client, "microsoft", microsoft(TENANT, OBJECT, "carol@example.com"))
+    assert location == f"{FRONTEND}#error=email_unverified"
+    assert len(users(three_users)) == 3
+
+
+def test_a_microsoft_account_already_bound_to_its_subject_still_signs_in(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "microsoft", f"{TENANT}:{OBJECT}")
+    assert "#token=" in callback(client, "microsoft", microsoft(TENANT, OBJECT, "anything@example.com"))
