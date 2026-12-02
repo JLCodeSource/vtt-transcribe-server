@@ -135,10 +135,15 @@ def _job_dir(job_id: str) -> Path:
     return media.data_root() / job_id
 
 
-def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
+def _input_path(job_id: str, extension: str) -> Path:
+    """Where a job's upload is written (``<job folder>/input<ext>``), with its folder created."""
     directory = _job_dir(job_id)
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{Path(filename).suffix.lower()}"
+    return directory / f"input{extension.lower()}"
+
+
+def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
+    path = _input_path(job_id, Path(filename).suffix)
     path.write_bytes(content)
     jobs[job_id]["audio_path"] = str(path)
     return path
@@ -321,10 +326,8 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
-    file_ext = _supported_extension(file.filename)
-    directory = _job_dir(job["job_id"])
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{file_ext}"
+    path = _input_path(job["job_id"], _supported_extension(file.filename))
+    directory = path.parent
     cap = storage_cap()
     used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
