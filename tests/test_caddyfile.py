@@ -43,7 +43,7 @@ def test_the_acme_email_is_read_from_the_environment_never_written_in_the_file()
     text = CADDYFILE.read_text()
 
     assert "email {$ACME_EMAIL}" in text
-    assert "@" not in text
+    assert not re.search(r"[\w.+-]+@[\w-]+\.[\w.-]+", text)  # no address; a bare "@" names a Caddy matcher
 
 
 def test_forwarded_headers_from_clients_are_not_trusted() -> None:
