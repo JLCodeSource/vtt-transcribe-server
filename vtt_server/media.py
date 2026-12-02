@@ -63,6 +63,9 @@ class S3MediaStore:
     def job_dir(self, job_id: str) -> Path:
         return self.cache / job_id
 
+    def _drop_cache(self, job_id: str) -> None:
+        shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+
     def key(self, job: dict[str, Any]) -> str:
         return job_prefix(job["user_id"], job["job_id"]) + file_name(job)
 
@@ -94,7 +97,7 @@ class S3MediaStore:
             self._delete_keys(self._keys(job_prefix(user_id, job_id)))
         else:  # owner unknown: find the job by id (a scan, but only for jobs missing from memory)
             self._delete_keys(k for k in self._keys("users/") if job_id_of(k) == job_id)
-        shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+        self._drop_cache(job_id)
 
     def delete_user(self, user_id: int) -> None:
         self._delete_keys(self._keys(owner_prefix(user_id)))
@@ -113,7 +116,7 @@ class S3MediaStore:
 
     def release(self, job: dict[str, Any]) -> None:
         """Drop the job's cached copy (the bucket keeps the original)."""
-        shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
+        self._drop_cache(job["job_id"])
 
     def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:
         """Delete objects of jobs not in ``known`` whose newest object is older than ``cutoff`` (epoch seconds)."""
@@ -128,7 +131,7 @@ class S3MediaStore:
         removed = sorted(job_id for job_id, stamp in newest.items() if stamp < cutoff)
         self._delete_keys(key for job_id in removed for key in keys[job_id])
         for job_id in removed:
-            shutil.rmtree(self.job_dir(job_id), ignore_errors=True)
+            self._drop_cache(job_id)
         return removed
 
     def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:
