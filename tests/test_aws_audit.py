@@ -307,6 +307,17 @@ def test_prod_smtp_fails_for_a_missing_host_or_a_local_sink(host: str) -> None:
     assert out.startswith("FAIL prod-smtp")
 
 
+@pytest.mark.parametrize(
+    ("lines", "passes"),
+    [(["", "smtp-relay.example.test"], True), (["smtp-relay.example.test", ""], False)],
+)
+def test_prod_smtp_reads_the_last_value_like_docker_compose(lines: list[str], passes: bool) -> None:
+    """make-env.sh leaves an empty placeholder and the operator appends the real value: compose uses the last one."""
+    status, out = check("check_prod_smtp", "\n".join(lines) + "\n")
+
+    assert (status == 0) is passes, out
+
+
 def test_prod_smtp_fails_when_the_variable_is_absent_altogether() -> None:
     status, out = check("check_prod_smtp", "")
 
