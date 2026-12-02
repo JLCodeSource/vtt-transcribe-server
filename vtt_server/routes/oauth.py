@@ -274,6 +274,15 @@ async def _provider_identity(provider: str, client: object, token: dict[str, obj
     return identity_from_google(token)
 
 
+async def _refusal(db: AsyncSession, identity: OAuthIdentity) -> str:
+    """Why ``get_or_create_oauth_user`` found no account for ``identity``, as an ``ERROR_MESSAGES`` key."""
+    if not identity.email:
+        return "no_email"
+    if not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
+        return "email_unverified"
+    return "account_mismatch"  # the email belongs to an account bound to another sign-in
+
+
 @router.get("/callback/{provider}", dependencies=[Depends(oauth_limiter)])
 async def oauth_callback(
     provider: str,
@@ -300,14 +309,7 @@ async def oauth_callback(
     user = await get_or_create_oauth_user(db, identity, provider)
 
     if not user:
-        # No account for this subject, and the email is missing, unverified, or belongs to someone else
-        if not identity.email:
-            error = "no_email"
-        elif not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
-            error = "email_unverified"
-        else:
-            error = "account_mismatch"
-        return RedirectResponse(url=f"{FRONTEND_URL}#error={error}")
+        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity)}")
 
     if not user.is_active:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")
