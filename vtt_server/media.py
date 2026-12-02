@@ -1,6 +1,9 @@
 """Where a job's media lives: its uploaded audio (the only file a job keeps; texts and versions are in the database)."""
 
+import functools
+import os
 import shutil
+import tempfile
 from collections.abc import Iterable, Iterator
 from itertools import islice
 from pathlib import Path
@@ -150,5 +153,36 @@ class MediaConfigError(RuntimeError):
     """``VTT_MEDIA_STORE`` / ``VTT_MEDIA_BUCKET`` do not describe a usable store."""
 
 
-def current() -> Any:
-    """Stub."""
+def data_root() -> Path:
+    """The folder holding one sub-folder per job (``VTT_DATA_DIR``): the store itself when local, the cache for S3."""
+    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
+
+
+@functools.cache
+def _s3_store(bucket: str, cache: Path, region: str | None, endpoint_url: str | None) -> S3MediaStore:
+    return S3MediaStore(bucket, cache, region=region, endpoint_url=endpoint_url)
+
+
+def current() -> LocalMediaStore | S3MediaStore:
+    """The store the settings ask for: ``VTT_MEDIA_STORE`` ``local`` (default) or ``s3`` with ``VTT_MEDIA_BUCKET``.
+
+    S3 credentials are never configured here: boto3 finds them itself (in production, the box's instance role).
+    ``VTT_MEDIA_ENDPOINT_URL`` points at another S3-compatible service (a local MinIO for development).
+    """
+    kind = (os.environ.get("VTT_MEDIA_STORE") or "local").strip().lower()
+    if kind == "local":
+        return LocalMediaStore(data_root())
+    if kind != "s3":
+        msg = f"VTT_MEDIA_STORE must be local or s3, not {kind!r}"
+        raise MediaConfigError(msg)
+    bucket = (os.environ.get("VTT_MEDIA_BUCKET") or "").strip()
+    if not bucket:
+        msg = "VTT_MEDIA_STORE=s3 needs VTT_MEDIA_BUCKET"
+        raise MediaConfigError(msg)
+    region = os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or None
+    return _s3_store(bucket, data_root(), region, os.environ.get("VTT_MEDIA_ENDPOINT_URL") or None)
+
+
+def reset() -> None:
+    """Forget the S3 client (tests start a fresh fake S3 each time)."""
+    _s3_store.cache_clear()
