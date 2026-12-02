@@ -21,12 +21,6 @@ variable "monitor_production" {
   description = "Watch https://vtt-transcribe.co.uk/health. Off until production is running: the apex answers 502 until then, so the alarm would fire straight away. Set true (and apply) once production is up."
 }
 
-variable "box_role_name" {
-  type        = string
-  default     = ""
-  description = "Name of the IAM role of the box's instance profile (the backup config creates it). When set, it is given permission to publish the monitor's metrics; empty skips the attachment."
-}
-
 # --- Where alerts go --------------------------------------------------------------------------------------------------
 # Each subscription sends a confirmation email: the alerts only flow once its link is clicked (two emails, one per topic).
 
@@ -174,9 +168,9 @@ resource "aws_cloudwatch_metric_alarm" "heartbeat" {
 
 # --- The box's permission: publish metrics into VTT/Box, nothing else --------------------------------------------------
 
-resource "aws_iam_policy" "monitor" {
-  name        = "vtt-box-monitor"
-  description = "Lets the box publish its monitor metrics (cloudwatch:PutMetricData into VTT/Box only)"
+resource "aws_iam_role_policy" "monitor" {
+  name = "vtt-box-monitor"
+  role = aws_iam_role.box.id # the box's role, made in backups.tf
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
@@ -186,10 +180,4 @@ resource "aws_iam_policy" "monitor" {
       Condition = { StringEquals = { "cloudwatch:namespace" = "VTT/Box" } }
     }]
   })
-}
-
-resource "aws_iam_role_policy_attachment" "monitor" {
-  count      = var.box_role_name == "" ? 0 : 1
-  role       = var.box_role_name
-  policy_arn = aws_iam_policy.monitor.arn
 }
