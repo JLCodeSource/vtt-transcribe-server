@@ -59,3 +59,11 @@ def test_the_modes_check_covers_the_production_files() -> None:
 
     for name in (".release.env", "compose.prod.yml", "update-prod.sh", "prod-release.env"):
         assert name in stat_line.split(), name
+
+
+def test_the_audit_reads_the_shipped_tag_until_production_has_applied_one() -> None:
+    """Before production's first run there is no .release.env: compose and stat must not be pointed at a missing file."""
+    assert "RELEASE_ENV=.release.env" in AUDIT_BOX
+    assert '[ -f "$RELEASE_ENV" ] || RELEASE_ENV=prod-release.env' in AUDIT_BOX
+    assert '--env-file "$RELEASE_ENV"' in AUDIT_BOX
+    assert "--env-file .release.env" not in AUDIT_BOX

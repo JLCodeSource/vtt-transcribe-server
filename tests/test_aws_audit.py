@@ -359,6 +359,14 @@ def test_the_box_audit_probes_the_caddy_volume_and_requires_the_web_ports() -> N
     assert '"80 443"' in script
 
 
+def test_modes_pass_when_the_public_release_tag_files_are_group_writable() -> None:
+    """prod-release.env (in the repo) and .release.env (the applied tag) hold no secret: only `.env` itself must be 600."""
+    tags = "664 /home/ubuntu/vtt-edge/prod-release.env\n644 /home/ubuntu/vtt-edge/.release.env\n"
+    status, out = check("check_modes", MODES_OK + tags)
+
+    assert status == 0, out
+
+
 def test_modes_fail_when_the_env_file_is_readable_by_others() -> None:
     status, out = check("check_modes", MODES_OK.replace("600 /home/ubuntu/vtt-edge/.env", "644 /home/ubuntu/vtt-edge/.env"))
 
