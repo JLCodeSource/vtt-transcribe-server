@@ -50,6 +50,11 @@ update_failed() {
   if [ "$("${VTT_SYSTEMCTL:-systemctl}" is-failed "$UPDATE_UNIT" || true)" = "failed" ]; then echo 1; else echo 0; fi
 }
 
+usage() {
+  echo "usage: monitor.sh [--fire disk|backup|update]" >&2
+  exit 2
+}
+
 case "${1:-}" in
   "")
     publish "DiskUsedPercent=$(disk_used_percent)" "BackupAgeHours=$(backup_age_hours)" \
@@ -60,11 +65,8 @@ case "${1:-}" in
       disk) publish "DiskUsedPercent=100" ;;
       backup) publish "BackupAgeHours=$MISSING_BACKUP_HOURS" ;;
       update) publish "UpdateFailed=1" ;;
-      *) echo "usage: monitor.sh [--fire disk|backup|update]" >&2; exit 2 ;;
+      *) usage ;;
     esac
     ;;
-  *)
-    echo "usage: monitor.sh [--fire disk|backup|update]" >&2
-    exit 2
-    ;;
+  *) usage ;;
 esac
