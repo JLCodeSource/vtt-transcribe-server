@@ -76,12 +76,7 @@ step="restoring the dump (pg_restore)"
 sc exec -T db pg_restore -U vtt -d vtt --no-owner --exit-on-error < "$WORK/db.dump"
 
 step="comparing row counts"
-sc exec -T db psql -U vtt -d vtt -At -F'|' -c "
-  SELECT table_name,
-         (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM %I.%I', table_schema, table_name), false, true, '')))[1]::text
-  FROM information_schema.tables
-  WHERE table_schema = 'public' AND table_type = 'BASE TABLE'
-  ORDER BY table_name" > "$WORK/restored-tables.txt"
+sc exec -T db psql -U vtt -d vtt -At -F'|' < table-counts.sql > "$WORK/restored-tables.txt"
 for t in $CORE_TABLES; do
   grep -q "^$t|" "$WORK/tables.txt" || { echo "ERROR: the backup has no table $t" >&2; exit 1; }
   grep -q "^$t|" "$WORK/restored-tables.txt" || { echo "ERROR: the restored database has no table $t" >&2; exit 1; }

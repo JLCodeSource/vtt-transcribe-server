@@ -38,6 +38,7 @@ class Box:
         write_executable(self.dir / "backup-prod.sh", SCRIPT.read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.3.0-local\n")
+        (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
         self.bin = root / "bin"
         self.bin.mkdir()
         write_executable(self.bin / "docker", STUB_DOCKER)

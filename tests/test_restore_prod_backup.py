@@ -56,6 +56,7 @@ class Box:
         self.dir.mkdir()
         write_executable(self.dir / "restore-prod-backup.sh", SCRIPT.read_text())
         (self.dir / "compose.restore.yml").write_text(SCRATCH_COMPOSE.read_text())
+        (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
         self.bin = root / "bin"
         self.bin.mkdir()
         write_executable(self.bin / "docker", STUB_DOCKER)
