@@ -144,9 +144,14 @@ def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
     return path
 
 
-def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
-    """The job's audio: save the upload when given (direct calls), else use what the queue stored at submission."""
-    return _save_audio(job["job_id"], content, filename) if content is not None else Path(job["audio_path"])
+async def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
+    """The job's audio as a local file: save the upload when given (direct calls), else what the queue stored at
+    submission (fetched back into the cache when the media store keeps it elsewhere)."""
+    if content is not None:
+        path = _save_audio(job["job_id"], content, filename)
+        await asyncio.to_thread(media.current().commit, job)
+        return path
+    return await asyncio.to_thread(media.current().local_path, job)
 
 
 def purge_job(job_id: str) -> None:
@@ -320,12 +325,14 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        job["audio_path"] = str(path)
+        await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
+        job.pop("audio_path", None)
         shutil.rmtree(directory, ignore_errors=True)
         if isinstance(exc, _OverQuota):
             raise _over_quota(used, cap or 0) from None
         raise
-    job["audio_path"] = str(path)
     return size
 
 
@@ -641,6 +648,11 @@ async def _finish(job: dict[str, Any], status: str, error: str | None = None) ->
     job.pop("cancel_requested", None)
     retention.apply_expiry(job)
     await persist(job["job_id"])
+    if job.get("audio_path"):
+        try:
+            await asyncio.to_thread(media.current().release, job)  # S3: drop the cached copy; local: nothing
+        except Exception:
+            logger.warning("Could not drop the cached audio", extra={"job_id": job["job_id"]}, exc_info=True)
     if status != "cancelled":
         mailer.notify_job_finished(job)
 
@@ -657,7 +669,7 @@ async def _process_diarization(
         job["status"] = "processing"
         set_step(job, "diarizing", "Identifying speakers")
         _emit_progress(job_id, "Starting diarization", "diarization")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         _emit_progress(job_id, "Processing audio for speaker segments", "diarization")
         turns = await asyncio.to_thread(run_diarizer, audio_path, num_speakers, _step_cb(job, "diarizing"))
@@ -703,7 +715,7 @@ async def _process_transcription(
         job["status"] = "processing"
         set_step(job, "detecting", "Starting transcription")
         _emit_progress(job_id, "Starting transcription", "info")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         if engine == "openai" and not api_key:
             api_key = await resolve_openai_key(job.get("user_id"), None)  # profile key when the request carried none

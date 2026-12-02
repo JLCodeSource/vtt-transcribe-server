@@ -38,6 +38,9 @@ class LocalMediaStore:
         folders = (self.job_dir(job["job_id"]) for job in jobs)
         return sum(f.stat().st_size for folder in folders if folder.is_dir() for f in folder.rglob("*") if f.is_file())
 
+    def release(self, job: dict[str, Any]) -> None:
+        """Nothing to do: the job folder is the store, not a cache."""
+
     def delete_user(self, user_id: int) -> None:
         """Nothing to do: local folders are per job, and the caller deletes each of the user's jobs."""
 
