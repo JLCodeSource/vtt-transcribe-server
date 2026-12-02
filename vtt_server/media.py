@@ -17,6 +17,19 @@ def file_name(job: dict[str, Any]) -> str:
     return Path(job["audio_path"]).name
 
 
+def remove_stale_folders(root: Path, cutoff: float, *, spare: set[str]) -> list[str]:
+    """Delete the sub-folders of ``root`` last changed before ``cutoff`` (epoch seconds) whose names are not in
+    ``spare``; files beside them are left alone. Returns the removed names, sorted."""
+    if not root.is_dir():
+        return []
+    removed = []
+    for entry in sorted(root.iterdir()):
+        if entry.is_dir() and entry.name not in spare and entry.stat().st_mtime < cutoff:
+            shutil.rmtree(entry, ignore_errors=True)
+            removed.append(entry.name)
+    return removed
+
+
 class LocalMediaStore:
     def __init__(self, root: Path) -> None:
         self.root = root
@@ -46,14 +59,7 @@ class LocalMediaStore:
 
     def sweep_orphans(self, cutoff: float, known: set[str]) -> list[str]:
         """Delete job folders not in ``known`` last changed before ``cutoff`` (epoch seconds); other files are left."""
-        if not self.root.is_dir():
-            return []
-        removed = []
-        for entry in sorted(self.root.iterdir()):
-            if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
-                shutil.rmtree(entry, ignore_errors=True)
-                removed.append(entry.name)
-        return removed
+        return remove_stale_folders(self.root, cutoff, spare=known)
 
     def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:  # type: ignore[empty-body]
         """Nothing to do: there is no cache, the job folders are the store."""
@@ -156,14 +162,7 @@ class S3MediaStore:
 
     def trim_cache(self, cutoff: float, keep: set[str]) -> list[str]:
         """Remove cached job folders older than ``cutoff``, except ``keep`` (jobs queued or running)."""
-        if not self.cache.is_dir():
-            return []
-        removed = []
-        for entry in sorted(self.cache.iterdir()):
-            if entry.is_dir() and entry.name not in keep and entry.stat().st_mtime < cutoff:
-                shutil.rmtree(entry, ignore_errors=True)
-                removed.append(entry.name)
-        return removed
+        return remove_stale_folders(self.cache, cutoff, spare=keep)
 
 
 class MediaConfigError(RuntimeError):
