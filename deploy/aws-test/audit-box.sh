@@ -4,6 +4,9 @@
 DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
 cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 
+# env_value <KEY>: the value docker compose uses for KEY in .env, i.e. the last one (empty if absent).
+env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
+
 sudo sshd -T | check_sshd
 ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS" "80 443" # Caddy must be up
 
@@ -12,14 +15,14 @@ ss -ltnH | check_listeners "$AUDIT_ALLOWED_PORTS" "80 443" # Caddy must be up
 docker inspect $(docker ps -q) --format '{{.Name}} priv={{.HostConfig.Privileged}} net={{.HostConfig.NetworkMode}} pid={{.HostConfig.PidMode}} capadd={{.HostConfig.CapAdd}} mounts={{range .Mounts}}{{.Source}}->{{.Destination}} {{end}}' | check_containers
 
 # Images the update timer could pull: what compose runs, plus a SERVER_IMAGE override in .env (the rollback pin).
-{ docker compose -f compose.yml config --images; sed -n 's/^SERVER_IMAGE=//p' .env; } | check_images "$AUDIT_PINNED_IMAGES"
+{ docker compose -f compose.yml config --images; env_value SERVER_IMAGE; } | check_images "$AUDIT_PINNED_IMAGES"
 
 # Production: pinned release and database images, and real SMTP (never the Mailpit sink edge uses).
 # The applied tag (.release.env) exists only after production's first run: until then, audit the shipped one.
 RELEASE_ENV=.release.env
 [ -f "$RELEASE_ENV" ] || RELEASE_ENV=prod-release.env
 docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
-sed -n 's/^PROD_SMTP_HOST=//p' .env | check_prod_smtp
+env_value PROD_SMTP_HOST | check_prod_smtp
 
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)

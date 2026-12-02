@@ -307,6 +307,19 @@ def test_prod_smtp_fails_for_a_missing_host_or_a_local_sink(host: str) -> None:
     assert out.startswith("FAIL prod-smtp")
 
 
+def test_prod_smtp_reads_the_last_value_like_docker_compose() -> None:
+    """make-env.sh leaves an empty placeholder and the operator appends the real value: compose uses the last one."""
+    status, out = check("check_prod_smtp", "\nsmtp-relay.example.test\n")
+
+    assert status == 0, out
+
+
+def test_prod_smtp_fails_when_a_later_line_empties_the_host_again() -> None:
+    status, out = check("check_prod_smtp", "smtp-relay.example.test\n\n")
+
+    assert status == 1, out
+
+
 def test_prod_smtp_fails_when_the_variable_is_absent_altogether() -> None:
     status, out = check("check_prod_smtp", "")
 

@@ -16,7 +16,7 @@ PROBES = [
     ("check_fail2ban", "sudo fail2ban-client status"),
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
-    ("check_prod_smtp", "s/^PROD_SMTP_HOST=//p"),
+    ("check_prod_smtp", "env_value PROD_SMTP_HOST"),
     ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
 ]
 
