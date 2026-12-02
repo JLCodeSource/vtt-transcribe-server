@@ -51,3 +51,50 @@ def test_forwarded_headers_from_clients_are_not_trusted() -> None:
     directives = [line for line in CADDYFILE.read_text().splitlines() if not line.lstrip().startswith("#")]
 
     assert "trusted_proxies" not in "\n".join(directives)
+
+
+@pytest.fixture
+def maintenance() -> str:
+    """The body of the (maintenance) snippet: the switch every proxied site imports."""
+    text = CADDYFILE.read_text()
+    found = re.search(r"^\(maintenance\) \{\n(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE)
+    return found.group(1) if found else ""
+
+
+def test_maintenance_is_switched_by_vtt_maintenance_read_when_caddy_loads_its_config(maintenance: str) -> None:
+    """{$VAR} is substituted when the Caddyfile is parsed, so a change applies when Caddy is recreated; unset is off."""
+    assert 'expression `"{$VTT_MAINTENANCE:off}" == "on"`' in maintenance
+
+
+def test_maintenance_spares_health_so_the_uptime_checks_still_see_the_real_server(maintenance: str) -> None:
+    assert "not path /health" in maintenance
+
+
+def test_maintenance_answers_503_with_retry_after_and_no_caching(maintenance: str) -> None:
+    assert re.search(r"^\t\t\tHTML 503$", maintenance, flags=re.MULTILINE)
+    assert re.search(r"header Retry-After \d+", maintenance)
+    assert "header Cache-Control no-store" in maintenance
+    assert 'header Content-Type "text/html; charset=utf-8"' in maintenance
+    assert "vtt-transcribe is down for maintenance" in maintenance
+
+
+def test_the_maintenance_page_is_self_contained(maintenance: str) -> None:
+    """Nothing to fetch from the servers behind it (they may be stopped) or from anywhere else."""
+    assert "respond <<HTML" in maintenance
+    page = maintenance.split("<<HTML", 1)[1]
+
+    for loads in ("src=", "href=", "<link", "<script", "url("):
+        assert loads not in page, loads
+
+
+def test_edge_and_production_honour_the_maintenance_switch(sites: dict[str, str]) -> None:
+    for address in (f"edge.{DOMAIN}", DOMAIN):
+        assert "import maintenance" in sites[address], address
+
+
+def test_www_keeps_redirecting_to_the_apex_which_carries_the_maintenance_page(sites: dict[str, str]) -> None:
+    """www only redirects: in maintenance the visitor lands on the apex's 503 page, so www needs no switch of its own."""
+    www = sites[f"www.{DOMAIN}"]
+
+    assert "import maintenance" not in www
+    assert "reverse_proxy" not in www
