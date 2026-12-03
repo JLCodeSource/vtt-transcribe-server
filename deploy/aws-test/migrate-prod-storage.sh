@@ -23,7 +23,7 @@ umask 077
 PGMOUNT="${MIGRATE_PGMOUNT:-/srv/vtt-pgdata}"
 MARKER="$PGMOUNT/.vtt-pgdata-migrated"
 AWSCLI_IMAGE=amazon/aws-cli:2.22.35 # the image the backup uses
-ALPINE=alpine:3.20.3                # the image deploy.sh already uses for volume work
+ALPINE_IMAGE=alpine:3.20.3 # the image deploy.sh already uses for volume work (prune-images.sh keeps *_IMAGE pins)
 REGION=eu-west-2
 DB=vtt-prod-db-1
 WORK=migrate-state
@@ -44,7 +44,7 @@ aws() { # the AWS CLI with the instance role (host network: IMDSv2), the jobs vo
   docker run --rm --user "$UID_GID" --network host -e HOME=/tmp -e AWS_DEFAULT_REGION="$REGION" \
     -v vtt-prod_jobs:/jobs:ro "$AWSCLI_IMAGE" "$@"
 }
-as_root() { docker run --rm -v vtt-prod_jobs:/jobs:ro -v "$PGMOUNT":/mnt "$ALPINE" "$@"; }
+as_root() { docker run --rm -v vtt-prod_jobs:/jobs:ro -v "$PGMOUNT":/mnt "$ALPINE_IMAGE" "$@"; }
 owner_of() { awk -v job="$1" '$1 == job { print $2 }' "$WORK/owners"; } # the job's user id, empty for an orphan
 counts() { docker exec -i "$DB" psql -U vtt -d vtt -At -F'|' <table-counts.sql; }
 
@@ -114,7 +114,7 @@ else
     die "$PGMOUNT/pgdata is not empty but this script did not fill it: look at it before going on"
   pc stop db
   # Staged under .copy, moved into place whole, then marked: an interrupted copy leaves pgdata empty and is redone.
-  docker run --rm -v vtt-prod_pgdata:/from:ro -v "$PGMOUNT":/mnt "$ALPINE" sh -c \
+  docker run --rm -v vtt-prod_pgdata:/from:ro -v "$PGMOUNT":/mnt "$ALPINE_IMAGE" sh -c \
     'rm -rf /mnt/.copy && cp -a /from /mnt/.copy && rmdir /mnt/pgdata && mv /mnt/.copy /mnt/pgdata && touch /mnt/.vtt-pgdata-migrated'
 fi
 
