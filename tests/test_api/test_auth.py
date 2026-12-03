@@ -607,7 +607,7 @@ class TestAuthRoutes:
         mock_db = AsyncMock()
 
         mock_result_email = MagicMock()
-        existing_user = User(id=1, email="existing@example.com", hashed_password="hash")
+        existing_user = User(id=1, email="existing@example.com", hashed_password="hash", email_verified=True)
         mock_result_email.scalar_one_or_none.return_value = existing_user
         mock_db.execute = AsyncMock(return_value=mock_result_email)
 
