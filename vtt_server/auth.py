@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
-from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -190,6 +190,15 @@ async def get_current_user_allow_reset(current_user: User = Depends(get_current_
 
 
 WAITING_FOR_APPROVAL = "Your account is waiting for an administrator's approval."
+
+
+async def approve_pending(db: AsyncSession, user: User) -> bool:
+    """Approve an account that is waiting for approval and save it; False when it was not waiting. Sends no email."""
+    if user.approval != APPROVAL_PENDING:
+        return False
+    user.approval = APPROVAL_APPROVED
+    await db.commit()
+    return True
 
 
 def _require_usable(user: User) -> User:
