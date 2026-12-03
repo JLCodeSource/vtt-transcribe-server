@@ -147,3 +147,66 @@ def test_production_that_was_never_deployed_is_refused(box: Box) -> None:
 
     assert result.returncode != 0
     assert box.calls == []
+
+
+def test_a_backup_without_the_core_tables_is_refused_before_production_is_touched(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_TABLES="api_keys|0\\n", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "users" in result.stderr
+    assert not any(" stop " in c or "pg_restore" in c for c in box.calls)
+
+
+def test_a_failing_pg_restore_leaves_the_server_stopped_and_says_how_to_start_it(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_RESTORE_FAIL="1", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "RECOVERY FAILED while restoring the dump" in result.stderr
+    assert "STOPPED" in result.stderr
+    assert "unchanged" in result.stderr  # --single-transaction: a failed restore rolls back
+    assert not any(" up -d --remove" in c for c in box.calls)
+
+
+def test_restored_row_counts_that_differ_from_the_backup_fail_and_the_server_stays_stopped(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_RESTORED="api_keys|0\\ntranscription_jobs|2\\nusers|2\\n", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "users" in result.stderr
+    assert "STOPPED" in result.stderr
+    assert not any(" up -d --remove" in c for c in box.calls)
+
+
+def test_a_table_the_backup_does_not_know_does_not_fail_the_counts(box: Box) -> None:
+    """--clean drops what the dump holds; a newer table the dump never had (a later release) is simply left alone."""
+    result = box.run(
+        BACKUP, "--yes", STUB_RESTORED="api_keys|0\\nnewer_table|9\\ntranscription_jobs|2\\nusers|3\\n", HEALTH_WAIT="0"
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
+def test_an_unhealthy_server_after_the_restore_fails(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_HEALTH_FAIL="1", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "not healthy" in result.stderr
+    assert len([c for c in box.calls if "exec -T server" in c]) > 1  # it retried
+
+
+def test_a_backup_from_before_the_move_is_verified_but_its_files_are_not_restored(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_OLD_FORMAT="1", HEALTH_WAIT="0")
+
+    assert result.returncode == 0, result.stderr
+    assert "files.tar.gz" in [u.rsplit("/", 1)[1] for u in box.downloads()]
+    assert "files.tar.gz" in result.stdout
+    assert "not restored" in result.stdout
+    assert not any("tar " in c or "/jobs" in c for c in box.calls)  # uploads are in the media bucket, not the volumes
+
+
+def test_a_current_backup_is_the_database_only_and_says_so(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", HEALTH_WAIT="0")
+
+    fetched = [u.rsplit("/", 1)[1] for u in box.downloads()]
+    assert sorted(fetched[1:]) == ["db.dump", "tables.txt"]
+    assert "files.tar.gz" not in result.stdout
+    assert "media bucket" in result.stdout  # the reminder of what a recovery does not cover
