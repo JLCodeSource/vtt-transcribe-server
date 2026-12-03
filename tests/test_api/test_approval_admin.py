@@ -1,43 +1,13 @@
 """Administrators review registration requests: list them with a count, and approve, reject or block each one."""
 
-from typing import Any, Self
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
-from vtt_server import mailer
 from vtt_server.app import app
-
-
-@pytest.fixture
-def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
-    """Email "configured" with a stub transport; the list of messages sent."""
-    sent: list[Any] = []
-
-    class StubSMTP:
-        def __init__(self, _settings: dict[str, Any]) -> None:
-            pass
-
-        def __enter__(self) -> Self:
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            return None
-
-        def starttls(self, **_: Any) -> None:
-            return None
-
-        def login(self, *_: Any) -> None:
-            return None
-
-        def send_message(self, msg: Any) -> None:
-            sent.append(msg)
-
-    monkeypatch.setattr(mailer, "transport_factory", StubSMTP)
-    monkeypatch.setenv("SMTP_HOST", "smtp.test")
-    return sent
 
 
 @pytest.fixture
