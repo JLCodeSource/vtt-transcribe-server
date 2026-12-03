@@ -200,3 +200,14 @@ def test_audio_gone_from_the_bucket_is_reported_as_unavailable(client: TestClien
     r = client.post(f"/api/jobs/{job_id}/rediarize", headers=alice, json={"num_speakers": 1})
     assert r.status_code == 404
     assert "no longer available" in r.json()["detail"]
+
+
+def test_stored_bytes_counts_the_users_audio_in_the_bucket(client: TestClient) -> None:
+    """What the upload buffer (bead vtt-accounts-upload-buffer) will count."""
+    alice = login(client, "alice")
+    first = submit(client, alice)["job_id"]
+    submit(client, alice)
+    owner = tx.jobs[first]["user_id"]
+    run_to_completion(first)  # its cache is released: the count must come from the bucket
+    assert tx.stored_bytes(owner) == 2 * len(b"audio")
+    assert tx.stored_bytes(owner + 1) == 0

@@ -1000,3 +1000,7 @@ async def download_transcript(
         media_type=_MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="transcript.{format}"'},
     )
+
+
+def stored_bytes(user_id: int) -> int:  # type: ignore[empty-body]
+    """Stub."""
