@@ -196,3 +196,26 @@ def test_release_notes_come_from_the_changelog():
 def test_frontend_nginx_leaves_the_upload_limit_to_the_api():
     conf = (ROOT / "frontend" / "nginx.conf").read_text()
     assert "client_max_body_size 0;" in conf  # nginx's default of 1 MB rejects ordinary audio; the API enforces the real limit
+
+
+def _version_output(capsys) -> str:
+    with pytest.raises(SystemExit) as stop:
+        cli.main(["--version"])
+    assert stop.value.code == 0
+    return capsys.readouterr().out.strip()
+
+
+def test_version_prints_the_build_shas_when_set(capsys, monkeypatch):
+    from vtt_server._version import __version__
+
+    monkeypatch.setenv("BUILD_SHA", "abc1234")
+    monkeypatch.setenv("CORE_SHA", "def5678")
+    assert _version_output(capsys) == f"vtt-server {__version__} (server abc1234, core def5678)"
+
+
+def test_version_is_just_the_version_when_the_shas_are_unset(capsys, monkeypatch):
+    from vtt_server._version import __version__
+
+    monkeypatch.delenv("BUILD_SHA", raising=False)
+    monkeypatch.setenv("CORE_SHA", "")
+    assert _version_output(capsys) == f"vtt-server {__version__}"
