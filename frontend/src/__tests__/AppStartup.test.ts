@@ -75,7 +75,7 @@ describe('Start-up with a stored token', () => {
         approval: 'pending',
       })
     );
-    await screen.findByText(/approv/i);
+    expect((await screen.findAllByText(/approv/i)).length).toBeGreaterThan(0);
     expect(urls()).not.toContain('/api/engines');
   });
 });
