@@ -97,12 +97,7 @@ def test_an_unknown_token_is_refused(client: TestClient) -> None:
     assert verify(client, "no-such-token").status_code == 400
 
 
-def test_an_expired_link_does_not_verify_the_account(
-    client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
-) -> None:
-    client.post("/auth/register", json=NEW)
-    token = link_token(confirmations(smtp)[0])
-
+def expire_link(three_users: async_sessionmaker[AsyncSession]) -> None:
     async def expire() -> None:
         async with three_users() as db:
             user = (await db.execute(select(User).where(User.email == "carol@example.com"))).scalar_one()
@@ -110,6 +105,14 @@ def test_an_expired_link_does_not_verify_the_account(
             await db.commit()
 
     asyncio.run(expire())
+
+
+def test_an_expired_link_does_not_verify_the_account(
+    client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    client.post("/auth/register", json=NEW)
+    token = link_token(confirmations(smtp)[0])
+    expire_link(three_users)
     assert verify(client, token).status_code == 400
     assert sign_in(client).status_code == 403
 
@@ -134,16 +137,6 @@ def test_without_a_public_url_the_message_carries_the_bare_token(
 
 def resend(client: TestClient, email: str = "carol@example.com") -> Any:
     return client.post("/auth/resend-verification", json={"email": email})
-
-
-def expire_link(three_users: async_sessionmaker[AsyncSession]) -> None:
-    async def expire() -> None:
-        async with three_users() as db:
-            user = (await db.execute(select(User).where(User.email == "carol@example.com"))).scalar_one()
-            user.verification_expires_at = datetime.now(UTC) - timedelta(minutes=1)
-            await db.commit()
-
-    asyncio.run(expire())
 
 
 def test_an_expired_link_can_be_replaced_with_a_new_one(
