@@ -48,6 +48,7 @@ from vtt_server.jobqueue import (
 from vtt_server.jobqueue import queue as job_queue  # noqa: F401
 from vtt_server.jobstore import store
 from vtt_server.models import User
+from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
 router = APIRouter(prefix="/api", tags=["transcription"], dependencies=[Depends(get_current_active_user)])
@@ -97,11 +98,7 @@ DEFAULT_MAX_UPLOAD = 4 * 1024**3
 
 
 def _configured_max_upload() -> int:
-    try:
-        value = int(os.environ.get("MAX_UPLOAD_SIZE") or DEFAULT_MAX_UPLOAD)
-    except ValueError:
-        return DEFAULT_MAX_UPLOAD
-    return value if value > 0 else DEFAULT_MAX_UPLOAD
+    return positive_int_env("MAX_UPLOAD_SIZE", DEFAULT_MAX_UPLOAD)
 
 
 MAX_FILE_SIZE = _configured_max_upload()
