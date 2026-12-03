@@ -10,7 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, registration_blocks, retention
-from vtt_server.access import policy_or_422, storage_cap, storage_used
+from vtt_server.access import policy_or_422, storage_cap, storage_used, storage_used_by_user
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
@@ -98,7 +98,7 @@ def _iso(moment: datetime | None) -> str:
     return moment.isoformat() if moment else ""
 
 
-def _view(user: User, job_count: int) -> AdminUser:
+def _view(user: User, job_count: int, storage_used: int) -> AdminUser:
     return AdminUser(
         id=user.id,
         email=user.email,
@@ -108,7 +108,7 @@ def _view(user: User, job_count: int) -> AdminUser:
         oauth_provider=user.oauth_provider,
         approval=user.approval,
         tier=user.tier_name,
-        storage_used_bytes=storage_used(user.id),
+        storage_used_bytes=storage_used,
         storage_cap_bytes=storage_cap(user),
         retention=retention.resolve_for(user),
         retention_override=_override(user),
@@ -124,7 +124,7 @@ async def _job_count(db: AsyncSession, user_id: int) -> int:
 
 async def _view_of(db: AsyncSession, user: User) -> AdminUser:
     """The administrator's view of one user, with their job count looked up."""
-    return _view(user, await _job_count(db, user.id))
+    return _view(user, await _job_count(db, user.id), storage_used(user.id))
 
 
 async def _get_user(db: AsyncSession, user_id: int) -> User:
@@ -238,7 +238,8 @@ async def list_users(
         .group_by(TranscriptionJob.user_id)
     )
     counts = dict((await db.execute(count_query)).all())
-    return UserList(total=total, users=[_view(u, counts.get(u.id, 0)) for u in rows])
+    used = storage_used_by_user()
+    return UserList(total=total, users=[_view(u, counts.get(u.id, 0), used.get(u.id, 0)) for u in rows])
 
 
 @router.get("/users/{user_id}", response_model=AdminUser)
