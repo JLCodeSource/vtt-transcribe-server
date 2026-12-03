@@ -277,7 +277,8 @@ check_imds_guard() {
     problems="$problems DOCKER-USER does not send metadata traffic to VTT-IMDS;"
   [ "$(printf '%s\n' "$rules" | grep -- '^-A VTT-IMDS ' | tail -n 1)" = "-A VTT-IMDS -j DROP" ] ||
     problems="$problems VTT-IMDS does not end by dropping;"
-  for source in $(printf '%s\n' "$rules" | sed -n 's|^-A VTT-IMDS -s \([^ ]*\)/32 -j RETURN$|\1|p; s|^-A VTT-IMDS -s \([^ ]*/[0-9]*\) -j RETURN$|\1|p'); do
+  # every source the chain lets through, a single address shown bare (a wider range keeps its /length and fails)
+  for source in $(printf '%s\n' "$rules" | sed -n 's|^-A VTT-IMDS -s \([^ ]*\) -j RETURN$|\1|p' | sed 's|/32$||'); do
     in_list "$allowed" "$source" || problems="$problems $source may reach the role;"
   done
   verdict imds-guard "$problems" "containers other than production's server can reach the instance role:" \
