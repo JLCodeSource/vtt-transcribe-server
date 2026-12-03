@@ -182,6 +182,80 @@ def test_jobs_survive_a_restart_and_unfinished_ones_are_requeued(
     assert [j["job_id"] for j in jobqueue.waiting(clean_jobs)] == ["running", "waiting"]  # FIFO preserved
 
 
+def restart(clean_jobs: dict[str, dict[str, Any]]) -> int:
+    """Simulate the server dying and starting again: forget memory, recover from the database."""
+
+    async def scenario() -> int:
+        clean_jobs.clear()
+        with patch.object(jobqueue.queue, "ensure_running"):
+            return await jobqueue.recover(clean_jobs)
+
+    return asyncio.run(scenario())
+
+
+def start_running(clean_jobs: dict[str, dict[str, Any]], job_id: str) -> None:
+    """What the worker does when it picks a job up: mark it processing and persist that."""
+    clean_jobs[job_id].update(status="processing", step="transcribing")
+    asyncio.run(store.save(clean_jobs[job_id]))
+
+
+def test_a_job_that_was_running_when_the_server_died_counts_the_restart(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VTT_MAX_JOB_RESTARTS", raising=False)
+    asyncio.run(store.save(make_job("running", status="processing", step="transcribing")))
+    asyncio.run(store.save(make_job("waiting")))
+
+    assert restart(clean_jobs) == 2
+
+    assert clean_jobs["running"]["restarts"] == 1
+    assert "restarts" not in clean_jobs["waiting"]  # it never ran, so nothing to count
+    assert restart(clean_jobs) == 2  # the pending job runs, the count is read back from the database
+    assert clean_jobs["running"]["restarts"] == 1
+
+
+def test_a_job_that_keeps_killing_the_server_is_failed_after_n_restarts(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", "2")
+    asyncio.run(store.save(make_job("loop", status="processing", step="transcribing", secret="enc")))
+
+    for expected in (1, 2):  # re-queued twice, each time it starts and the server dies again
+        assert restart(clean_jobs) == 1
+        assert clean_jobs["loop"]["restarts"] == expected
+        start_running(clean_jobs, "loop")
+
+    assert restart(clean_jobs) == 0  # the third crash: no more tries
+    job = clean_jobs["loop"]
+    assert job["status"] == "failed"
+    assert job["step"] == "failed"
+    assert "stopped" in job["error"] and "memory" in job["error"]
+    assert job["completed_at"]
+    assert "secret" not in job
+    assert asyncio.run(store.load_all())[0]["status"] == "failed"  # persisted: stays failed after another restart
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["loop"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(("setting", "tries"), [("0", 0), ("1", 1), ("5", 5), ("abc", 2), ("-1", 2), ("", 2)])
+def test_the_restart_limit_is_configurable_and_defaults_to_two(
+    clean_jobs: dict[str, dict[str, Any]],
+    db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    tries: int,
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", setting)
+    asyncio.run(store.save(make_job("j", status="processing")))
+
+    for _ in range(tries):
+        assert restart(clean_jobs) == 1
+        start_running(clean_jobs, "j")
+
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["j"]["status"] == "failed"
+
+
 def test_removing_a_job_deletes_its_row(clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession]) -> None:
     async def scenario() -> list[dict[str, Any]]:
         clean_jobs["x"] = make_job("x")
