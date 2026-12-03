@@ -33,7 +33,8 @@ UID_GID="$(id -u):$(id -g)"
 CORE_TABLES="users transcription_jobs api_keys" # what a real production backup must hold (vtt_server/models.py)
 HEALTH_WAIT="${HEALTH_WAIT:-5}" # seconds between the final health checks (tests set 0)
 
-pc() { docker compose -f compose.prod.yml --env-file .env --env-file .release.env "$@"; }
+COMPOSE="docker compose -f compose.prod.yml --env-file .env --env-file .release.env" # the live production project
+pc() { $COMPOSE "$@"; }
 aws() { # the AWS CLI with the instance role; the work directory is /s inside
   docker run --rm --user "$UID_GID" --network host -e HOME=/tmp -e AWS_DEFAULT_REGION="$REGION" \
     -v "$PWD/$WORK":/s "$AWSCLI_IMAGE" "$@"
@@ -50,7 +51,7 @@ finish() {
   if [ "$rc" -ne 0 ]; then
     echo "RECOVERY FAILED while $step" >&2
     if [ -n "$stopped" ]; then
-      echo "The production server is STOPPED. Fix the cause, then start it: docker compose -f compose.prod.yml --env-file .env --env-file .release.env up -d server" >&2
+      echo "The production server is STOPPED. Fix the cause, then start it: $COMPOSE up -d server" >&2
       case "$step" in "restoring the dump"*) echo "The restore runs in one transaction, so the database is unchanged." >&2 ;; esac
     else
       echo "Production was not touched." >&2
