@@ -47,7 +47,7 @@ from vtt_server.jobqueue import (
 )
 from vtt_server.jobqueue import queue as job_queue  # noqa: F401
 from vtt_server.jobstore import store
-from vtt_server.models import User
+from vtt_server.models import MAX_FILENAME_LENGTH, User
 from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
@@ -244,9 +244,6 @@ def _check_engine(engine: str, api_key: str | None) -> None:
         raise HTTPException(status_code=422 if "api_key" in str(exc) else 400, detail=str(exc)) from exc
 
 
-MAX_FILENAME_LENGTH = 255  # the width of TranscriptionJob.filename
-
-
 def _require_filename(file: UploadFile) -> None:
     """Refuse (422) an upload with no file name, or one too long for the database column (PostgreSQL would 500)."""
     if not file.filename:
@@ -256,7 +253,9 @@ def _require_filename(file: UploadFile) -> None:
         logger.warning("Job creation failed: filename too long", extra={"length": len(file.filename)})
         raise HTTPException(
             status_code=422,
-            detail=f"The file name is {len(file.filename)} characters long; the limit is {MAX_FILENAME_LENGTH}. Rename the file.",
+            detail=(
+                f"The file name is {len(file.filename)} characters long; the limit is {MAX_FILENAME_LENGTH}. Rename the file."
+            ),
         )
 
 
