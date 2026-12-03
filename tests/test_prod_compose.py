@@ -121,3 +121,12 @@ def test_the_server_has_the_fixed_addresses_the_imds_guard_lets_through(prod: di
     subnet = ipaddress.ip_network(prod["networks"]["default"]["ipam"]["config"][0]["subnet"])
     assert ipaddress.ip_address(networks["default"]["ipv4_address"]) in subnet
     assert "ipv4_address" not in (prod["services"]["db"].get("networks") or {})  # the database is never let through
+
+
+@pytest.mark.parametrize("provider", ["GOOGLE", "GITHUB"])
+@pytest.mark.parametrize("part", ["CLIENT_ID", "CLIENT_SECRET"])
+def test_oauth_settings_come_from_optional_prod_variables(prod: dict, provider: str, part: str) -> None:
+    """Sign-in with Google or GitHub is optional: an empty value turns the provider off, it must never stop production."""
+    env = prod["services"]["server"]["environment"]
+
+    assert env[f"{provider}_{part}"] == f"${{PROD_{provider}_{part}:-}}"
