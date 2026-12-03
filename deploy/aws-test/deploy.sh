@@ -40,3 +40,9 @@ sudo ./harden-host.sh
 "
 echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in"
 echo "debug over ssh tunnels: ssh -L 8000:127.0.0.1:8000 ubuntu@$HOST (server), ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST (mailpit)"
+
+# The audit is part of the deploy: a box that fails it is not done. Read-only; see docs/AWS_EDGE.md ("Security audit").
+"$HERE/audit.sh" "$HOST" "$KEY" || {
+  echo "deploy FAILED: the audit found problems (see the FAIL lines above)" >&2
+  exit 1
+}
