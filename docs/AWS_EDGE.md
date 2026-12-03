@@ -645,6 +645,11 @@ For those runs set `DEPLOY_SKIP_AUDIT=1 deploy/aws-test/deploy.sh <ip>`: the aud
 empty and `yes` do not). Run `audit.sh` yourself as soon as the box is configured: `maintenance` mode on or off passes
 either way, so it never needs the opt-out.
 
+The audit also fails when the box half cannot run to the end, so a deploy never passes on a box it did not check:
+`FAIL box: could not run the box checks (ssh exit N)` when ssh fails (connection refused, authentication, or the remote
+shell exits non-zero), and `FAIL box: the box checks stopped early (no 'END box' line)` when it exits 0 but
+`audit-box.sh` never reached its final `END box` line. `tests/test_audit_ssh.py` covers both with a stubbed `ssh`.
+
 The edge smoke test (`vtt-p5x`) does not exist yet. When it does, it must call `audit.sh` and fail when any check fails.
 
 | Check | Passes when |
