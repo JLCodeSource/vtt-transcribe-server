@@ -38,6 +38,15 @@ def account_field(maker: async_sessionmaker[AsyncSession], email: str, column: A
     return asyncio.run(read())
 
 
+def add_account(maker: async_sessionmaker[AsyncSession], email: str, approval: str) -> None:
+    async def add() -> None:
+        async with maker() as db:
+            db.add(User(email=email, hashed_password="x", approval=approval))
+            await db.commit()
+
+    asyncio.run(add())
+
+
 def is_admin(maker: async_sessionmaker[AsyncSession], email: str) -> bool:
     return bool(account_field(maker, email, User.is_superuser))
 
@@ -63,38 +72,19 @@ def test_list_shows_id_email_and_flags(maker: async_sessionmaker[AsyncSession], 
 
 
 def test_promoting_a_pending_account_approves_it(maker: async_sessionmaker[AsyncSession]) -> None:
-    async def make_pending() -> None:
-        async with maker() as db:
-            db.add(User(email="carol@example.com", hashed_password="x", approval="pending"))
-            await db.commit()
-
-    asyncio.run(make_pending())
+    add_account(maker, "carol@example.com", "pending")
     assert manage.main(["promote", "carol@example.com"]) == 0
     assert account_field(maker, "carol@example.com", User.approval) == "approved"
 
 
 def test_list_marks_pending_accounts(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:
-    async def make_pending() -> None:
-        async with maker() as db:
-            db.add(User(email="carol@example.com", hashed_password="x", approval="pending"))
-            await db.commit()
-
-    asyncio.run(make_pending())
+    add_account(maker, "carol@example.com", "pending")
     assert manage.main(["list"]) == 0
     assert capsys.readouterr().out.splitlines() == [
         "1\tadmin@example.com\tadmin",
         "2\talice@example.com\t",
         "3\tcarol@example.com\tpending",
     ]
-
-
-def add_account(maker: async_sessionmaker[AsyncSession], email: str, approval: str) -> None:
-    async def add() -> None:
-        async with maker() as db:
-            db.add(User(email=email, hashed_password="x", approval=approval))
-            await db.commit()
-
-    asyncio.run(add())
 
 
 def test_approve_approves_a_pending_account(
