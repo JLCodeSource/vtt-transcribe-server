@@ -3,14 +3,19 @@
 # and prints one "PASS|FAIL <id> <detail>" line; the exit status is 0 for a pass, 1 for a fail. Uses verdict() from
 # audit-lib.sh, which the runner sources first.
 
+# json_string <key> "<json>": the first string value of the key (no jq on the runners; /health's JSON is flat enough).
+json_string() {
+  printf '%s' "$2" | grep -o "\"$1\" *: *\"[^\"]*\"" | head -n 1 | sed 's/.*: *"\(.*\)"/\1/'
+}
+
 # check_health <status>: stdin is the body of GET /health.
 check_health() {
   body=$(cat)
   problems=""
   [ "$1" = 200 ] || problems=" status ${1:-none}, not 200"
-  printf '%s' "$body" | grep -q '"status" *: *"healthy"' || problems="$problems not healthy"
-  server_sha=$(printf '%s' "$body" | grep -o '"server_sha" *: *"[^"]*"' | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')
-  core_sha=$(printf '%s' "$body" | grep -o '"core_sha" *: *"[^"]*"' | head -n 1 | sed 's/.*: *"\(.*\)"/\1/')
+  [ "$(json_string status "$body")" = healthy ] || problems="$problems not healthy"
+  server_sha=$(json_string server_sha "$body")
+  core_sha=$(json_string core_sha "$body")
   for sha in "server_sha=$server_sha" "core_sha=$core_sha"; do
     case "${sha#*=}" in "" | unknown) problems="$problems ${sha%%=*} unknown" ;; esac
   done
