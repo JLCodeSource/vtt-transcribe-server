@@ -3,7 +3,7 @@
 import secrets
 from datetime import datetime
 
-from sqlalchemy import DateTime, Float, ForeignKey, Integer, String, Text, false, func, true
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, String, Text, false, func, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from vtt_server.database import Base
@@ -13,10 +13,34 @@ from vtt_server.database import Base
 APPROVAL_PENDING = "pending"
 APPROVAL_APPROVED = "approved"
 
+# Tiers: named plans giving a storage allowance and an output retention. Every user is on one (default: below).
+DEFAULT_TIER_NAME = "basic"
+
 
 def _unused_login_name() -> str:
     """A unique, meaningless value for the retired ``username`` column (see ``User.legacy_username``)."""
     return secrets.token_hex(16)
+
+
+class Tier(Base):
+    """A named plan: how much audio a user may keep stored and how long their outputs are kept.
+
+    A NULL value means "the platform's setting": ``storage_bytes`` follows ``VTT_USER_STORAGE_QUOTA_BYTES`` (0 is an
+    explicit "no limit") and the retention follows ``VTT_DEFAULT_RETENTION_DAYS``. ``buffer_bytes`` is the size of the
+    rolling upload buffer (NULL until that feature reads it).
+    """
+
+    __tablename__ = "tiers"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    name: Mapped[str] = mapped_column(String(50), unique=True, index=True, nullable=False)
+    storage_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)  # "keep" | "delete" | "hold"
+    retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    buffer_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<Tier(id={self.id}, name={self.name})>"
 
 
 class User(Base):
@@ -41,6 +65,13 @@ class User(Base):
     # Retention default for this user's jobs: "keep" | "delete" | "hold" (+ days). NULL means the platform default.
     retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The user's tier, by name. Every account has one; new accounts get the default tier. Tiers are never renamed.
+    tier_name: Mapped[str] = mapped_column(
+        ForeignKey("tiers.name"), default=DEFAULT_TIER_NAME, nullable=False, server_default=DEFAULT_TIER_NAME
+    )
+    # Set by an administrator; beats the user's own choices and the tier. NULL means no override.
+    override_retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
+    override_retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
     notify_job_ready: Mapped[bool] = mapped_column(default=True, nullable=False, server_default=true())
     default_options: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: preferred engine / diarize / language
     oauth_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)  # 'google', 'github', 'microsoft', or None
@@ -51,6 +82,7 @@ class User(Base):
     )
 
     # Relationships
+    tier: Mapped[Tier | None] = relationship("Tier", lazy="selectin")  # None only if the default tier row is missing
     api_keys: Mapped[list["APIKey"]] = relationship("APIKey", back_populates="user", cascade="all, delete-orphan")
     jobs: Mapped[list["TranscriptionJob"]] = relationship(
         "TranscriptionJob", back_populates="user", cascade="all, delete-orphan"
