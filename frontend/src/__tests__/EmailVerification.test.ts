@@ -75,13 +75,11 @@ describe('email verification in the UI', () => {
 
   it('says so when the link no longer works', async () => {
     visit('#verify-email=old');
-    fetchMock
-      .mockResolvedValueOnce(noProviders)
-      .mockResolvedValueOnce({
-        ok: false,
-        status: 400,
-        json: async () => ({ detail: 'This link is not valid or has expired. Ask for a new one.' }),
-      });
+    fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      json: async () => ({ detail: 'This link is not valid or has expired. Ask for a new one.' }),
+    });
     render(App);
     expect(await screen.findByText(/not valid or has expired/i)).toBeTruthy();
   });

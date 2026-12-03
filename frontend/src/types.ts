@@ -175,6 +175,8 @@ export interface Me {
   must_change_password: boolean;
   /** "pending" until an administrator approves the sign-up, then "approved" */
   approval?: string;
+  /** false until the owner confirms the address with the link we email (absent on older servers: treat as true) */
+  email_verified?: boolean;
 }
 
 export interface AdminUser extends Me {
@@ -201,6 +203,8 @@ export interface RegistrationRequest {
   id: number;
   email: string;
   provider: string;
+  /** whether the address is confirmed; an administrator can only approve a verified one */
+  email_verified: boolean;
   requested_at: string;
 }
 

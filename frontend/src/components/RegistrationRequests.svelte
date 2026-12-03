@@ -70,7 +70,14 @@
           {#each requests as r (r.id)}
             <tr data-request={r.email}>
               <td>{r.email}</td>
-              <td><span class="chip">{r.provider}</span></td>
+              <td>
+                <span class="chip">{r.provider}</span>
+                {#if r.email_verified}<span class="chip success">verified</span>{:else}<span
+                    class="chip pending"
+                  >
+                    unverified
+                  </span>{/if}
+              </td>
               <td>{when(r.requested_at)}</td>
               <td>
                 <div class="row-actions">
@@ -78,6 +85,8 @@
                     type="button"
                     class="sm primary"
                     aria-label={`Approve ${r.email}`}
+                    disabled={!r.email_verified}
+                    title={r.email_verified ? '' : 'The email is not verified yet'}
                     onclick={() => decide(r, 'approve')}
                   >
                     Approve
