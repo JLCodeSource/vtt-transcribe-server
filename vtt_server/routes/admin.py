@@ -19,6 +19,8 @@ from vtt_server.routes.transcription import purge_job, purge_user_jobs, reapply_
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
+EMAIL_NOT_VERIFIED = "This account's email is not verified yet, so it cannot be approved."
+
 
 class AdminUser(BaseModel):
     """A user as seen by an administrator (never includes the password hash)."""
@@ -30,6 +32,7 @@ class AdminUser(BaseModel):
     must_change_password: bool
     oauth_provider: str | None
     approval: str
+    email_verified: bool
     tier: str
     storage_used_bytes: int
     storage_cap_bytes: int | None
@@ -52,6 +55,7 @@ class RegistrationRequest(BaseModel):
     id: int
     email: str
     provider: str
+    email_verified: bool
     requested_at: str
 
 
@@ -107,6 +111,7 @@ def _view(user: User, job_count: int, storage_used: int) -> AdminUser:
         must_change_password=user.must_change_password,
         oauth_provider=user.oauth_provider,
         approval=user.approval,
+        email_verified=user.email_verified,
         tier=user.tier_name,
         storage_used_bytes=storage_used,
         storage_cap_bytes=storage_cap(user),
@@ -151,6 +156,12 @@ async def _pending_user(db: AsyncSession, user_id: int) -> User:
     return user
 
 
+def _require_verified(user: User) -> None:
+    """409 unless the account's email is verified: nobody is approved on an address they have not proved is theirs."""
+    if not user.email_verified:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=EMAIL_NOT_VERIFIED)
+
+
 async def _decline(db: AsyncSession, user: User, background: BackgroundTasks, *, block: bool) -> None:
     """Delete a pending account (recording its identity as blocked if asked) and queue the short notice."""
     if block:
@@ -173,6 +184,7 @@ async def list_requests(
             id=u.id,
             email=u.email,
             provider=u.oauth_provider or "password",
+            email_verified=u.email_verified,
             requested_at=_iso(u.created_at),
         )
         for u in pending
@@ -189,6 +201,7 @@ async def approve_request(
 ) -> AdminUser:
     """Activate a pending account and email its owner."""
     user = await _pending_user(db, user_id)
+    _require_verified(user)
     await approve_pending(db, user)
     background.add_task(mailer.send_approved, user.email)
     return await _view_of(db, user)
@@ -345,6 +358,7 @@ async def make_admin(
 ) -> AdminUser:
     """Grant administrator rights (which also approves a pending account: administrators are always approved)."""
     user = await _get_user(db, user_id)
+    _require_verified(user)
     user.is_superuser = True
     user.approval = APPROVAL_APPROVED
     await db.commit()

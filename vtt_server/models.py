@@ -62,6 +62,12 @@ class User(Base):
     approval: Mapped[str] = mapped_column(
         String(10), default=APPROVAL_APPROVED, nullable=False, server_default=APPROVAL_APPROVED
     )
+    # Whether the account's owner proved they can read mail sent to ``email``. Accounts made before verification existed,
+    # and OAuth accounts (whose provider vouched for the email), count as verified.
+    email_verified: Mapped[bool] = mapped_column(default=True, nullable=False, server_default=true())
+    # A pending verification link: only the SHA-256 of the token is stored, and the link stops working at ``expires_at``.
+    verification_token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    verification_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Retention default for this user's jobs: "keep" | "delete" | "hold" (+ days). NULL means the platform default.
     retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)

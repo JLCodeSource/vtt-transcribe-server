@@ -1,4 +1,4 @@
-"""Outgoing email: a welcome message on sign-up and "your job is ready" notices.
+"""Outgoing email: the sign-up confirmation link, account notices and "your job is ready" notices.
 
 Configured from the environment: ``SMTP_HOST`` (required to send anything), ``SMTP_PORT`` (587), ``SMTP_USER``,
 ``SMTP_PASSWORD``, ``SMTP_FROM`` (defaults to ``SMTP_USER``), ``SMTP_STARTTLS`` (true; port 465 uses implicit TLS instead) and
@@ -8,7 +8,7 @@ nothing fails. Sending happens off the request path, in a thread, and failures a
 Caps: ``VTT_MAIL_RECIPIENT_RATE_LIMIT`` (5 an hour per recipient) and ``VTT_MAIL_RATE_LIMIT`` (200 an hour overall; 0 disables
 either). A message over a cap is dropped, so a sign-up with someone else's address cannot be used to flood them.
 
-There is no verify-your-address flow: the sign-up email is only a notification.
+Password sign-ups get a confirmation link (see ``email_verification``); without SMTP there is nothing to send it with.
 """
 
 import asyncio
@@ -28,6 +28,8 @@ from vtt_server.email_address import normalize_email
 logger = logging.getLogger(__name__)
 
 _tasks: set[asyncio.Task[Any]] = set()
+
+CONFIRM_SUBJECT = "Confirm your VTT Transcribe email address"
 
 # Caps against using the server to spam a third party (sign-up takes any address): per recipient, and overall.
 mail_recipient_limiter = RateLimiter("VTT_MAIL_RECIPIENT_RATE_LIMIT", 5, 3600)
@@ -144,6 +146,19 @@ def _add_link(text: str, body: str, label: str, path: str = "") -> tuple[str, st
     return f"{text}\n\n{label}: {link}", f'{body}<p><a href="{html.escape(link)}">{html.escape(label)}</a></p>'
 
 
+def verification_message(token: str) -> tuple[str, str, str]:
+    """(subject, plain text, html) with the link that confirms the address of someone who just signed up.
+
+    Without ``VTT_PUBLIC_URL`` there is no link to build, so the message carries the bare token instead.
+    """
+    lead = "Please confirm this email address to finish signing up for VTT Transcribe."
+    text, body = _add_link(f"Hello,\n\n{lead}", f"<p>Hello,</p><p>{lead}</p>", "Confirm my email", f"#verify-email={token}")
+    if not public_url():
+        text, body = f"{text}\n\nConfirmation code: {token}", f"{body}<p>Confirmation code: {html.escape(token)}</p>"
+    tail = "The link works once and stops working after a while. If this was not you, ignore this message."
+    return CONFIRM_SUBJECT, f"{text}\n\n{tail}", f"{body}<p>{tail}</p>"
+
+
 def waiting_message() -> tuple[str, str, str]:
     """(subject, plain text, html) telling someone who just signed up that an administrator must approve them."""
     text = (
@@ -209,6 +224,11 @@ async def send_request_received(email: str, provider: str, admin_emails: list[st
     notice = new_request_message(email, provider)
     for admin in admin_emails:
         await send_email(admin, *notice)
+
+
+async def send_verification(email: str, token: str) -> bool:
+    """Email ``email`` the link that confirms the address (skipped when SMTP is not configured)."""
+    return await send_email(email, *verification_message(token))
 
 
 async def send_approved(email: str) -> bool:

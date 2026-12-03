@@ -146,6 +146,8 @@
                 <span class="chip pending">must reset</span>{/if}
               {#if u.oauth_provider}
                 <span class="chip">{u.oauth_provider}</span>{/if}
+              {#if u.email_verified === false}
+                <span class="chip pending">unverified</span>{/if}
             </td>
             <td>{u.tier}</td>
             <td>

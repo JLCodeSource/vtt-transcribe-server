@@ -13,10 +13,13 @@
     fetchSegments,
     fetchVersions,
     rediarize,
+    resendVerification,
     setActiveDiarization,
     setAuthToken,
     translateJob,
+    verifyEmail,
   } from './api';
+  import { errorText } from './format';
   import Admin from './components/Admin.svelte';
   import AwaitingApproval from './components/AwaitingApproval.svelte';
   import RegistrationRequests from './components/RegistrationRequests.svelte';
@@ -39,6 +42,9 @@
   let userEmail = $state('Guest');
   let accessToken = $state<string | null>(null);
   let loginError = $state('');
+  // Shown on the sign-in page: a message that is not an error, and whether to offer a new confirmation link
+  let loginNotice = $state('');
+  let awaitingEmail = $state(false);
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
@@ -92,6 +98,19 @@
       const tokenFromUrl = hashParams.get('token');
       const emailFromUrl = hashParams.get('email');
       const oauthError = hashParams.get('error');
+
+      const verifyToken = hashParams.get('verify-email');
+      if (verifyToken) {
+        clearUrlFragment();
+        try {
+          await verifyEmail(verifyToken);
+          loginNotice =
+            'Your email is confirmed. You can sign in once an administrator approves it.';
+        } catch (e: unknown) {
+          loginError = errorText(e, 'Could not confirm your email.');
+        }
+        return;
+      }
 
       if (oauthError) {
         // Display user-friendly error message
@@ -219,23 +238,25 @@
   async function withLoginState(action: () => Promise<void>) {
     loginLoading = true;
     loginError = '';
+    loginNotice = '';
 
     try {
       await action();
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
+      awaitingEmail = loginError.startsWith('Check your email');
     } finally {
       loginLoading = false;
     }
   }
 
+  // Sign in with a password and keep the session.
+  async function signIn(email: string, password: string) {
+    startSession(await loginWithPassword(email, password), email);
+  }
+
   const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
-    withLoginState(async () =>
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      )
-    );
+    withLoginState(() => signIn(event.detail.email, event.detail.password));
 
   const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
     withLoginState(async () => {
@@ -255,10 +276,25 @@
         throw new Error(error.detail || 'Registration failed');
       }
 
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
+      const created = (await registerResponse.json().catch(() => ({}))) as {
+        email_verified?: boolean;
+      };
+      if (created.email_verified === false) {
+        // The account cannot be used until its owner confirms the address, so there is nothing to sign in to yet
+        loginNotice =
+          'Check your email: we sent a link to confirm your address. Open it, then sign in.';
+        awaitingEmail = true;
+        return;
+      }
+
+      await signIn(event.detail.email, event.detail.password);
+    });
+
+  const handleResend = (event: CustomEvent<{ email: string }>) =>
+    withLoginState(async () => {
+      await resendVerification(event.detail.email);
+      loginNotice = 'If that address is waiting to be confirmed, we sent it a new link.';
+      awaitingEmail = true;
     });
 
   function handleLogout() {
@@ -383,6 +419,8 @@
       onregister={handleRegister}
       loading={loginLoading}
       error={loginError}
+      notice={loginNotice}
+      onresend={awaitingEmail ? handleResend : undefined}
     />
     <button type="button" class="link link-button" onclick={() => (showPrivacy = true)}>
       Privacy notice

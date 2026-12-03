@@ -299,7 +299,7 @@ Administrators (`is_superuser`) get an **Admin** page in the UI and these endpoi
 
 | Endpoint | What it does |
 |---|---|
-| `GET /admin/requests` | pending registration requests, oldest first: `{count, requests: [{id, email, provider, requested_at}]}` (`provider` is `password` or the OAuth provider) |
+| `GET /admin/requests` | pending registration requests, oldest first: `{count, requests: [{id, email, provider, email_verified, requested_at}]}` (`provider` is `password` or the OAuth provider) |
 | `POST /admin/requests/{id}/approve` | approve a pending account and email the user |
 | `POST /admin/requests/{id}/reject` | delete a pending account and email a short notice (`204`) |
 | `POST /admin/requests/{id}/block` | as reject, and refuse that email and OAuth subject from now on (`204`) |

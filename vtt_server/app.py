@@ -11,7 +11,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from vtt_server import jobqueue, retention
+from vtt_server import database, email_verification, jobqueue, retention
 from vtt_server._version import __version__
 from vtt_server.database import EmailCaseConflictError, init_db
 from vtt_server.routes import (
@@ -60,6 +60,15 @@ async def lifespan(_app: FastAPI):  # type: ignore
     await jobqueue.queue.stop()
 
 
+async def _expire_unverified() -> None:
+    """Delete sign-ups nobody confirmed in time (see ``email_verification.purge_unverified``)."""
+    if database.AsyncSessionLocal is None:
+        return
+    async with database.AsyncSessionLocal() as db:
+        if removed := await email_verification.purge_unverified(db):
+            logger.info("Removed %d unverified account(s) past their deadline", removed)
+
+
 async def _sweep_loop() -> None:
     """Delete jobs whose retention has run out, every ``VTT_SWEEP_INTERVAL_SECONDS`` (default 300)."""
     interval = max(1.0, retention.float_env("VTT_SWEEP_INTERVAL_SECONDS", 300.0))
@@ -71,6 +80,7 @@ async def _sweep_loop() -> None:
             orphans = await transcription.sweep_orphans()
             if orphans:
                 logger.info("Orphan sweep removed %d leftover folder(s)", len(orphans))
+            await _expire_unverified()
         except asyncio.CancelledError:
             raise
         except Exception:

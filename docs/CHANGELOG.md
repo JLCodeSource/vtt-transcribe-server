@@ -4,6 +4,13 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** email verification. With SMTP configured, a password sign-up gets a single-use, time-limited confirmation link
+  (token stored hashed) and cannot sign in until it is used (`POST /auth/verify-email`; `POST /auth/resend-verification`,
+  rate-limited). Unconfirmed sign-ups expire after `VTT_UNVERIFIED_ACCOUNT_DAYS` (7). An unverified account never blocks the
+  real owner: a new sign-up, or an OAuth sign-in with a provider-verified email, replaces it. Administrators see who is
+  verified and cannot approve (or promote) an unverified account. The "request received" emails now follow confirmation.
+  Without SMTP nothing changes: sign-ups count as verified and approval is the only check.
+- **Upgrade:** start-up adds `users.email_verified` and the token columns; every existing account counts as verified.
 - **New:** tiers. Named plans (storage allowance, output retention, upload-buffer size) that administrators create and edit
   (`/admin/tiers`), assign per user and can override per user for retention; the Admin page shows each user's tier,
   usage and retention, and Profile shows the plan. `VTT_USER_STORAGE_QUOTA_BYTES` is now the default tier's allowance.

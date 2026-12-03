@@ -202,8 +202,9 @@ Results stay downloadable and reviewable until their retention runs out (see the
 under **Profile**, can override it per file and later per job; the Jobs page shows the expiry date. The Profile page also holds
 your OpenAI key (stored encrypted, shown only as its last four characters, used when a request has none), the email opt-out,
 password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, people
-who sign up are told their request is waiting and the administrators are told about it, approvals and refusals are emailed,
-and job owners get a "ready / failed" email linking to the job unless they opt out. There is no email verification step.
+who sign up get a link to confirm their address (see [Email verification](#email-verification)), then are told their request is
+waiting and the administrators are told about it; approvals and refusals are emailed, and job owners get a "ready / failed"
+email linking to the job unless they opt out.
 
 ## Retention, deletion and backups
 
@@ -252,6 +253,26 @@ Retention is resolved highest first: the administrator's **override**, the job's
 **tier's** retention, the platform default. Changes reach existing jobs at once: a job whose retention the user did not
 choose follows a tier change or edit; a chosen one keeps its choice until an override (which beats it) is set, and comes back
 when the override is cleared. While an override is set a user cannot change a job's retention (`409`).
+
+### Email verification
+
+A password sign-up must prove it can read mail sent to its address before the account can be used. With `SMTP_HOST` set, sign-up
+emails a single-use link (`<VTT_PUBLIC_URL>/#verify-email=<token>`); only the token's SHA-256 is stored. Until the link is used,
+sign-in answers `403 Check your email: ...` (after the right password, so it does not reveal who is registered). A link works
+for `VTT_EMAIL_VERIFY_HOURS` (default 24); an expired or lost one is replaced from the sign-in page ("Send the link again",
+`POST /auth/resend-verification`, always `202`, limited per address by `VTT_VERIFY_RESEND_LIMIT`, default 3 an hour). A sign-up
+nobody confirms is deleted after `VTT_UNVERIFIED_ACCOUNT_DAYS` days (default 7; `0` keeps them).
+
+- **Squatting:** an unverified account never blocks the real owner. Signing up again with the same email replaces the unverified
+  account (new password, new link, the old link dies), and an OAuth sign-in whose provider vouches for the email takes it over.
+  A verified account is never displaced.
+- **OAuth:** the email is trusted only when the provider says it is verified (Google `email_verified`; GitHub's primary verified
+  address from `/user/emails`; never Microsoft's, which is the nOAuth problem). Such accounts count as verified.
+- **With approval:** the two gates are separate and verification comes first. The Admin page shows whether each request and user
+  is verified, and approving an unverified account (or promoting it) is refused with `409`; rejecting or blocking is allowed.
+  The administrators are emailed about a request once its address is confirmed.
+- **Without SMTP** no link can be delivered, so sign-ups are recorded as verified and administrator approval is the only check.
+- **Existing accounts** were marked verified on upgrade, so nobody is locked out.
 
 ### Account approval
 
@@ -311,7 +332,8 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 | `VTT_UPLOAD_BUFFER_BYTES` | `1073741824` (1 GiB) | each user's rolling upload buffer, in bytes: recordings that are queued or processing plus retained results count against it (see [DESIGN](docs/DESIGN.md#upload-buffer)). A tier's `buffer_bytes` applies when smaller. An upload that would pass it is refused with `413`; space refills as jobs finish and results expire or are deleted. `0` turns the platform size off |
 | `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | the **default tier's** storage allowance: most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). Other tiers set their own (see [Tiers](#tiers)). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
 | `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes stored audio that no job points at (left by a crash between saving the upload and the job: folders in `VTT_DATA_DIR`, or objects in the S3 bucket), once older than this; in S3 mode it also clears cached audio of jobs not queued or running after this long |
-| `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`) |
+| `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`, `<url>/#verify-email=<token>`) |
+| `VTT_EMAIL_VERIFY_HOURS` `VTT_VERIFY_RESEND_LIMIT` `VTT_UNVERIFIED_ACCOUNT_DAYS` | `24` / `3` an hour per address / `7` | how long a confirmation link works; how often one may be re-sent to an address (`0` disables the limit); how long an unconfirmed sign-up is kept (`0` keeps it) |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (sign-up and approval notices, new-request alerts to administrators, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
 | `VTT_MAIL_DOMAIN` `VTT_MAIL_HOSTNAME` `RELAYHOST` `RELAYHOST_USERNAME` `RELAYHOST_PASSWORD` | `localhost` / `mail.$VTT_MAIL_DOMAIN` / _(empty)_ | the bundled Postfix `mail` service (compose only, not published on the host): sender domain, its HELO name, and an optional smarthost to send through. With no `RELAYHOST` it delivers directly; without SPF/DKIM/reverse DNS for your domain such mail is often filtered as spam |
 | `ENVIRONMENT` | `development` | set `production` only when served over HTTPS (it makes session cookies HTTPS-only) |
