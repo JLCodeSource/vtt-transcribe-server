@@ -1,6 +1,7 @@
 """Administrator endpoints: approve registration requests; review, deactivate, force a password reset for, delete users."""
 
 import secrets
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
@@ -68,6 +69,10 @@ class PasswordResetResponse(BaseModel):
     must_change_password: bool = True
 
 
+def _iso(moment: datetime | None) -> str:
+    return moment.isoformat() if moment else ""
+
+
 def _view(user: User, job_count: int) -> AdminUser:
     return AdminUser(
         id=user.id,
@@ -77,7 +82,7 @@ def _view(user: User, job_count: int) -> AdminUser:
         must_change_password=user.must_change_password,
         oauth_provider=user.oauth_provider,
         approval=user.approval,
-        created_at=user.created_at.isoformat() if user.created_at else "",
+        created_at=_iso(user.created_at),
         job_count=job_count,
     )
 
@@ -138,7 +143,7 @@ async def list_requests(
             id=u.id,
             email=u.email,
             provider=u.oauth_provider or "password",
-            requested_at=u.created_at.isoformat() if u.created_at else "",
+            requested_at=_iso(u.created_at),
         )
         for u in pending
     ]
