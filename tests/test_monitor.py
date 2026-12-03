@@ -31,7 +31,9 @@ class Box:
         self.marker = self.state / "last-success"
         self.failure = self.state / "last-failure"
         self.calls = root / "aws-calls"
-        self.set_disk(40)
+        self.root_percent = 40
+        self.data_percent = 10
+        self.set_data_volume(mounted=True, percent=10)
         self.set_update_state("active")
         self.set_backup_age_hours(1)
         self.stub("aws", f'echo "$@" >> "{self.calls}"')
@@ -42,7 +44,22 @@ class Box:
         path.chmod(0o755)
 
     def set_disk(self, percent: int) -> None:
-        self.stub("df", f'printf "Use%%\\n %s%%\\n" {percent}')
+        self.root_percent = percent
+        self._write_df()
+
+    def set_data_volume(self, *, mounted: bool, percent: int = 0) -> None:
+        """The PostgreSQL volume: `mountpoint -q` succeeds only when mounted, and df answers for it by its path."""
+        self.data_percent = percent
+        self.stub("mountpoint", f"exit {0 if mounted else 1}")
+        self._write_df()
+
+    def _write_df(self) -> None:
+        self.stub(
+            "df",
+            'case "$2" in\n'
+            f'  /srv/vtt-pgdata) printf "Use%%\\n %s%%\\n" {self.data_percent} ;;\n'
+            f'  *) printf "Use%%\\n %s%%\\n" {self.root_percent} ;;\nesac',
+        )
 
     def set_update_state(self, state: str) -> None:
         self.stub("systemctl", f"echo {state}; [ {state} = failed ]")
@@ -58,6 +75,7 @@ class Box:
             "PATH": f"{self.bin}:{os.environ['PATH']}",
             "VTT_AWS": str(self.bin / "aws"),
             "VTT_DF": str(self.bin / "df"),
+            "VTT_MOUNTPOINT": str(self.bin / "mountpoint"),
             "VTT_SYSTEMCTL": str(self.bin / "systemctl"),
         }
         return subprocess.run([str(self.script), *args], capture_output=True, text=True, env=env, check=False)
@@ -99,6 +117,26 @@ def test_disk_usage_is_the_root_filesystem_percentage(box: Box) -> None:
     box.run()
 
     assert box.metrics()["DiskUsedPercent"] == 85
+
+
+def test_the_data_volume_has_its_own_metric_separate_from_the_root_filesystem(box: Box) -> None:
+    box.set_disk(40)
+    box.set_data_volume(mounted=True, percent=83)
+
+    box.run()
+
+    assert box.metrics()["DataVolumeUsedPercent"] == 83
+    assert box.metrics()["DiskUsedPercent"] == 40
+
+
+def test_an_unmounted_data_volume_publishes_nothing_for_it_rather_than_a_fake_zero(box: Box) -> None:
+    box.set_data_volume(mounted=False, percent=0)
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "DataVolumeUsedPercent" not in box.metrics()
+    assert box.metrics()["Heartbeat"] == 1, "the other metrics still go out"
 
 
 def test_backup_age_grows_with_the_marker(box: Box) -> None:
