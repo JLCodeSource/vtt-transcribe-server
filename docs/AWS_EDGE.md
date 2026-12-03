@@ -690,7 +690,7 @@ rebuilt box with an empty data volume). On the box, from `~/vtt-edge`:
   a choice; list them with the `s3 ls` command under "Backups and restore"). Without `--yes` you must type the
   production domain; anything else (or no terminal) exits 1 with nothing changed, not even a download.
 - **Order:** it downloads the backup and verifies its checksums and that the core tables are in it, all while production
-  keeps running; then makes sure PostgreSQL is up, **stops the server**, runs `pg_restore --clean --if-exists --no-owner
+  keeps running; then makes sure PostgreSQL is up, **stops the server**, dumps the live database (see below), runs `pg_restore --clean --if-exists --no-owner
   --single-transaction` into the live `vtt` database, compares every table's row count with `tables.txt`, starts db and
   server (`up -d --wait`) and health-checks the server (`/health` from inside its container, retried). It prints
   `RECOVERY OK prod/<id>`, or `RECOVERY FAILED while <step>` and exits 1. Downtime is the length of the restore.
@@ -698,8 +698,13 @@ rebuilt box with an empty data volume). On the box, from `~/vtt-edge`:
   fails after the stop** the server stays **stopped** and the message says so, with the command to start it. The restore
   is one transaction, so a failed `pg_restore` leaves the database unchanged and you can start the server again;
   after a failed row-count check or health check the database holds the backup's data, so fix the cause and re-run.
-- **Take a backup first** if the live database is still readable (`sudo systemctl start vtt-edge-backup.service`): the
-  recovery overwrites it. A table that exists live but not in the backup (a later release) is left alone, not dropped.
+- **Safety dump:** after the stop and before the restore it runs `pg_dump -Fc` of the live database to
+  `~/vtt-edge/recovery/pre-recovery-<UTC timestamp>.dump` (directory mode 700, file mode 600, on the host, outside any
+  container) and prints the path. It holds the live users' data, so **delete it once the recovery is checked**: it is
+  not covered by the backups' 30-day expiry. If the dump fails, `--yes` stops with `RECOVERY FAILED` and the server
+  stopped; interactively you are asked to type the domain a second time to restore anyway. Restore it, if you must go
+  back, with `pg_restore --clean --if-exists --no-owner --single-transaction -U vtt -d vtt` inside the db container.
+- A table that exists live but not in the backup (a later release) is left alone, not dropped.
 - **Lost box:** `tofu apply` and `deploy.sh` rebuild it and mount a data volume (restore that volume's latest EBS snapshot
   first if only the box was lost: it is usually newer than the nightly dump); once production has been applied once
   (`update-prod.sh` writes `.release.env`), run `recover-prod.sh` into the new, empty database.
