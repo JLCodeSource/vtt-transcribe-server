@@ -630,7 +630,7 @@ class TestAuthRoutes:
         mock_form.username = "test@example.com"
         mock_form.password = "password123"
 
-        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True, email_verified=True)
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
             with patch("vtt_server.routes.auth.issue_token") as mock_token:
