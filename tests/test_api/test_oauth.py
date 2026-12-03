@@ -1,20 +1,37 @@
 """Tests for OAuth provider authentication."""
 
+from collections.abc import AsyncGenerator, Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from authlib.integrations.starlette_client import OAuthError
 from fastapi.testclient import TestClient
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests import TEST_SECRET_KEY
+from tests.conftest import OpenDb
 
 
 @pytest.fixture
-def client():
-    """Create test client for FastAPI app."""
+def client(memory_db: OpenDb) -> Iterator[TestClient]:
+    """A test client on an empty in-memory database (never the developer's own vtt_transcribe.db)."""
     from vtt_server.app import app
+    from vtt_server.database import get_db
 
-    return TestClient(app)
+    async def no_rows(_db: AsyncSession) -> None:
+        return None
+
+    maker = memory_db(no_rows)
+
+    async def override() -> AsyncGenerator[AsyncSession, None]:
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.fixture(autouse=True)
