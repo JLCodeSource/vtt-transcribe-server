@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, retention, usage
-from vtt_server.access import policy_or_422, storage_cap
+from vtt_server.access import buffer_cap, policy_or_422, storage_cap
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
@@ -75,6 +75,8 @@ def _hint(key: APIKey | None) -> str | None:
 async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
     key = await _openai_key(db, user)
     effective = retention.resolve_for(user)
+    used = await usage.of_user(user.id)
+    buffer = buffer_cap(user)
     return {
         "email": user.email,
         "oauth_provider": user.oauth_provider,
@@ -87,7 +89,12 @@ async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
         "email_enabled": mailer.email_configured(),
         "default_options": _default_options(user),
         "tier": user.tier_name,
-        "storage": {"used_bytes": (await usage.of_user(user.id)).audio, "cap_bytes": storage_cap(user)},
+        "storage": {"used_bytes": used.audio, "cap_bytes": storage_cap(user)},
+        "buffer": {
+            "used_bytes": used.buffered,
+            "cap_bytes": buffer,
+            "free_bytes": None if buffer is None else max(0, buffer - used.buffered),
+        },
         "has_openai_key": key is not None,
         "openai_key_hint": _hint(key),
     }
