@@ -34,6 +34,12 @@ if [ -n "$missing" ]; then
   echo "SKIP production: set in .env:$missing"
   exit 0
 fi
+# The compose file stores media in S3 and binds PostgreSQL to the data volume: until migrate-prod-storage.sh has moved the
+# data there (it writes PROD_MEDIA_BUCKET last), applying it would start production empty. The running stack is left alone.
+if [ -z "$(sed -n 's/^PROD_MEDIA_BUCKET=//p' .env | tail -1)" ]; then
+  echo "SKIP production: storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
+  exit 0
+fi
 
 current=""
 [ -f .release.env ] && current=$(tag_in < .release.env)
@@ -65,14 +71,13 @@ mv .release.env.next .release.env
 
 # The server runs as uid 1000: let it write fresh volumes. Uses the pinned image itself (as root, once), no third image.
 fresh=""
-for v in data models jobs uploads; do
+for v in models jobs; do
   docker volume inspect "vtt-prod_$v" >/dev/null 2>&1 || fresh=1
 done
 if [ -n "$fresh" ]; then
   pc .release.env create >/dev/null
-  docker run --rm --user 0 --entrypoint chown \
-    -v vtt-prod_data:/data -v vtt-prod_models:/m -v vtt-prod_jobs:/j -v vtt-prod_uploads:/u \
-    "$IMAGE:$want" -R 1000:1000 /data /m /j /u
+  docker run --rm --user 0 --entrypoint chown -v vtt-prod_models:/m -v vtt-prod_jobs:/j \
+    "$IMAGE:$want" -R 1000:1000 /m /j
 fi
 
 pc .release.env up -d --remove-orphans --wait --wait-timeout 300 db server
