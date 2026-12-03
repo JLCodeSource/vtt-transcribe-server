@@ -4,8 +4,9 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import WebSocketDisconnect
+from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketState
 
 from vtt_server.models import User
 
@@ -13,6 +14,16 @@ pytestmark = pytest.mark.usefixtures("fake_auth")
 
 # For tests that call the handler directly (bypassing the dependency): an administrator may open any job.
 _ADMIN = User(id=1, email="t@example.com", hashed_password="x", is_active=True, is_superuser=True)
+
+
+def _mock_websocket(**send_json_kwargs) -> AsyncMock:
+    """A connected WebSocket double for calling the handler directly; ``send_json_kwargs`` configure its send_json."""
+    mock_ws = AsyncMock(spec=WebSocket)
+    mock_ws.application_state = WebSocketState.CONNECTED
+    mock_ws.client_state = WebSocketState.CONNECTED
+    mock_ws.send_json = AsyncMock(**send_json_kwargs)
+    mock_ws.close = AsyncMock()
+    return mock_ws
 
 
 @pytest.fixture
@@ -641,20 +652,11 @@ class TestWebsocketEdgeCases:
 
 def test_websocket_job_deleted_check() -> None:
     """Test websocket detects job deletion during processing (lines 27-28)."""
-    import asyncio
-
-    from fastapi import WebSocket
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-    mock_ws.send_json = AsyncMock()
-    mock_ws.close = AsyncMock()
+    sent: asyncio.Queue[dict] = asyncio.Queue()
+    mock_ws = _mock_websocket(side_effect=sent.put)
 
     # Job starts existing, then gets deleted - should trigger lines 27-28
     job_id = "to-be-deleted-job"
@@ -663,9 +665,6 @@ def test_websocket_job_deleted_check() -> None:
         "status": "pending",
         "filename": "test.mp3",
     }
-
-    sent: asyncio.Queue[dict] = asyncio.Queue()
-    mock_ws.send_json = AsyncMock(side_effect=sent.put)
 
     async def run_test() -> None:
         # Start streaming in background
@@ -696,18 +695,11 @@ def test_websocket_job_deleted_check() -> None:
 
 def test_websocket_status_change() -> None:
     """Test websocket status change detection (line 42)."""
-    from fastapi import WebSocket
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-    mock_ws.send_json = AsyncMock()
-    mock_ws.close = AsyncMock()
+    sent: asyncio.Queue[dict] = asyncio.Queue()
+    mock_ws = _mock_websocket(side_effect=sent.put)
 
     # Create job
     job_id = "status-change-job"
@@ -716,9 +708,6 @@ def test_websocket_status_change() -> None:
         "status": "pending",
         "filename": "test.mp3",
     }
-
-    sent: asyncio.Queue[dict] = asyncio.Queue()
-    mock_ws.send_json = AsyncMock(side_effect=sent.put)
 
     async def run_test() -> None:
         # Start streaming in background
@@ -748,20 +737,11 @@ def test_websocket_status_change() -> None:
 
 def test_websocket_generic_exception() -> None:
     """Test websocket WebSocketDisconnect handling (line 58: pass in except block)."""
-    from fastapi import WebSocket, WebSocketDisconnect
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-
     # Make send_json raise WebSocketDisconnect to trigger line 57-58
-    mock_ws.send_json = AsyncMock(side_effect=WebSocketDisconnect(code=1000))
-    mock_ws.close = AsyncMock()
+    mock_ws = _mock_websocket(side_effect=WebSocketDisconnect(code=1000))
 
     # Create job
     job_id = "websocket-disconnect-job"
