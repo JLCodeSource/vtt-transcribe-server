@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
 from tests import TEST_SECRET_KEY
@@ -593,7 +593,7 @@ class TestAuthRoutes:
         with patch("vtt_server.routes.auth.get_password_hash") as mock_hash:
             mock_hash.return_value = "hashed_password"
 
-            await register(user_data, mock_db)
+            await register(user_data, background=BackgroundTasks(), db=mock_db)
 
             assert mock_db.add.called
             assert mock_db.commit.called
@@ -614,7 +614,7 @@ class TestAuthRoutes:
         user_data = UserCreate(email="existing@example.com", password="password123")
 
         with pytest.raises(HTTPException) as exc_info:
-            await register(user_data, mock_db)
+            await register(user_data, background=BackgroundTasks(), db=mock_db)
 
         assert exc_info.value.status_code == 400
         assert exc_info.value.detail == "Email is already registered"
