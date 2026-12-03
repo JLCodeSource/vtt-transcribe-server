@@ -216,6 +216,8 @@ check_prod_smtp() {
   verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }
 
+check_prod_oauth() { :; } # stub: the test comes first
+
 # check_maintenance "<VTT_MAINTENANCE in .env>": stdin is VTT_MAINTENANCE inside the running Caddy. Informational when the
 # two agree (either state passes); fails when .env was changed but Caddy not yet recreated, or the value is not on/off.
 check_maintenance() {
