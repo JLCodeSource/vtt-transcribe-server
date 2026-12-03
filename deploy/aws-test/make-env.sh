@@ -59,3 +59,10 @@ add PROD_SMTP_USER ""
 add PROD_SMTP_PASSWORD ""
 add PROD_SMTP_STARTTLS true
 add PROD_SMTP_FROM ""
+# Optional sign-in with Google and GitHub for production: the OPERATOR fills these in on the box after registering the OAuth
+# apps (docs/AWS_EDGE.md, "Sign-in with Google and GitHub"). Empty leaves a provider off and never stops production starting;
+# `add` never overwrites a value that is already there.
+add PROD_GOOGLE_CLIENT_ID ""
+add PROD_GOOGLE_CLIENT_SECRET ""
+add PROD_GITHUB_CLIENT_ID ""
+add PROD_GITHUB_CLIENT_SECRET ""

@@ -55,6 +55,7 @@ class User(Base):
     jobs: Mapped[list["TranscriptionJob"]] = relationship(
         "TranscriptionJob", back_populates="user", cascade="all, delete-orphan"
     )
+    personal_tokens: Mapped[list["PersonalAccessToken"]] = relationship(cascade="all, delete-orphan")
 
     def __repr__(self) -> str:
         return f"<User(id={self.id}, email={self.email})>"
@@ -78,6 +79,27 @@ class APIKey(Base):
 
     def __repr__(self) -> str:
         return f"<APIKey(id={self.id}, user_id={self.user_id}, service={self.service})>"
+
+
+class PersonalAccessToken(Base):
+    """A long-lived bearer token a user makes for a program (for example the MCP server) to act as them.
+
+    Only the SHA-256 of the token is stored (the token is 256 random bits, so a fast hash is enough), and the token
+    itself is shown once, when it is made. Deleting the row revokes it.
+    """
+
+    __tablename__ = "personal_access_tokens"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(100), nullable=False)
+    prefix: Mapped[str] = mapped_column(String(16), nullable=False)  # the first characters, to tell tokens apart in a list
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    def __repr__(self) -> str:
+        return f"<PersonalAccessToken(id={self.id}, user_id={self.user_id}, prefix={self.prefix})>"
 
 
 MAX_FILENAME_LENGTH = 255  # uploads with longer names are refused (PostgreSQL enforces the width, SQLite does not)

@@ -17,6 +17,7 @@ PROBES = [
     ("check_swap", "swapon --show --noheadings --bytes"),
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
     ("check_prod_smtp", "env_value PROD_SMTP_HOST"),
+    ("check_prod_oauth", "check_prod_oauth"),
     ("check_maintenance", 'check_maintenance "$(env_value VTT_MAINTENANCE)"'),
     ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE"),
     ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
@@ -68,7 +69,16 @@ def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> 
 
 
 @pytest.mark.parametrize(
-    "key", ["PROD_SECRET_KEY", "PROD_SESSION_SECRET", "PROD_ENCRYPTION_KEY", "PROD_POSTGRES_PASSWORD", "PROD_SMTP_PASSWORD"]
+    "key",
+    [
+        "PROD_SECRET_KEY",
+        "PROD_SESSION_SECRET",
+        "PROD_ENCRYPTION_KEY",
+        "PROD_POSTGRES_PASSWORD",
+        "PROD_SMTP_PASSWORD",
+        "PROD_GOOGLE_CLIENT_SECRET",
+        "PROD_GITHUB_CLIENT_SECRET",
+    ],
 )
 def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:
     assert key in AUDIT_BOX
@@ -99,3 +109,12 @@ def test_no_box_command_reads_the_script_from_stdin() -> None:
     assert readers, "expected the maintenance check's docker compose exec"
     for line in readers:
         assert re.search(r"<\s*/dev/null", line), line
+
+
+def test_the_oauth_probe_reads_the_secrets_but_never_prints_them() -> None:
+    """The client secrets are read only to test for presence: an audit log that carried one would leak it."""
+    lines = AUDIT_BOX.splitlines()
+    reads = [line for line in lines if 'env_value "PROD_' in line and "CLIENT_SECRET" in line]
+    assert reads, "expected the OAuth probe to read PROD_<PROVIDER>_CLIENT_SECRET with env_value"
+    for line in (line for line in lines if "CLIENT_SECRET" in line):
+        assert not re.search(r"\b(echo|printf)\b", line), line
