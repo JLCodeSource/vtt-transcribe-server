@@ -38,6 +38,7 @@ dependencies = [
     "itsdangerous>=2.1.0",  # Session cookie signing (SessionMiddleware / OAuth CSRF)
     "boto3>=1.40",  # S3 media store (VTT_MEDIA_STORE=s3); credentials come from the instance role, never config
     "imageio-ffmpeg>=0.8.1",  # static ffmpeg the Dockerfile links onto PATH; direct, not via core's moviepy
+    "fastmcp==4.2.6",  # MCP server (vtt_server/mcp_server.py): pinned exactly, as its API moves between majors
 ]
 
 [project.urls]
