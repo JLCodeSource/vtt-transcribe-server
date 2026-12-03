@@ -83,8 +83,11 @@ that adds it); older cores just advance step by step. Live events still flow ove
 `vtt_server/retention.py`. A policy is `keep` (until the user deletes), `delete`, or `hold N days`.
 `hold`: expires N days after the job finished. `delete`: expires `VTT_DELETE_GRACE_MINUTES` (15) after the first download
 (`GET .../download` stamps `downloaded_at`); if never downloaded, `VTT_DELETE_UNDOWNLOADED_HOURS` (24) after finishing.
-Failed and cancelled jobs follow the same policy from their end time. Resolution order: the item's choice, the user's profile
-default, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). `expires_at` is recomputed whenever the policy or
+Failed and cancelled jobs follow the same policy from their end time. Resolution order (`retention.resolve`): the administrator's per-user override, the item's choice, the user's profile
+default, the user's tier, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). Tiers (`tiers` table, `users.tier_name`,
+default `basic`) and the override (`users.override_retention_*`) are managed through `routes/admin_tiers.py` and `routes/admin.py`;
+after a change, `transcription.reapply_retention(user)` re-resolves the user's jobs, using `chosen_retention` (what the
+submitter picked, or null) stored with each job. A tier's `buffer_bytes` is where the rolling upload buffer reads its size. `expires_at` is recomputed whenever the policy or
 `downloaded_at` changes. The sweeper (`app._sweep_loop`, every `VTT_SWEEP_INTERVAL_SECONDS`) calls
 `retention.sweep(jobs, delete, now)`, which removes expired finished jobs (memory, audio directory, DB row); `now` is a
 parameter, so tests inject the clock. Running or queued jobs are never swept.

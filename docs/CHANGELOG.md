@@ -4,6 +4,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** tiers. Named plans (storage allowance, output retention, upload-buffer size) that administrators create and edit
+  (`/admin/tiers`), assign per user and can override per user for retention; the Admin page shows each user's tier,
+  usage and retention, and Profile shows the plan. `VTT_USER_STORAGE_QUOTA_BYTES` is now the default tier's allowance.
+  Retention order: administrator override, the job's choice, the user's default, the tier, the platform default.
+- **Upgrade:** start-up adds the `tiers` table with the default tier `basic` (all settings follow the platform) and puts
+  every account on it; nothing changes until an administrator edits a tier.
 - **New:** `engine=local` (and diarization-only) uploads longer than `VTT_LOCAL_MAX_SECONDS` (default 600 s) are refused
   with `413` before queuing, because a local job needs about 1.1 GB per 10 minutes of audio. `0` disables the limit.
 - **New:** a job that was running when the server died is re-queued at most `VTT_MAX_JOB_RESTARTS` times (default 2),

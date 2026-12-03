@@ -232,6 +232,24 @@ created it (others get `404`; administrators can see all). A user whose password
 before the API will serve them. Administrators manage users on the **Admin** page or under `/admin`
 ([docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
+### Tiers
+
+A **tier** is a named plan with a storage allowance, an output retention (days, keep or delete) and an upload-buffer size.
+Every user is on one; new accounts and every account from before tiers are on `basic`, the default tier, which cannot be
+deleted. A setting a tier leaves empty follows the platform: `basic` therefore keeps using `VTT_USER_STORAGE_QUOTA_BYTES`
+and `VTT_DEFAULT_RETENTION_DAYS` until an administrator edits it. A storage allowance of `0` means no limit.
+
+Administrators manage tiers under `/admin/tiers` (list, `POST` to create, `PATCH /{name}` to edit, `DELETE /{name}`; a tier
+with users cannot be deleted, and names never change), move a user with `PUT /admin/users/{id}/tier`, and force a user's
+retention with `PUT /admin/users/{id}/retention` (`{"mode": "default"}` clears it). The Admin page shows each user's tier,
+storage used against the allowance and retention in force, and offers **Change tier** and **Override retention**. Profile
+shows the user's tier and what it keeps.
+
+Retention is resolved highest first: the administrator's **override**, the job's own choice, the user's profile default, the
+**tier's** retention, the platform default. Changes reach existing jobs at once: a job whose retention the user did not
+choose follows a tier change or edit; a chosen one keeps its choice until an override (which beats it) is set, and comes back
+when the override is cleared. While an override is set a user cannot change a job's retention (`409`).
+
 ### Account approval
 
 Every new account, by password or through an OAuth provider, starts **pending**. A pending account can sign in, and the web
@@ -287,7 +305,7 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 | `VTT_DEFAULT_RETENTION_DAYS` | `7` | platform default: finished jobs are kept this many days (users can choose keep / delete / hold N days in their profile, per upload, or later on the job) |
 | `VTT_DELETE_GRACE_MINUTES` / `VTT_DELETE_UNDOWNLOADED_HOURS` | `15` / `24` | policy "delete": removed 15 minutes after the first download, or 24 h after finishing if never downloaded |
 | `VTT_SWEEP_INTERVAL_SECONDS` | `300` | how often expired jobs and their files are deleted |
-| `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
+| `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | the **default tier's** storage allowance: most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). Other tiers set their own (see [Tiers](#tiers)). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
 | `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes stored audio that no job points at (left by a crash between saving the upload and the job: folders in `VTT_DATA_DIR`, or objects in the S3 bucket), once older than this; in S3 mode it also clears cached audio of jobs not queued or running after this long |
 | `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`) |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (sign-up and approval notices, new-request alerts to administrators, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
