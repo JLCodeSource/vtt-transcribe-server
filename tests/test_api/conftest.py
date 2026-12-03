@@ -1,9 +1,11 @@
 """Fixtures shared by the API tests: three users (admin, alice, bob), an isolated job table, and a stub mail server."""
 
+import re
 from collections.abc import AsyncGenerator, Iterator
 from typing import Any, Self
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import OpenDb
@@ -72,3 +74,13 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     monkeypatch.setattr(mailer, "transport_factory", StubSMTP)
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     return sent
+
+
+def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
+    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it."""
+    mine = [m for m in sent if str(m["To"]) == email and m["Subject"] == mailer.CONFIRM_SUBJECT]
+    body = str(mine[-1].get_body(preferencelist=("plain",)).get_content())
+    found = re.search(r"(?:#verify-email=|Confirmation code: )([\w-]+)", body)
+    assert found, body
+    done = client.post("/auth/verify-email", json={"token": found.group(1)})
+    assert done.status_code == 200, done.text

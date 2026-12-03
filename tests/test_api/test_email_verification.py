@@ -3,6 +3,7 @@
 import asyncio
 import hashlib
 import re
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -10,7 +11,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, confirm_email
 from vtt_server.app import app
 from vtt_server.models import User
 
@@ -76,3 +77,56 @@ def test_an_unverified_account_cannot_sign_in_and_is_told_to_check_its_email(cli
 def test_a_wrong_password_on_an_unverified_account_is_still_a_plain_401(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
     client.post("/auth/register", json=NEW)
     assert sign_in(client, "not-the-password").status_code == 401
+
+
+def verify(client: TestClient, token: str) -> Any:
+    return client.post("/auth/verify-email", json={"token": token})
+
+
+def test_the_link_verifies_the_account_once_and_then_sign_in_works(client: TestClient, smtp: list[Any]) -> None:
+    client.post("/auth/register", json=NEW)
+    token = link_token(confirmations(smtp)[0])
+    assert verify(client, token).status_code == 200
+    assert sign_in(client).status_code == 200
+    again = verify(client, token)
+    assert again.status_code == 400
+    assert again.json()["detail"] == "This link is not valid or has expired. Ask for a new one."
+
+
+def test_an_unknown_token_is_refused(client: TestClient) -> None:
+    assert verify(client, "no-such-token").status_code == 400
+
+
+def test_an_expired_link_does_not_verify_the_account(
+    client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    client.post("/auth/register", json=NEW)
+    token = link_token(confirmations(smtp)[0])
+
+    async def expire() -> None:
+        async with three_users() as db:
+            user = (await db.execute(select(User).where(User.email == "carol@example.com"))).scalar_one()
+            user.verification_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            await db.commit()
+
+    asyncio.run(expire())
+    assert verify(client, token).status_code == 400
+    assert sign_in(client).status_code == 403
+
+
+def test_the_administrators_hear_of_the_request_once_the_email_is_confirmed(client: TestClient, smtp: list[Any]) -> None:
+    client.post("/auth/register", json=NEW)
+    assert [m for m in smtp if m["Subject"] == "New VTT Transcribe account request"] == []
+    assert [m for m in smtp if "waiting" in m["Subject"]] == []
+    confirm_email(client, smtp, "carol@example.com")
+    assert [str(m["To"]) for m in smtp if m["Subject"] == "New VTT Transcribe account request"] == ["admin@example.com"]
+    assert [str(m["To"]) for m in smtp if "waiting" in m["Subject"]] == ["carol@example.com"]
+
+
+def test_without_a_public_url_the_message_carries_the_bare_token(
+    client: TestClient, smtp: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VTT_PUBLIC_URL")
+    client.post("/auth/register", json=NEW)
+    confirm_email(client, smtp, "carol@example.com")
+    assert sign_in(client).status_code == 200
