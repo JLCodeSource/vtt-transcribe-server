@@ -126,24 +126,14 @@
       }
 
       try {
-        const response = await fetch('/auth/me', {
-          headers: {
-            Authorization: `Bearer ${storedToken}`,
-          },
-        });
-
-        if (!response.ok) {
-          // Token is invalid or expired; clear stored credentials
-          clearStoredSession();
-          return;
-        }
+        await fetchMe(storedToken); // throws when the token is invalid or expired
 
         // Token is valid - restore session
         accessToken = storedToken;
         userEmail = storedEmail;
         isAuthenticated = true;
       } catch {
-        // On network or other errors, clear potentially stale credentials
+        // Invalid token, network or other errors: clear potentially stale credentials
         clearStoredSession();
       }
     })();
