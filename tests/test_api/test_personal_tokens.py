@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
 from vtt_server.app import app
-from vtt_server.models import PersonalAccessToken
+from vtt_server.models import PersonalAccessToken, User
 
 
 @pytest.fixture
@@ -71,3 +71,92 @@ def test_users_only_see_and_revoke_their_own_tokens(client: TestClient) -> None:
 def test_signed_out_callers_cannot_list_or_make_tokens(client: TestClient) -> None:
     assert client.get("/api/tokens").status_code == 401
     assert client.post("/api/tokens", json={"name": "x"}).status_code == 401
+
+
+def bearer(made: dict[str, str]) -> dict[str, str]:
+    return {"Authorization": f"Bearer {made['token']}"}
+
+
+def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
+    import asyncio
+
+    async def update() -> None:
+        async with maker() as db:
+            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            for name, value in fields.items():
+                setattr(user, name, value)
+            await db.commit()
+
+    asyncio.run(update())
+
+
+def test_a_token_signs_in_as_its_owner(client: TestClient) -> None:
+    made = make_token(client)
+    assert client.get("/auth/me", headers=bearer(made)).json()["email"] == "alice@example.com"
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
+
+
+def test_a_token_only_ever_reaches_its_owners_jobs(client: TestClient) -> None:
+    from vtt_server.routes.transcription import jobs
+
+    jobs["bobs-job"] = {"job_id": "bobs-job", "user_id": 3, "status": "completed", "filename": "b.mp3"}
+    made = make_token(client)
+    assert client.get("/api/jobs/bobs-job", headers=bearer(made)).status_code == 404
+    assert client.get("/api/jobs", headers=bearer(made)).json()["jobs"] == []
+
+
+def test_using_a_token_records_when(client: TestClient) -> None:
+    made = make_token(client)
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["last_used_at"] is None
+    client.get("/api/engines", headers=bearer(made))
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["last_used_at"] is not None
+
+
+def test_a_revoked_token_stops_working(client: TestClient) -> None:
+    made = make_token(client)
+    assert client.delete(f"/api/tokens/{made['id']}", headers=sign_in(client)).status_code == 204
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 401
+
+
+@pytest.mark.parametrize("token", ["vtt_pat_", "vtt_pat_not-a-real-token", "vtt_pat_" + "a" * 43])
+def test_an_unknown_token_is_refused(client: TestClient, token: str) -> None:
+    r = client.get("/api/engines", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_a_pending_users_token_is_refused_by_the_same_gate(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    made = make_token(client)
+    set_user(three_users, "alice@example.com", approval="pending")
+    r = client.get("/api/engines", headers=bearer(made))
+    assert (r.status_code, r.json()) == (403, {"detail": "Your account is waiting for an administrator's approval."})
+
+
+def test_a_blocked_users_token_is_refused(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    made = make_token(client)
+    set_user(three_users, "alice@example.com", is_active=False)
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 400
+
+
+def test_a_token_cannot_make_more_tokens(client: TestClient) -> None:
+    made = make_token(client)
+    r = client.post("/api/tokens", json={"name": "child"}, headers=bearer(made))
+    assert r.status_code == 403
+    assert len(client.get("/api/tokens", headers=sign_in(client)).json()) == 1
+
+
+def test_deleting_an_account_deletes_its_tokens(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    import asyncio
+
+    made = make_token(client)
+    r = client.request("DELETE", "/api/profile", json={"password": PASSWORD}, headers=sign_in(client))
+    assert r.status_code == 204, r.text
+
+    async def count() -> int:
+        async with three_users() as db:
+            return len(list((await db.execute(select(PersonalAccessToken))).scalars()))
+
+    assert asyncio.run(count()) == 0
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 401
