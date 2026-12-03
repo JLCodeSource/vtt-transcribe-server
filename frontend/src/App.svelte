@@ -279,8 +279,7 @@
   }
 
   // A submitted file goes straight to the queue: the Jobs page shows where it is and how far along.
-  function handleUploadStart(event: CustomEvent<TranscriptionJob>) {
-    void event;
+  function handleUploadStart() {
     currentPage = 'jobs';
   }
 
