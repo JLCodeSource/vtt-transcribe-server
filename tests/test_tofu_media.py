@@ -65,3 +65,35 @@ def test_the_box_may_read_write_and_delete_media_but_never_destroy_old_versions(
 
 def test_the_bucket_name_is_an_output_for_the_operator() -> None:
     assert re.search(r'output "media_bucket" \{\s*value = aws_s3_bucket.media.bucket', MEDIA)
+
+
+MAIN = (TOFU_DIR / "main.tf").read_text()
+
+
+def test_postgresql_gets_its_own_small_encrypted_gp3_volume_beside_the_box() -> None:
+    volume = block("aws_ebs_volume", "pgdata")
+
+    assert "availability_zone = aws_instance.vtt.availability_zone" in volume
+    assert 'type              = "gp3"' in volume
+    assert "size              = var.pg_volume_gb" in volume
+    assert "encrypted         = true" in volume
+    assert '"vtt-backup" = "daily"' in volume  # the existing DLM policy snapshots it too
+    assert "prevent_destroy = true" in volume
+    assert re.search(r'variable "pg_volume_gb" \{[^}]*default\s*=\s*5\b', MEDIA, flags=re.DOTALL)
+
+
+def test_the_volume_is_attached_to_the_box() -> None:
+    attachment = block("aws_volume_attachment", "pgdata")
+
+    assert "volume_id   = aws_ebs_volume.pgdata.id" in attachment
+    assert "instance_id = aws_instance.vtt.id" in attachment
+    assert 'device_name = "/dev/sdf"' in attachment
+
+
+def test_containers_can_reach_the_instance_role_one_hop_away_with_a_token_only() -> None:
+    """The production server runs in a bridged container: IMDSv2 must allow 2 hops (the guard limits which container)."""
+    metadata = re.search(r"metadata_options \{(.*?)\}", MAIN, flags=re.DOTALL)
+
+    assert metadata
+    assert re.search(r'http_tokens\s*=\s*"required"', metadata.group(1))
+    assert re.search(r"http_put_response_hop_limit\s*=\s*2\b", metadata.group(1))
