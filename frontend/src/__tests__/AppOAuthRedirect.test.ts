@@ -104,17 +104,18 @@ describe('OAuth redirect: #token=...&email=...', () => {
     expect(localStorage.getItem('access_token')).toBeNull();
   });
 
-  // Characterisation of a bug: a fragment with a token but no email is ignored without a message,
-  // and the token stays in the address bar and the history.
-  it('ignores a token without an email and leaves it in the URL (bug)', async () => {
+  it('clears a token without an email from the URL and shows an error when /auth/me refuses it', async () => {
     visit('#token=lonely-token');
-    fetchMock.mockResolvedValue(noProviders);
+    fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
+      ok: false,
+      status: 401,
+      json: async () => ({ detail: 'Invalid token' }),
+    });
     render(App);
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledWith('/oauth/providers'));
+    expect((await screen.findByRole('alert')).textContent).toContain('OAuth login failed');
     expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy();
-    expect(screen.queryByRole('alert')).toBeNull();
     expect(localStorage.getItem('access_token')).toBeNull();
-    expect(window.location.hash).toBe('#token=lonely-token');
+    expect(window.location.hash).toBe('');
   });
 });
 
