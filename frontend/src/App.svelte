@@ -41,6 +41,7 @@
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
+  let accountKnown = $state(false); // /auth/me has answered, so pending and must-reset accounts are told apart
   let isPending = $state(false); // signed up, waiting for an administrator to approve the account
   let usersVersion = $state(0); // bumped when a request is decided, so the admin user list reloads
   let showPrivacy = $state(false); // the privacy notice, reachable before sign-up
@@ -98,16 +99,17 @@
         return;
       }
 
-      if (tokenFromUrl && emailFromUrl) {
+      if (tokenFromUrl) {
         clearUrlFragment(); // the token must not linger in the address bar or the history
         try {
-          // Validate the token before storing it
+          // Validate the token before storing it; /auth/me also tells us the email if the fragment had none
           const response = await fetch('/auth/me', {
             headers: {
               Authorization: `Bearer ${tokenFromUrl}`,
             },
           });
-          if (response.ok) startSession(tokenFromUrl, emailFromUrl);
+          const email = emailFromUrl ?? (response.ok ? (await response.json()).email : null);
+          if (response.ok && email) startSession(tokenFromUrl, email);
           else loginError = 'OAuth login failed: invalid or expired token';
         } catch {
           loginError = 'OAuth login failed: unable to verify token';
@@ -124,24 +126,14 @@
       }
 
       try {
-        const response = await fetch('/auth/me', {
-          headers: {
-            Authorization: `Bearer ${storedToken}`,
-          },
-        });
-
-        if (!response.ok) {
-          // Token is invalid or expired; clear stored credentials
-          clearStoredSession();
-          return;
-        }
+        await fetchMe(storedToken); // throws when the token is invalid or expired
 
         // Token is valid - restore session
         accessToken = storedToken;
         userEmail = storedEmail;
         isAuthenticated = true;
       } catch {
-        // On network or other errors, clear potentially stale credentials
+        // Invalid token, network or other errors: clear potentially stale credentials
         clearStoredSession();
       }
     })();
@@ -156,9 +148,11 @@
   $effect(() => {
     const token = accessToken;
     if (!isAuthenticated || !token) return;
-    refreshMe(token).catch(() => {
-      /* a failure here must not lock anyone out; the server enforces the rules */
-    });
+    refreshMe(token)
+      .catch(() => {
+        /* a failure here must not lock anyone out; the server enforces the rules */
+      })
+      .finally(() => (accountKnown = true));
   });
 
   async function refreshMe(token: string) {
@@ -220,15 +214,13 @@
     return data.access_token as string;
   }
 
-  async function handleLogin(event: CustomEvent<{ email: string; password: string }>) {
+  // Run a sign-in or sign-up request with the form's loading flag and error message handled in one place.
+  async function withLoginState(action: () => Promise<void>) {
     loginLoading = true;
     loginError = '';
 
     try {
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
+      await action();
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
@@ -236,11 +228,16 @@
     }
   }
 
-  async function handleRegister(event: CustomEvent<{ email: string; password: string }>) {
-    loginLoading = true;
-    loginError = '';
+  const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(async () =>
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      )
+    );
 
-    try {
+  const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(async () => {
       const registerResponse = await fetch('/auth/register', {
         method: 'POST',
         headers: {
@@ -261,12 +258,7 @@
         await loginWithPassword(event.detail.email, event.detail.password),
         event.detail.email
       );
-    } catch (error: unknown) {
-      loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
-    } finally {
-      loginLoading = false;
-    }
-  }
+    });
 
   function handleLogout() {
     isAuthenticated = false;
@@ -275,6 +267,7 @@
     isAdmin = false;
     mustChangePassword = false;
     isPending = false;
+    accountKnown = false;
     currentPage = 'home';
     clearStoredSession();
     currentJob = null;
@@ -395,6 +388,8 @@
       Privacy notice
     </button>
   </div>
+{:else if !accountKnown}
+  <div class="auth-wrapper" role="status">Loading…</div>
 {:else if isPending}
   <AwaitingApproval email={userEmail} oncheck={checkApproval} onlogout={handleLogout} />
 {:else if mustChangePassword}
