@@ -15,6 +15,11 @@ def prod() -> dict:
 
 
 @pytest.fixture
+def server(prod: dict) -> dict:
+    return prod["services"]["server"]
+
+
+@pytest.fixture
 def edge() -> dict:
     return yaml.safe_load(EDGE_COMPOSE.read_text())
 
@@ -49,9 +54,9 @@ def test_nothing_in_production_publishes_a_host_port(prod: dict) -> None:
         assert "ports" not in service, name
 
 
-def test_the_server_trusts_forwarded_headers_from_caddys_prod_address_only(prod: dict, edge: dict) -> None:
+def test_the_server_trusts_forwarded_headers_from_caddys_prod_address_only(server: dict, edge: dict) -> None:
     caddy_address = edge["services"]["caddy"]["networks"]["prod"]["ipv4_address"]
-    allowed = prod["services"]["server"]["environment"]["FORWARDED_ALLOW_IPS"]
+    allowed = server["environment"]["FORWARDED_ALLOW_IPS"]
 
     assert allowed == caddy_address
     assert ipaddress.ip_address(caddy_address) in ipaddress.ip_network(edge["networks"]["prod"]["ipam"]["config"][0]["subnet"])
@@ -78,8 +83,8 @@ def test_production_reads_its_own_secrets_and_real_smtp_from_the_boxs_env(prod: 
         assert ":?" in env[key], key  # unset or empty: compose refuses to start rather than run without it
 
 
-def test_production_runs_the_budgeted_model_and_hostname(prod: dict) -> None:
-    env = prod["services"]["server"]["environment"]
+def test_production_runs_the_budgeted_model_and_hostname(server: dict) -> None:
+    env = server["environment"]
 
     assert env["VTT_LOCAL_MODEL"] == "base"
     assert env["FRONTEND_URL"] == env["VTT_PUBLIC_URL"] == "https://vtt-transcribe.co.uk"
@@ -98,8 +103,7 @@ def test_postgresql_keeps_its_data_on_the_data_volume_and_never_on_the_root_disk
     ]
 
 
-def test_uploads_go_to_the_s3_media_bucket_and_the_jobs_volume_is_only_a_cache(prod: dict) -> None:
-    server = prod["services"]["server"]
+def test_uploads_go_to_the_s3_media_bucket_and_the_jobs_volume_is_only_a_cache(server: dict) -> None:
     env = server["environment"]
 
     assert env["VTT_MEDIA_STORE"] == "s3"
@@ -125,8 +129,8 @@ def test_the_server_has_the_fixed_addresses_the_imds_guard_lets_through(prod: di
 
 @pytest.mark.parametrize("provider", ["GOOGLE", "GITHUB"])
 @pytest.mark.parametrize("part", ["CLIENT_ID", "CLIENT_SECRET"])
-def test_oauth_settings_come_from_optional_prod_variables(prod: dict, provider: str, part: str) -> None:
+def test_oauth_settings_come_from_optional_prod_variables(server: dict, provider: str, part: str) -> None:
     """Sign-in with Google or GitHub is optional: an empty value turns the provider off, it must never stop production."""
-    env = prod["services"]["server"]["environment"]
+    env = server["environment"]
 
     assert env[f"{provider}_{part}"] == f"${{PROD_{provider}_{part}:-}}"
