@@ -23,6 +23,7 @@ from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import duration, mailer, media, retention, usage, versions
 from vtt_server.access import (
+    buffer_cap,
     check_capacity,
     limit_job_submission,
     owned_job,
@@ -340,10 +341,22 @@ def _over_quota(used: int, cap: int) -> HTTPException:
     )
 
 
+def _over_buffer(used: int, cap: int) -> HTTPException:
+    free = max(0, cap - used)
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Upload buffer full: {_size_label(free)} free of {_size_label(cap)} ({free} of {cap} bytes). "
+            "It holds your queued and processing recordings and your retained results; capacity refills as jobs finish "
+            "and as results expire or are deleted."
+        ),
+    )
+
+
 async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = None) -> int:
     """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes a limit.
 
-    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap).
+    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap and upload buffer).
     """
     size = 0
     with path.open("wb") as out:
@@ -406,10 +419,16 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     """
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
-    cap = storage_cap(user)
-    used = (await usage.of_user(job.get("user_id"))).audio if cap is not None else 0
+    cap, buffer = storage_cap(user), buffer_cap(user)
+    used = await usage.of_user(job.get("user_id")) if cap is not None or buffer is not None else usage.Usage()
+    rooms = []  # what is left under each limit, with the refusal to give when it runs out; the tighter one applies
+    if cap is not None:
+        rooms.append((max(0, cap - used.audio), lambda: _over_quota(used.audio, cap)))
+    if buffer is not None:
+        rooms.append((max(0, buffer - used.buffered), lambda: _over_buffer(used.buffered, buffer)))
+    left, refusal = min(rooms, key=lambda room: room[0]) if rooms else (None, None)
     try:
-        size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
+        size = await _copy_upload(file, path, left)
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
         info = await _probe_upload(path)  # the only ffmpeg call: the media check and the length check share it
@@ -421,8 +440,8 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     except BaseException as exc:
         job.pop("audio_path", None)
         shutil.rmtree(directory, ignore_errors=True)
-        if isinstance(exc, _OverQuota):
-            raise _over_quota(used, cap or 0) from None
+        if isinstance(exc, _OverQuota) and refusal is not None:
+            raise refusal() from None
         raise
     return size
 

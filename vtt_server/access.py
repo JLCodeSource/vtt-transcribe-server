@@ -36,8 +36,15 @@ def storage_cap(user: User) -> int | None:
     return cap if cap > 0 else None
 
 
-def buffer_cap(user: User) -> int | None:  # noqa: ARG001
-    return None
+def buffer_cap(user: User) -> int | None:
+    """The user's rolling upload buffer in bytes: ``VTT_UPLOAD_BUFFER_BYTES`` (default 1 GiB) or their tier's
+    ``buffer_bytes`` when set, whichever is smaller. ``None`` means no limit: the platform setting is 0 and the tier sets none.
+
+    The buffer holds recordings that are queued or processing plus retained outputs (see :mod:`vtt_server.usage`).
+    """
+    tier = user.tier.buffer_bytes if user.tier is not None else None
+    limits = [limit for limit in (_int_env("VTT_UPLOAD_BUFFER_BYTES", 1024**3), tier) if limit and limit > 0]
+    return min(limits) if limits else None
 
 
 def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
