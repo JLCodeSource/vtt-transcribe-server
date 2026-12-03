@@ -37,15 +37,15 @@ publish() { # publish <metric=value>...
   aws_cli cloudwatch put-metric-data --region "$REGION" --namespace "$NAMESPACE" --metric-data $data
 }
 
-disk_used_percent() {
-  "${VTT_DF:-df}" --output=pcent / | tail -n 1 | tr -dc '0-9'
+used_percent() { # used_percent <path>: the filesystem's use, digits only
+  "${VTT_DF:-df}" --output=pcent "$1" | tail -n 1 | tr -dc '0-9'
 }
 
 # Prints the data volume's use, or nothing when it is not mounted: a missing metric is honest, a 0 would be a lie and
 # alarming on the missing mount would fire for good until the volume exists. The alarm treats missing data as fine.
 data_volume_used_percent() {
   if "${VTT_MOUNTPOINT:-mountpoint}" -q "$DATA_MOUNT"; then
-    "${VTT_DF:-df}" --output=pcent "$DATA_MOUNT" | tail -n 1 | tr -dc '0-9'
+    used_percent "$DATA_MOUNT"
   fi
 }
 
@@ -69,7 +69,7 @@ usage() {
 case "${1:-}" in
   "")
     data_pct="$(data_volume_used_percent)"
-    publish "DiskUsedPercent=$(disk_used_percent)" ${data_pct:+"DataVolumeUsedPercent=$data_pct"} \
+    publish "DiskUsedPercent=$(used_percent /)" ${data_pct:+"DataVolumeUsedPercent=$data_pct"} \
       "BackupAgeHours=$(backup_age_hours)" "UpdateFailed=$(update_failed)" "Heartbeat=1"
     ;;
   --fire)
