@@ -5,6 +5,7 @@ docker is a stub that records its arguments and plays aws (downloads write small
 directory), pg_restore, psql and the server's health check, so the tests need neither Docker nor AWS.
 """
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -25,7 +26,10 @@ SCRIPT = AWS_TEST_DIR / "recover-prod.sh"
 DOMAIN = "vtt-transcribe.co.uk"
 BACKUP = "20261202T030000Z"
 ACCOUNT = BACKUP_ACCOUNT
-STUB_DOCKER = stub_backup_docker('  *"exec -T server"*) [ -z "${STUB_HEALTH_FAIL:-}" ] || exit 1 ;;\n')
+STUB_DOCKER = stub_backup_docker(
+    '  *pg_dump*) [ -z "${STUB_DUMP_FAIL:-}" ] || exit 1; echo LIVE-DUMP ;;\n'
+    '  *"exec -T server"*) [ -z "${STUB_HEALTH_FAIL:-}" ] || exit 1 ;;\n'
+)
 
 
 class Box:
@@ -237,3 +241,53 @@ def test_the_runbook_documents_the_recovery_and_what_a_backup_does_not_cover() -
     assert "does not cover" in section
     assert "media bucket" in section
     assert "pg_restore --clean --if-exists --no-owner -U vtt -d vtt" not in docs  # the manual steps are replaced
+
+
+def safety_dumps(box: Box) -> list[Path]:
+    return sorted((box.dir / "recovery").glob("pre-recovery-*.dump"))
+
+
+def test_the_live_database_is_dumped_after_the_stop_and_before_the_restore(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", HEALTH_WAIT="0")
+
+    assert result.returncode == 0, result.stderr
+    assert box.index(" stop server") < box.index("exec -T db pg_dump -U vtt -Fc vtt") < box.index("pg_restore")
+    (dump,) = safety_dumps(box)
+    assert re.fullmatch(r"pre-recovery-\d{8}T\d{6}Z\.dump", dump.name)
+    assert dump.read_text() == "LIVE-DUMP\n"  # on the host, outside any container
+    assert str(dump.relative_to(box.dir)) in result.stdout
+
+
+def test_the_safety_dump_is_private_to_the_user(box: Box) -> None:
+    box.run(BACKUP, "--yes", HEALTH_WAIT="0")
+
+    (dump,) = safety_dumps(box)
+    assert dump.stat().st_mode & 0o777 == 0o600
+    assert (box.dir / "recovery").stat().st_mode & 0o077 == 0
+
+
+def test_with_yes_a_failed_safety_dump_stops_the_recovery_with_the_server_stopped(box: Box) -> None:
+    result = box.run(BACKUP, "--yes", STUB_DUMP_FAIL="1", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "RECOVERY FAILED while dumping the live database" in result.stderr
+    assert "STOPPED" in result.stderr
+    assert not any("pg_restore" in c for c in box.calls)
+    assert safety_dumps(box) == []  # no empty file left to be mistaken for a dump
+
+
+def test_interactively_a_failed_safety_dump_needs_the_domain_typed_a_second_time(box: Box) -> None:
+    result = box.run(BACKUP, stdin=f"{DOMAIN}\n{DOMAIN}\n", STUB_DUMP_FAIL="1", HEALTH_WAIT="0")
+
+    assert result.returncode == 0, result.stderr
+    assert "could not be dumped" in result.stdout
+    assert any("pg_restore" in c for c in box.calls)
+
+
+@pytest.mark.parametrize("second", ["", "yes\n", "no\n"])
+def test_interactively_a_failed_safety_dump_without_the_second_confirmation_stops(box: Box, second: str) -> None:
+    result = box.run(BACKUP, stdin=f"{DOMAIN}\n{second}", STUB_DUMP_FAIL="1", HEALTH_WAIT="0")
+
+    assert result.returncode != 0
+    assert "STOPPED" in result.stderr
+    assert not any("pg_restore" in c for c in box.calls)
