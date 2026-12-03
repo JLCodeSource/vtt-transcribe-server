@@ -8,6 +8,13 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
   (`/admin/tiers`), assign per user and can override per user for retention; the Admin page shows each user's tier,
   usage and retention, and Profile shows the plan. `VTT_USER_STORAGE_QUOTA_BYTES` is now the default tier's allowance.
   Retention order: administrator override, the job's choice, the user's default, the tier, the platform default.
+- **New:** a rolling upload buffer per user (`VTT_UPLOAD_BUFFER_BYTES`, default 1 GiB, 0 = off; a tier's `buffer_bytes`
+  when smaller wins). Recordings that are queued or processing, plus retained results, count against it; an upload
+  that would pass it gets `413` saying how much is free. Capacity refills as jobs finish and as results expire or are
+  deleted. Profile shows used and free (`buffer` in `GET /api/profile`).
+- **Fix:** storage usage (the cap check, Profile and the Admin list) now counts what the media store holds, including
+  the S3 bucket, instead of summing the sizes recorded in memory, and is measured off the event loop. This replaces
+  `transcription.stored_bytes`.
 - **Upgrade:** start-up adds the `tiers` table with the default tier `basic` (all settings follow the platform) and puts
   every account on it; nothing changes until an administrator edits a tier.
 - **New:** personal API tokens (`POST/GET/DELETE /api/tokens`): shown once, stored as a SHA-256 hash, revocable, and
@@ -30,7 +37,7 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
   credentials from the instance role, none in config). `VTT_DATA_DIR` then holds only a processing cache that is safe to
   lose: a job finishing drops its copy, the worker and the speaker tools fetch the audio back when needed, and the
   sweeper trims what is left. Deleting a job, retention expiry, the orphan sweep and account deletion delete the S3
-  objects. `transcription.stored_bytes(user_id)` reports a user's stored audio from either store. Local storage stays
+  objects. Local storage stays
   the default.
 
 ## 0.3.0

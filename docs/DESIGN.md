@@ -87,7 +87,7 @@ Failed and cancelled jobs follow the same policy from their end time. Resolution
 default, the user's tier, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). Tiers (`tiers` table, `users.tier_name`,
 default `basic`) and the override (`users.override_retention_*`) are managed through `routes/admin_tiers.py` and `routes/admin.py`;
 after a change, `transcription.reapply_retention(user)` re-resolves the user's jobs, using `chosen_retention` (what the
-submitter picked, or null) stored with each job. A tier's `buffer_bytes` is where the rolling upload buffer reads its size.
+submitter picked, or null) stored with each job. A tier's `buffer_bytes` sizes the rolling upload buffer (see Upload buffer).
 
 `users.tier_name` has a foreign key to `tiers.name` on databases created with tiers, but not on databases that existed
 before: the start-up migration (`_add_missing_columns`) only adds columns, never constraints. That is safe because the
@@ -98,6 +98,32 @@ is a backstop on new databases, not something the application relies on. `expire
 `downloaded_at` changes. The sweeper (`app._sweep_loop`, every `VTT_SWEEP_INTERVAL_SECONDS`) calls
 `retention.sweep(jobs, delete, now)`, which removes expired finished jobs (memory, audio directory, DB row); `now` is a
 parameter, so tests inject the clock. Running or queued jobs are never swept.
+
+### Upload buffer
+
+`vtt_server/usage.py` is the one accounting of what a user has stored; the storage cap and the buffer both read it, and it
+is measured in a worker thread because S3 mode lists the bucket. `Usage.audio` is what the media store holds for the
+user's jobs (local folders, or the bucket's objects), not the `file_size` a job once recorded; `in_flight` is the part
+of that belonging to queued or processing jobs; `outputs` is the retained texts.
+
+The buffer (`access.buffer_cap`: `VTT_UPLOAD_BUFFER_BYTES`, default 1 GiB, or the tier's `buffer_bytes`, the smaller
+winning) counts `in_flight + outputs`. `_store_upload` takes the tighter of the room under the storage cap and under the
+buffer and refuses the copy (413) as soon as the stream passes it, so an over-limit file is never stored whole; exactly
+filling it passes. Nothing is stored as a running total, so capacity refills by itself: a finished job's recording
+leaves `in_flight`, and deleting a job or the sweeper expiring it drops its outputs.
+
+Product decisions (open to change):
+
+- **Outputs count at their stored size**: the UTF-8 JSON length of `result`, `raw_transcript`, `segments`,
+  `translations` and `diarizations`, which is what the database holds, not a nominal size.
+- **A finished job's recording leaves the buffer** the moment the job ends, because the buffer is the window for work
+  waiting to be processed. The server still keeps that audio (speaker clips, re-diarization), so it keeps counting
+  towards the storage cap until the job is deleted or expires. There is no separate "kept audio" setting today; one
+  would count in the buffer when added.
+- **The tier's `buffer_bytes` of 0 means "no tier limit"** (the platform size still applies); `VTT_UPLOAD_BUFFER_BYTES=0`
+  turns the platform size off, so a user with neither has no buffer.
+- **The check is made once, before the copy.** Two uploads started at the same instant can both see the same free
+  space, as with the storage cap; the next submit sees the truth.
 
 ### Email and profile
 
