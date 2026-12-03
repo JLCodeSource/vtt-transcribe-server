@@ -48,6 +48,10 @@ as_root() { docker run --rm -v vtt-prod_jobs:/jobs:ro -v "$PGMOUNT":/mnt "$ALPIN
 owner_of() { awk -v job="$1" '$1 == job { print $2 }' "$WORK/owners"; } # the job's user id, empty for an orphan
 counts() { docker exec -i "$DB" psql -U vtt -d vtt -At -F'|' <table-counts.sql; }
 
+# One at a time with update.sh (the 5-minute timer applies production too): wait up to 10 minutes for it, as it waits.
+exec 9>.update.lock
+flock -w 600 9 || die "an update has held .update.lock for 10 minutes; try again"
+
 mode="${1:-migrate}"
 case "$mode" in migrate | --cleanup) ;; *) die "usage: migrate-prod-storage.sh [--cleanup]" ;; esac
 
