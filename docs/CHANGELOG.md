@@ -2,6 +2,15 @@
 
 All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **New:** uploaded audio can live in S3 instead of on the server's disk (`VTT_MEDIA_STORE=s3`, `VTT_MEDIA_BUCKET`;
+  credentials from the instance role, none in config). `VTT_DATA_DIR` then holds only a processing cache that is safe to
+  lose: a job finishing drops its copy, the worker and the speaker tools fetch the audio back when needed, and the
+  sweeper trims what is left. Deleting a job, retention expiry, the orphan sweep and account deletion delete the S3
+  objects. `transcription.stored_bytes(user_id)` reports a user's stored audio from either store. Local storage stays
+  the default.
+
 ## 0.3.0
 
 A security and deployment release: the findings of a full security audit are fixed, and the server can now run in

@@ -202,7 +202,7 @@ get a "ready / failed" email linking to the job unless they opt out. There is no
 ## Retention, deletion and backups
 
 What is stored: accounts (hashed passwords; an OpenAI key only if the user saves one, encrypted), uploaded audio under
-`VTT_DATA_DIR`, and each job's transcript with every version (translations, speaker runs) in the database. The web app
+`VTT_DATA_DIR` (or in an S3 bucket with `VTT_MEDIA_STORE=s3`), and each job's transcript with every version (translations, speaker runs) in the database. The web app
 carries a short privacy notice (linked from the sign-in page and the footer) that says the same to users.
 
 - **Retention** applies to a finished (completed, failed or cancelled) job with its audio and all its versions together.
@@ -241,7 +241,10 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 | `VTT_MAIL_RECIPIENT_RATE_LIMIT` / `VTT_MAIL_RATE_LIMIT` | `5` / `200` | emails per recipient address / per server per hour; sign-up accepts any address, so this stops the server being used to flood a stranger. Over the cap a message is dropped and logged (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS_PER_USER` | `10` | queued + running jobs per user before `429` (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS` | `50` | queued + running jobs on the whole server before `503` (`0` disables) |
-| `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart |
+| `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart. With `VTT_MEDIA_STORE=s3` it is only a cache that is safe to lose |
+| `VTT_MEDIA_STORE` | `local` | where uploaded audio lives: `local` (in `VTT_DATA_DIR`) or `s3` (a private bucket; `VTT_DATA_DIR` becomes a short-lived processing cache, emptied when a job finishes and trimmed by the sweeper). Anything else is refused |
+| `VTT_MEDIA_BUCKET` | _(empty)_ | the bucket for `VTT_MEDIA_STORE=s3` (required then). Objects are `users/<user id>/jobs/<job id>/input.<ext>`; deleting a job, its expiry, the orphan sweep and account deletion delete them. Credentials are never configured: boto3 finds them (an instance role on AWS; `AWS_REGION` sets the region) |
+| `VTT_MEDIA_ENDPOINT_URL` | _(empty)_ | another S3-compatible service for `VTT_MEDIA_STORE=s3` (for example a local MinIO while developing) |
 | `VTT_STATIC_DIR` | unset | folder with the built web app to serve at `/`. Unset: the copy packaged in the wheel (if present); empty: no web UI, API only |
 | `MAX_UPLOAD_SIZE` | `4294967296` (4 GiB) | largest accepted upload in bytes. Uploads are streamed to disk and refused as soon as they pass the limit; the web app reads the limit from the server. Behind your own reverse proxy, raise its body limit too (nginx: `client_max_body_size`; the bundled frontend nginx has none) |
 | `VTT_SERVER_DATA_DIR` | `~/.local/share/vtt-transcribe-server` | `vtt-server` only: parent of the SQLite database, `jobs/` and `models/` (same as `--data-dir`) |
@@ -251,7 +254,7 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 | `VTT_DELETE_GRACE_MINUTES` / `VTT_DELETE_UNDOWNLOADED_HOURS` | `15` / `24` | policy "delete": removed 15 minutes after the first download, or 24 h after finishing if never downloaded |
 | `VTT_SWEEP_INTERVAL_SECONDS` | `300` | how often expired jobs and their files are deleted |
 | `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
-| `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes job folders in `VTT_DATA_DIR` that no job points at (left by a crash between saving the upload and the job), once older than this |
+| `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes stored audio that no job points at (left by a crash between saving the upload and the job: folders in `VTT_DATA_DIR`, or objects in the S3 bucket), once older than this; in S3 mode it also clears cached audio of jobs not queued or running after this long |
 | `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`) |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (welcome message, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
 | `VTT_MAIL_DOMAIN` `VTT_MAIL_HOSTNAME` `RELAYHOST` `RELAYHOST_USERNAME` `RELAYHOST_PASSWORD` | `localhost` / `mail.$VTT_MAIL_DOMAIN` / _(empty)_ | the bundled Postfix `mail` service (compose only, not published on the host): sender domain, its HELO name, and an optional smarthost to send through. With no `RELAYHOST` it delivers directly; without SPF/DKIM/reverse DNS for your domain such mail is often filtered as spam |
