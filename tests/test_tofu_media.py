@@ -7,16 +7,13 @@ on its own encrypted EBS volume.
 import json
 import re
 
-from tests import TOFU_DIR
+from tests import TOFU_DIR, tofu_resource
 
 MEDIA = (TOFU_DIR / "media.tf").read_text()
 
 
 def block(rtype: str, name: str) -> str:
-    """The body of `resource "rtype" "name" { ... }` (up to the closing brace at column 0)."""
-    match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', MEDIA, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"resource {rtype}.{name} not found in media.tf"
-    return match.group(1)
+    return tofu_resource(MEDIA, rtype, name)
 
 
 def test_the_media_bucket_is_named_from_the_account_and_cannot_be_destroyed_by_accident() -> None:

@@ -1,5 +1,6 @@
 """Tests for vtt-transcribe-server."""
 
+import re
 from pathlib import Path
 
 # The AWS edge box's deploy files, shared by the tests that read them
@@ -25,3 +26,10 @@ def write_executable(path: Path, text: str) -> None:
     """Write a script (or a stub binary) and make it executable: the pattern every shell-script test fixture repeats."""
     path.write_text(text)
     path.chmod(0o755)
+
+
+def tofu_resource(text: str, rtype: str, name: str) -> str:
+    """The body of `resource "rtype" "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
+    match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
+    assert match, f"resource {rtype}.{name} not found"
+    return match.group(1)
