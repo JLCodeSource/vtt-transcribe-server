@@ -168,17 +168,17 @@ MAX_REDIRECTS = 3
 SPOOL_IN_MEMORY_BYTES = 16 * 1024 * 1024
 
 
-def _refuse(why: str) -> NoReturn:
+def _refuse(why: str, cause: Exception | None = None) -> NoReturn:
     msg = f"Refusing to fetch that url: {why}."
-    raise ToolError(msg)
+    raise ToolError(msg) from cause
 
 
 async def _checked_target(url: str) -> tuple[httpx.URL, str]:
     """The parsed url and one address to connect to, or a refusal: only http(s) to public addresses, no credentials."""
     try:
         parsed = httpx.URL(url)
-    except httpx.InvalidURL:
-        _refuse("it is not a valid url")
+    except httpx.InvalidURL as exc:
+        _refuse("it is not a valid url", exc)
     if parsed.scheme not in {"http", "https"} or not parsed.host:
         _refuse("only http and https urls with a host are allowed")
     if parsed.userinfo:
@@ -189,8 +189,8 @@ async def _checked_target(url: str) -> tuple[httpx.URL, str]:
     except ValueError:
         try:
             addresses = await asyncio.to_thread(resolve_host, parsed.host)
-        except OSError:
-            _refuse("the host name does not resolve")
+        except OSError as exc:
+            _refuse("the host name does not resolve", exc)
     if not addresses:
         _refuse("the host name does not resolve")
     for address in addresses:
