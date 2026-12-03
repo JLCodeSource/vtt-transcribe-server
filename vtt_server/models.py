@@ -8,6 +8,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from vtt_server.database import Base
 
+# Account approval: sign-ups wait as "pending" until an administrator approves them. Accounts made before approvals
+# existed, and every administrator, count as "approved".
+APPROVAL_PENDING = "pending"
+APPROVAL_APPROVED = "approved"
+
 
 def _unused_login_name() -> str:
     """A unique, meaningless value for the retired ``username`` column (see ``User.legacy_username``)."""
@@ -30,6 +35,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     is_superuser: Mapped[bool] = mapped_column(default=False, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False, server_default=false())
+    approval: Mapped[str] = mapped_column(
+        String(10), default=APPROVAL_APPROVED, nullable=False, server_default=APPROVAL_APPROVED
+    )
     # Retention default for this user's jobs: "keep" | "delete" | "hold" (+ days). NULL means the platform default.
     retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
