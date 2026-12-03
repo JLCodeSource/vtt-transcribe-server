@@ -21,7 +21,7 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import mailer, media, retention, versions
+from vtt_server import duration, mailer, media, retention, versions
 from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -321,6 +321,31 @@ async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = No
     return size
 
 
+def _minutes(seconds: float) -> str:
+    return f"{round(seconds / 60, 1):g} minutes"
+
+
+async def _check_local_length(path: Path) -> None:
+    """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
+    limit = duration.local_max_seconds()
+    if not limit:
+        return
+    try:
+        length = await asyncio.to_thread(duration.probe_seconds, path)
+    except duration.ProbeTimeoutError:
+        raise HTTPException(
+            status_code=422, detail="Could not read the length of the audio in time. Try another file."
+        ) from None
+    if length is not None and length > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"This recording is {_minutes(length)} long, but this server's local engine accepts up to {_minutes(limit)} "
+                "(longer files need more memory than it has). Use the OpenAI engine, or split the file."
+            ),
+        )
+
+
 async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
@@ -334,6 +359,8 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        if job.get("engine") == "local" or job.get("diarize_only"):  # these run on the box
+            await _check_local_length(path)
         job["audio_path"] = str(path)
         await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
