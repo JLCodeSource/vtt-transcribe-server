@@ -4,6 +4,14 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Breaking:** the email is the only login name; usernames are gone from sign-up, sign-in, the API, the web app, the
+  admin page, the `manage` CLI (`promote EMAIL`) and emails. The sign-in form's `username` field carries the email.
+  Emails are stored trimmed and lower-cased and are unique in any letter case.
+- **Upgrade:** start-up folds existing emails and keeps every account and its jobs. It refuses to start, naming the
+  accounts, if two emails differ only in case; resolve them by hand. The `users.username` column stays, unused.
+- Tokens now name the account id; tokens issued before the upgrade stop working, so everyone signs in again.
+- **Security:** an OAuth sign-in creates a new account only from an email the provider verified (`email_unverified`
+  otherwise, which covers Microsoft); accounts already bound to their provider subject sign in as before.
 - **New:** uploaded audio can live in S3 instead of on the server's disk (`VTT_MEDIA_STORE=s3`, `VTT_MEDIA_BUCKET`;
   credentials from the instance role, none in config). `VTT_DATA_DIR` then holds only a processing cache that is safe to
   lose: a job finishing drops its copy, the worker and the speaker tools fetch the audio back when needed, and the

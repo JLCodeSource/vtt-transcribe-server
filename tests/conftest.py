@@ -133,7 +133,7 @@ def fake_auth():
     """
     from vtt_server.models import User
 
-    user = User(id=1, username="tester", email="tester@example.com", hashed_password="x", is_active=True, is_superuser=True)
+    user = User(id=1, email="tester@example.com", hashed_password="x", is_active=True, is_superuser=True)
     user.must_change_password = False
     overridden = []
     for app in _apps():

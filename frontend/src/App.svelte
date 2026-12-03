@@ -33,7 +33,7 @@
 
   // Auth state
   let isAuthenticated = $state(false);
-  let username = $state('Guest');
+  let userEmail = $state('Guest');
   let accessToken = $state<string | null>(null);
   let loginError = $state('');
   let loginLoading = $state(false);
@@ -64,7 +64,8 @@
     no_email:
       "We couldn't retrieve your email address. Please ensure your email is visible in your provider settings and try again.",
     invalid_provider: 'Invalid authentication provider. Please use one of the supported providers.',
-    username_unavailable: 'Unable to create your account. Please contact support for assistance.',
+    email_unverified:
+      "Your sign-in provider did not confirm your email address, so we can't create an account from it. Please sign up with your email and a password instead.",
     account_disabled: 'This account has been deactivated. Please contact an administrator.',
     account_mismatch:
       'This email is already registered with a different login method. Please use your original login method.',
@@ -72,7 +73,8 @@
 
   function clearStoredSession() {
     localStorage.removeItem('access_token');
-    localStorage.removeItem('username');
+    localStorage.removeItem('email');
+    localStorage.removeItem('username'); // left by servers before 0.4
   }
 
   // Restore and validate session from localStorage on mount
@@ -81,58 +83,38 @@
       // Check for OAuth callback with token in URL fragment (more secure than query params)
       const hashParams = new URLSearchParams(window.location.hash.substring(1));
       const tokenFromUrl = hashParams.get('token');
-      const usernameFromUrl = hashParams.get('username');
+      const emailFromUrl = hashParams.get('email');
       const oauthError = hashParams.get('error');
 
       if (oauthError) {
         // Display user-friendly error message
         loginError = oauthErrorMessages[oauthError] || `OAuth login failed: ${oauthError}`;
-        // Clean URL fragment
-        window.history.replaceState({}, document.title, window.location.pathname);
+        clearUrlFragment();
         return;
       }
 
-      if (tokenFromUrl && usernameFromUrl) {
-        // Validate token before storing by making an API call
+      if (tokenFromUrl && emailFromUrl) {
+        clearUrlFragment(); // the token must not linger in the address bar or the history
         try {
+          // Validate the token before storing it
           const response = await fetch('/auth/me', {
             headers: {
               Authorization: `Bearer ${tokenFromUrl}`,
             },
           });
-
-          if (!response.ok) {
-            loginError = 'OAuth login failed: invalid or expired token';
-            // Clean URL fragment
-            window.history.replaceState({}, document.title, window.location.pathname);
-            return;
-          }
-
-          // OAuth login successful - token verified
-          accessToken = tokenFromUrl;
-          username = usernameFromUrl;
-          isAuthenticated = true;
-
-          // Store credentials
-          localStorage.setItem('access_token', tokenFromUrl);
-          localStorage.setItem('username', usernameFromUrl);
-
-          // Clean URL fragment
-          window.history.replaceState({}, document.title, window.location.pathname);
-          return;
+          if (response.ok) startSession(tokenFromUrl, emailFromUrl);
+          else loginError = 'OAuth login failed: invalid or expired token';
         } catch {
           loginError = 'OAuth login failed: unable to verify token';
-          // Clean URL fragment
-          window.history.replaceState({}, document.title, window.location.pathname);
-          return;
         }
+        return;
       }
 
       // Check for stored credentials
       const storedToken = localStorage.getItem('access_token');
-      const storedUsername = localStorage.getItem('username');
+      const storedEmail = localStorage.getItem('email');
 
-      if (!storedToken || !storedUsername) {
+      if (!storedToken || !storedEmail) {
         return;
       }
 
@@ -151,7 +133,7 @@
 
         // Token is valid - restore session
         accessToken = storedToken;
-        username = storedUsername;
+        userEmail = storedEmail;
         isAuthenticated = true;
       } catch {
         // On network or other errors, clear potentially stale credentials
@@ -185,16 +167,29 @@
     mustChangePassword = false;
   }
 
+  function clearUrlFragment() {
+    window.history.replaceState({}, document.title, window.location.pathname);
+  }
+
+  // Signed in (password, sign-up or OAuth): keep the token and the email for the next visit.
+  function startSession(token: string, email: string) {
+    adoptToken(token);
+    userEmail = email;
+    isAuthenticated = true;
+    localStorage.setItem('email', email);
+    localStorage.removeItem('username'); // left by versions before 0.4
+  }
+
   // A password change ends every older session; the server returns a new token for this one.
   function adoptToken(token: string) {
     accessToken = token;
     localStorage.setItem('access_token', token);
   }
 
-  async function loginWithPassword(usernameValue: string, passwordValue: string): Promise<string> {
+  async function loginWithPassword(emailValue: string, passwordValue: string): Promise<string> {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local request body, never read reactively
     const formData = new URLSearchParams();
-    formData.append('username', usernameValue);
+    formData.append('username', emailValue); // the OAuth2 password form calls the login name 'username'
     formData.append('password', passwordValue);
 
     const response = await fetch('/auth/token', {
@@ -214,18 +209,15 @@
     return data.access_token as string;
   }
 
-  async function handleLogin(event: CustomEvent<{ username: string; password: string }>) {
+  async function handleLogin(event: CustomEvent<{ email: string; password: string }>) {
     loginLoading = true;
     loginError = '';
 
     try {
-      const token = await loginWithPassword(event.detail.username, event.detail.password);
-      adoptToken(token);
-      username = event.detail.username;
-      isAuthenticated = true;
-
-      // Persist to localStorage
-      localStorage.setItem('username', event.detail.username);
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      );
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
@@ -233,9 +225,7 @@
     }
   }
 
-  async function handleRegister(
-    event: CustomEvent<{ username: string; email: string; password: string }>
-  ) {
+  async function handleRegister(event: CustomEvent<{ email: string; password: string }>) {
     loginLoading = true;
     loginError = '';
 
@@ -246,7 +236,6 @@
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({
-          username: event.detail.username,
           email: event.detail.email,
           password: event.detail.password,
         }),
@@ -257,13 +246,10 @@
         throw new Error(error.detail || 'Registration failed');
       }
 
-      const token = await loginWithPassword(event.detail.username, event.detail.password);
-
-      adoptToken(token);
-      username = event.detail.username;
-      isAuthenticated = true;
-
-      localStorage.setItem('username', event.detail.username);
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      );
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
@@ -273,7 +259,7 @@
 
   function handleLogout() {
     isAuthenticated = false;
-    username = 'Guest';
+    userEmail = 'Guest';
     accessToken = null;
     isAdmin = false;
     mustChangePassword = false;
@@ -404,7 +390,12 @@
 
   <div class="app-wrapper">
     <header class="app-header">
-      <UserMenu {username} isLoggedIn={true} onlogout={handleLogout} onsettings={openSettings} />
+      <UserMenu
+        email={userEmail}
+        isLoggedIn={true}
+        onlogout={handleLogout}
+        onsettings={openSettings}
+      />
     </header>
 
     <main class="main-content">
@@ -470,7 +461,7 @@
           <p>Review users, deactivate or delete accounts, and force password resets</p>
         </div>
         <div class="content-card">
-          <Admin token={accessToken} currentUsername={username} />
+          <Admin token={accessToken} currentEmail={userEmail} />
         </div>
       {:else if currentPage === 'privacy'}
         <div class="content-card">

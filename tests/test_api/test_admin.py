@@ -19,9 +19,9 @@ PASSWORD = "correct-horse-battery"
 def client(memory_db: OpenDb) -> Iterator[TestClient]:
     async def seed(db: AsyncSession) -> None:
         hashed = get_password_hash(PASSWORD)
-        db.add(User(username="admin", email="admin@example.com", hashed_password=hashed, is_superuser=True))
-        db.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
-        db.add(User(username="bob", email="bob@example.com", hashed_password=hashed))
+        db.add(User(email="admin@example.com", hashed_password=hashed, is_superuser=True))
+        db.add(User(email="alice@example.com", hashed_password=hashed))
+        db.add(User(email="bob@example.com", hashed_password=hashed))
         await db.commit()
         db.add(TranscriptionJob(job_id="job-1", user_id=2, filename="a.wav", status="completed"))
         await db.commit()
@@ -39,8 +39,8 @@ def client(memory_db: OpenDb) -> Iterator[TestClient]:
         app.dependency_overrides.clear()
 
 
-def login(client: TestClient, username: str, password: str = PASSWORD) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": password})
+def login(client: TestClient, name: str, password: str = PASSWORD) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": password})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -54,10 +54,15 @@ def test_list_search_and_counts(client: TestClient) -> None:
     h = login(client, "admin")
     body = client.get("/admin/users", headers=h).json()
     assert body["total"] == 3
-    assert {u["username"]: u["job_count"] for u in body["users"]} == {"admin": 0, "alice": 1, "bob": 0}
+    assert {u["email"]: u["job_count"] for u in body["users"]} == {
+        "admin@example.com": 0,
+        "alice@example.com": 1,
+        "bob@example.com": 0,
+    }
+    assert all("username" not in u for u in body["users"])
     assert "hashed_password" not in client.get("/admin/users", headers=h).text
     found = client.get("/admin/users", params={"q": "ali"}, headers=h).json()
-    assert [u["username"] for u in found["users"]] == ["alice"]
+    assert [u["email"] for u in found["users"]] == ["alice@example.com"]
 
 
 def test_deactivate_blocks_login_and_existing_token(client: TestClient) -> None:
@@ -65,7 +70,7 @@ def test_deactivate_blocks_login_and_existing_token(client: TestClient) -> None:
     h = login(client, "admin")
     assert client.post("/admin/users/2/deactivate", headers=h).json()["is_active"] is False
     assert client.get("/auth/me", headers=alice_h).status_code == 400  # existing token stops working
-    r = client.post("/auth/token", data={"username": "alice", "password": PASSWORD})
+    r = client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD})
     assert r.status_code == 403
     assert client.post("/admin/users/2/activate", headers=h).json()["is_active"] is True
     login(client, "alice")
@@ -78,8 +83,10 @@ def test_force_reset_requires_change_before_use(client: TestClient) -> None:
     temp = r.json()["temporary_password"]
     assert len(temp) >= 8
 
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401  # old one dead
-    token = client.post("/auth/token", data={"username": "alice", "password": temp}).json()
+    assert (
+        client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
+    )  # old one dead
+    token = client.post("/auth/token", data={"username": "alice@example.com", "password": temp}).json()
     assert token["must_change_password"] is True
     ah = {"Authorization": f"Bearer {token['access_token']}"}
     assert client.get("/auth/me", headers=ah).json()["must_change_password"] is True
@@ -93,7 +100,7 @@ def test_force_reset_requires_change_before_use(client: TestClient) -> None:
     assert client.get("/user/jobs/", headers=ah).status_code == 401  # the session that was forced to change is replaced
     fresh = {"Authorization": f"Bearer {ok.json()['access_token']}"}
     assert client.get("/user/jobs/", headers=fresh).status_code == 200
-    relogin = client.post("/auth/token", data={"username": "alice", "password": "a-brand-new-pass"})
+    relogin = client.post("/auth/token", data={"username": "alice@example.com", "password": "a-brand-new-pass"})
     assert relogin.json()["must_change_password"] is False
 
 
@@ -111,7 +118,7 @@ def test_delete_user_removes_jobs(client: TestClient) -> None:
     assert client.delete("/admin/users/2", headers=h).status_code == 204
     assert client.get("/admin/users/2", headers=h).status_code == 404
     assert client.get("/admin/users", headers=h).json()["total"] == 2
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
 
 
 def test_guards_on_self_and_last_admin(client: TestClient) -> None:

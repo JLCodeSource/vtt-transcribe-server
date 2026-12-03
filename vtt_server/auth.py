@@ -16,6 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.database import get_db
+from vtt_server.email_address import normalize_email
 from vtt_server.models import User
 
 # Security configuration
@@ -102,19 +103,13 @@ def password_version(user: User) -> str:
 
 def issue_token(user: User) -> str:
     """A signed access token for ``user``, valid for ``ACCESS_TOKEN_EXPIRE_MINUTES`` or until their password changes."""
-    claims = {"sub": user.username, "pwv": password_version(user)}
+    claims = {"sub": str(user.id), "pwv": password_version(user)}
     return create_access_token(data=claims, expires_delta=timedelta(minutes=ACCESS_TOKEN_EXPIRE_MINUTES))
 
 
 async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
-    """Get user by email."""
-    result = await db.execute(select(User).where(User.email == email))
-    return result.scalar_one_or_none()
-
-
-async def get_user_by_username(db: AsyncSession, username: str) -> User | None:
-    """Get user by username."""
-    result = await db.execute(select(User).where(User.username == username))
+    """The account with this email, in any letter case."""
+    result = await db.execute(select(User).where(User.email == normalize_email(email)))
     return result.scalar_one_or_none()
 
 
@@ -124,13 +119,13 @@ def _stand_in_hash() -> str:
     return get_password_hash(secrets.token_hex(16))
 
 
-async def authenticate_user(db: AsyncSession, username: str, password: str) -> User | None:
-    """Authenticate a user by username and password.
+async def authenticate_user(db: AsyncSession, email: str, password: str) -> User | None:
+    """Authenticate a user by email (in any letter case) and password.
 
-    An unknown username and an OAuth account (which has no usable password) still pay for one password check, against
+    An unknown email and an OAuth account (which has no usable password) still pay for one password check, against
     a stand-in hash, so the time taken does not reveal whether the account exists.
     """
-    user = await get_user_by_username(db, username)
+    user = await get_user_by_email(db, email)
     if user is None or user.oauth_provider is not None:
         verify_password(password, _stand_in_hash())
         return None
@@ -155,13 +150,14 @@ async def user_from_token(token: str | None, db: AsyncSession) -> User:
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        username: str | None = payload.get("sub")
-        if username is None:
+        subject = payload.get("sub")
+        user_id = int(subject) if isinstance(subject, str) and subject.isdecimal() else None
+        if user_id is None:
             raise credentials_exception
     except JWTError as e:
         raise credentials_exception from e
 
-    user = await get_user_by_username(db, username)
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
     if user is None:
         raise credentials_exception
     # Tokens issued before the password last changed are dead. (A token with no "pwv" predates this check and is

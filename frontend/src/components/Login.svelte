@@ -4,15 +4,12 @@
   interface Props {
     loading?: boolean;
     error?: string;
-    onlogin?: (event: CustomEvent<{ username: string; password: string }>) => void;
-    onregister?: (
-      event: CustomEvent<{ username: string; email: string; password: string }>
-    ) => void;
+    onlogin?: (event: CustomEvent<{ email: string; password: string }>) => void;
+    onregister?: (event: CustomEvent<{ email: string; password: string }>) => void;
   }
 
   let { loading = false, error = '', onlogin, onregister }: Props = $props();
 
-  let username = $state('');
   let email = $state('');
   let password = $state('');
   let oauthProviders = $state<string[]>([]);
@@ -35,7 +32,7 @@
 
     if (isRegisterMode && onregister) {
       const customEvent = new CustomEvent('register', {
-        detail: { username, email, password },
+        detail: { email, password },
       });
       onregister(customEvent);
       return;
@@ -43,7 +40,7 @@
 
     if (onlogin) {
       const customEvent = new CustomEvent('login', {
-        detail: { username, password },
+        detail: { email, password },
       });
       onlogin(customEvent);
     }
@@ -100,16 +97,16 @@
 
     <form onsubmit={handleSubmit}>
       <div class="form-group">
-        <label for="username">Username</label>
-        <input id="username" type="text" bind:value={username} disabled={loading} required />
+        <label for="email">Email</label>
+        <input
+          id="email"
+          type="email"
+          autocomplete="email"
+          bind:value={email}
+          disabled={loading}
+          required
+        />
       </div>
-
-      {#if isRegisterMode}
-        <div class="form-group">
-          <label for="email">Email</label>
-          <input id="email" type="email" bind:value={email} disabled={loading} required />
-        </div>
-      {/if}
 
       <div class="form-group">
         <label for="password">Password</label>

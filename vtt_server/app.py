@@ -1,7 +1,6 @@
 """FastAPI application factory and configuration."""
 
 import asyncio
-import contextlib
 import logging
 import os
 from contextlib import asynccontextmanager
@@ -14,9 +13,9 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from vtt_server import jobqueue, retention
 from vtt_server._version import __version__
-from vtt_server.database import init_db
+from vtt_server.database import EmailCaseConflictError, init_db
 from vtt_server.routes import admin, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
-from vtt_server.upload_limit import UploadSizeLimit
+from vtt_server.upload_limit import BodySizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
 try:
@@ -34,11 +33,14 @@ logger = logging.getLogger(__name__)
 async def lifespan(_app: FastAPI):  # type: ignore
     """Lifespan event handler for database initialization."""
     # Startup: Initialize database tables
-    with contextlib.suppress(Exception):
-        # Database initialization failed, continue without DB functionality
+    try:
         await init_db()
         # Bring persisted jobs back: finished ones stay viewable, queued/running ones are re-queued
         await jobqueue.recover(transcription.jobs)
+    except EmailCaseConflictError:
+        raise  # the accounts need an operator: refuse to start rather than run with ambiguous logins
+    except Exception:
+        logger.exception("Database initialisation failed: continuing without database functionality")
     sweeper = asyncio.create_task(_sweep_loop())
     yield
     # Shutdown: stop the sweeper and the queue worker (unfinished jobs are re-queued on the next start)
@@ -71,12 +73,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Upload bodies over MAX_UPLOAD_SIZE are refused before the multipart parser spools them to disk (and before auth runs).
-app.add_middleware(
-    UploadSizeLimit,
-    limit=lambda: transcription.MAX_FILE_SIZE,
-    paths=frozenset({"/api/transcribe", "/api/diarize", "/api/detect-language"}),
-)
+# Upload bodies (every route with an UploadFile) over MAX_UPLOAD_SIZE, and every other POST/PUT/PATCH body over
+# VTT_MAX_BODY_SIZE, are refused before they are parsed or spooled to disk (and before auth runs).
+app.add_middleware(BodySizeLimit, limit=lambda: transcription.MAX_FILE_SIZE)
 
 # Session middleware for OAuth state management (CSRF protection)
 # Generate secure secret with: python -c "import secrets; print(secrets.token_hex(32))"

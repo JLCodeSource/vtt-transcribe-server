@@ -52,7 +52,7 @@ def client(request: pytest.FixtureRequest, memory_db: OpenDb, monkeypatch: pytes
         request.getfixturevalue(needed)
 
     async def seed(session: AsyncSession) -> None:
-        session.add(User(username="alice", email="alice@example.com", hashed_password=get_password_hash(PASSWORD)))
+        session.add(User(email="alice@example.com", hashed_password=get_password_hash(PASSWORD)))
         await session.commit()
 
     maker: async_sessionmaker[AsyncSession] = memory_db(seed)

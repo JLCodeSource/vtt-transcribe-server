@@ -29,8 +29,8 @@ SECRET = "sk-test-0123456789abcdef"
 def db(memory_db: OpenDb) -> async_sessionmaker[AsyncSession]:
     async def seed(session: AsyncSession) -> None:
         hashed = get_password_hash(PASSWORD)
-        session.add(User(username="admin", email="admin@example.com", hashed_password=hashed, is_superuser=True))
-        session.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
+        session.add(User(email="admin@example.com", hashed_password=hashed, is_superuser=True))
+        session.add(User(email="alice@example.com", hashed_password=hashed))
         await session.commit()
 
     return memory_db(seed)
@@ -54,8 +54,8 @@ def client(db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
     app.dependency_overrides.clear()
 
 
-def login(client: TestClient, username: str = "alice", password: str = PASSWORD) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": password})
+def login(client: TestClient, name: str = "alice", password: str = PASSWORD) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": password})
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -71,6 +71,8 @@ def test_defaults(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     assert profile["notify_job_ready"] is True
     assert profile["has_openai_key"] is False
     assert profile["openai_key_hint"] is None
+    assert profile["email"] == "alice@example.com"
+    assert "username" not in profile
 
 
 def test_profile_shows_storage_used_and_the_cap(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,8 +178,10 @@ def test_change_password(client: TestClient) -> None:
         "/auth/change-password", headers=h, json={"current_password": PASSWORD, "new_password": "a-brand-new-pass"}
     )
     assert r.status_code == 200
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
-    assert client.post("/auth/token", data={"username": "alice", "password": "a-brand-new-pass"}).status_code == 200
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
+    assert (
+        client.post("/auth/token", data={"username": "alice@example.com", "password": "a-brand-new-pass"}).status_code == 200
+    )
 
 
 def test_delete_account_removes_user_jobs_and_audio(client: TestClient, db: async_sessionmaker[AsyncSession]) -> None:
@@ -201,7 +205,7 @@ def test_delete_account_removes_user_jobs_and_audio(client: TestClient, db: asyn
             return users, keys
 
     assert asyncio.run(counts()) == (1, 0)
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
 
 
 def test_delete_account_removes_persisted_jobs_versions_and_directories_not_held_in_memory(
@@ -269,10 +273,11 @@ def test_registration_sends_a_welcome_email_when_smtp_is_configured(
     monkeypatch.setattr(mailer, "transport_factory", Fake)
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "0")
-    r = client.post("/auth/register", json={"username": "carol", "email": "carol@example.com", "password": PASSWORD})
+    r = client.post("/auth/register", json={"email": "carol@example.com", "password": PASSWORD})
     assert r.status_code == 201
     # TestClient drops its loop after the request; run the pending welcome send the way the server would
-    subject, text, body = mailer.welcome_message("carol")
+    subject, text, body = mailer.welcome_message()
+    assert text.startswith("Hello,\n")  # no login name to greet by
     asyncio.run(mailer.send_email("carol@example.com", subject, text, body))
     assert sent[-1]["To"] == "carol@example.com"
     assert sent[-1]["Subject"] == "Welcome to VTT Transcribe"
@@ -280,5 +285,5 @@ def test_registration_sends_a_welcome_email_when_smtp_is_configured(
 
 def test_registration_works_without_smtp(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("SMTP_HOST", raising=False)
-    r = client.post("/auth/register", json={"username": "dave", "email": "dave@example.com", "password": PASSWORD})
+    r = client.post("/auth/register", json={"email": "dave@example.com", "password": PASSWORD})
     assert r.status_code == 201

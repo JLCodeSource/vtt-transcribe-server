@@ -22,8 +22,8 @@ def client(three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.Mo
     account_limiter.hits.clear()
 
 
-def login(client: TestClient, username: str = "alice") -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+def login(client: TestClient, name: str = "alice") -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -49,9 +49,9 @@ def test_account_deletion_stops_accepting_guesses(client: TestClient) -> None:
 def test_guesses_through_the_sign_in_form_and_change_password_share_one_budget(client: TestClient) -> None:
     headers = login(client)
     for _ in range(2):
-        client.post("/auth/token", data={"username": "alice", "password": "wrong-password"})
+        client.post("/auth/token", data={"username": "alice@example.com", "password": "wrong-password"})
     assert change(client, headers, "wrong-password") == 400  # the third failure
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 429
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 429
 
 
 def test_a_correct_current_password_clears_the_count(client: TestClient) -> None:

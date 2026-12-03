@@ -20,8 +20,9 @@ describe('Login', () => {
   it('renders login form', () => {
     render(Login);
     expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy();
-    expect(screen.getByLabelText(/username/i)).toBeTruthy();
+    expect(screen.getByLabelText(/email/i)).toBeTruthy();
     expect(screen.getByLabelText(/password/i)).toBeTruthy();
+    expect(screen.queryByLabelText(/username/i)).toBeNull();
   });
 
   it('shows register link when onregister is provided', () => {
@@ -41,18 +42,19 @@ describe('Login', () => {
     const onlogin = vi.fn();
     render(Login, { props: { onlogin } });
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /sign in/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'testuser' } });
+    expect(emailInput.type).toBe('email');
+    await fireEvent.input(emailInput, { target: { value: 'test@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
 
     expect(onlogin).toHaveBeenCalledWith(
       expect.objectContaining({
         detail: {
-          username: 'testuser',
+          email: 'test@example.com',
           password: 'password123',
         },
       })
@@ -87,12 +89,11 @@ describe('Login', () => {
 
     await fireEvent.click(screen.getByText(/Register/i));
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    expect(screen.queryByLabelText(/username/i)).toBeNull();
     const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /create account/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'newuser' } });
     await fireEvent.input(emailInput, { target: { value: 'newuser@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
@@ -100,7 +101,6 @@ describe('Login', () => {
     expect(onregister).toHaveBeenCalledWith(
       expect.objectContaining({
         detail: {
-          username: 'newuser',
           email: 'newuser@example.com',
           password: 'password123',
         },

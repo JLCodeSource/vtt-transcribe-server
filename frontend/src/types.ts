@@ -40,7 +40,6 @@ export interface JobList {
 }
 
 export interface Profile {
-  username: string;
   email: string;
   oauth_provider: string | null;
   /** keep | delete | hold | default (platform default) */
@@ -171,7 +170,6 @@ export interface EnginesResponse {
 
 export interface Me {
   id: number;
-  username: string;
   email: string;
   is_active: boolean;
   is_superuser: boolean;

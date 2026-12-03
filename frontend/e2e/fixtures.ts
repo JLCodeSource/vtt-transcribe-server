@@ -11,7 +11,7 @@ export const test = base.extend({
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({ username: 'testuser', email: 'test@example.com' }),
+        body: JSON.stringify({ email: 'test@example.com' }),
       });
     });
 
@@ -30,7 +30,7 @@ export const test = base.extend({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
-          username: 'testuser', email: 'test@example.com', oauth_provider: null, retention_mode: 'default', retention_days: null,
+          email: 'test@example.com', oauth_provider: null, retention_mode: 'default', retention_days: null,
           effective_retention: { mode: 'hold', days: 7 }, platform_retention: { mode: 'hold', days: 7 }, notify_job_ready: true,
           email_enabled: false, default_options: {}, has_openai_key: false, openai_key_hint: null,
         }),
@@ -39,7 +39,7 @@ export const test = base.extend({
 
     await page.addInitScript(() => {
       window.localStorage.setItem('access_token', 'e2e-test-token');
-      window.localStorage.setItem('username', 'testuser');
+      window.localStorage.setItem('email', 'test@example.com');
     });
 
     await page.goto('/');

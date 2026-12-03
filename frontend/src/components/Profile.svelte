@@ -145,7 +145,7 @@
   {@render feedback('page')}
 
   {#if profile}
-    <p class="muted">Signed in as <strong>{profile.username}</strong> ({profile.email})</p>
+    <p class="muted">Signed in as <strong>{profile.email}</strong></p>
 
     <section class="section">
       <h3>Defaults for new jobs</h3>

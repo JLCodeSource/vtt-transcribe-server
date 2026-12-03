@@ -21,9 +21,9 @@ def three_users(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]
 
     async def seed(db: AsyncSession) -> None:
         hashed = get_password_hash(PASSWORD)
-        db.add(User(username="admin", email="admin@example.com", hashed_password=hashed, is_superuser=True))
-        db.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
-        db.add(User(username="bob", email="bob@example.com", hashed_password=hashed))
+        db.add(User(email="admin@example.com", hashed_password=hashed, is_superuser=True))
+        db.add(User(email="alice@example.com", hashed_password=hashed))
+        db.add(User(email="bob@example.com", hashed_password=hashed))
         await db.commit()
 
     maker = memory_db(seed)

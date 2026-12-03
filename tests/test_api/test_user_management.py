@@ -85,7 +85,7 @@ class TestAPIKeyManagement:
         mock_db.commit = AsyncMock()
         mock_db.refresh = AsyncMock()
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
         key_data = APIKeyCreate(service="openai", api_key="sk-test123", key_name="Test Key")
 
         await create_api_key(key_data, mock_user, mock_db)
@@ -100,7 +100,7 @@ class TestAPIKeyManagement:
         from vtt_server.routes.api_keys import APIKeyCreate, create_api_key
 
         mock_db = AsyncMock()
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
         key_data = APIKeyCreate(service="invalid", api_key="sk-test123", key_name="Test Key")
 
         with pytest.raises(HTTPException) as exc_info:
@@ -128,7 +128,7 @@ class TestAPIKeyManagement:
         mock_result.scalars.return_value.all.return_value = [mock_key]
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         keys = await list_api_keys(mock_user, mock_db)
 
@@ -154,7 +154,7 @@ class TestAPIKeyManagement:
         mock_result.scalar_one_or_none.return_value = mock_key
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         key = await get_api_key(1, mock_user, mock_db)
 
@@ -172,7 +172,7 @@ class TestAPIKeyManagement:
         mock_result.scalar_one_or_none.return_value = None
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         with pytest.raises(HTTPException) as exc_info:
             await get_api_key(999, mock_user, mock_db)
@@ -199,7 +199,7 @@ class TestAPIKeyManagement:
         mock_db.execute = AsyncMock(return_value=mock_result)
         mock_db.commit = AsyncMock()
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         await delete_api_key(1, mock_user, mock_db)
 
@@ -216,7 +216,7 @@ class TestAPIKeyManagement:
         mock_result.scalar_one_or_none.return_value = None
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         with pytest.raises(HTTPException) as exc_info:
             await delete_api_key(999, mock_user, mock_db)
@@ -358,7 +358,7 @@ class TestJobManagement:
         mock_result.scalars.return_value.all.return_value = [mock_job]
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         jobs = await list_user_jobs(mock_user, mock_db, status_filter=None, limit=50, offset=0)
 
@@ -376,7 +376,7 @@ class TestJobManagement:
         mock_result.scalars.return_value.all.return_value = []
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         jobs = await list_user_jobs(mock_user, mock_db, status_filter="completed", limit=50, offset=0)
 
@@ -402,7 +402,7 @@ class TestJobManagement:
         mock_result.scalar_one_or_none.return_value = mock_job
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         job = await get_job_detail("test-job-1", mock_user, mock_db)
 
@@ -420,7 +420,7 @@ class TestJobManagement:
         mock_result.scalar_one_or_none.return_value = None
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         with pytest.raises(HTTPException) as exc_info:
             await get_job_detail("nonexistent", mock_user, mock_db)
@@ -449,7 +449,7 @@ class TestJobManagement:
         mock_db.delete = AsyncMock()
         mock_db.commit = AsyncMock()
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         await delete_job("test-job-1", mock_user, mock_db)
 
@@ -467,7 +467,7 @@ class TestJobManagement:
         mock_result.scalar_one_or_none.return_value = None
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         with pytest.raises(HTTPException) as exc_info:
             await delete_job("nonexistent", mock_user, mock_db)
@@ -494,7 +494,7 @@ class TestJobManagement:
         mock_result.one.return_value = mock_stats
         mock_db.execute = AsyncMock(return_value=mock_result)
 
-        mock_user = User(id=1, username="testuser", email="test@example.com", hashed_password="hash")
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash")
 
         stats = await get_user_stats(mock_user, mock_db)
 
@@ -517,17 +517,17 @@ class TestUserManagementIntegration:
         """Document expected user registration flow.
 
         Expected behavior:
-        1. POST /auth/register with username, email, password
+        1. POST /auth/register with email and password
         2. Returns 201 with user data (no password)
         3. User can immediately login
-        4. Duplicate username/email returns 400
+        4. A duplicate email (in any letter case) returns 400
         """
 
     def test_user_login_flow_documented(self) -> None:
         """Document expected user login flow.
 
         Expected behavior:
-        1. POST /auth/token with username and password (form data)
+        1. POST /auth/token with the email (in the form's username field) and password
         2. Returns 200 with JWT access_token and token_type="bearer"
         3. Token can be used in Authorization header: "Bearer {token}"
         4. Invalid credentials return 401

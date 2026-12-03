@@ -15,7 +15,7 @@ from vtt_server.routes.auth import login_limiter
 
 PROXY = "172.30.0.10"
 OUTSIDER = "203.0.113.9"
-BAD_LOGIN = {"username": "nobody", "password": "wrong-password"}
+BAD_LOGIN = {"username": "nobody@example.com", "password": "wrong-password"}
 
 
 @pytest.fixture(autouse=True)

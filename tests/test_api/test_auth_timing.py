@@ -32,7 +32,7 @@ def hash_checks(monkeypatch: pytest.MonkeyPatch) -> list[str]:
 
 
 def test_unknown_user_still_pays_for_a_password_check(client: TestClient, hash_checks: list[str]) -> None:
-    assert client.post("/auth/token", data={"username": "nobody", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/token", data={"username": "nobody@example.com", "password": PASSWORD}).status_code == 401
     assert len(hash_checks) == 1
 
 
@@ -45,16 +45,18 @@ def test_oauth_account_still_pays_for_a_password_check(
             await db.commit()
 
     asyncio.run(make_oauth())
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
     assert len(hash_checks) == 1
 
 
 def test_the_stand_in_check_never_succeeds(client: TestClient, hash_checks: list[str]) -> None:
     for password in (PASSWORD, "", "x" * 72):
-        assert client.post("/auth/token", data={"username": "nobody", "password": password or "-"}).status_code == 401
+        assert (
+            client.post("/auth/token", data={"username": "nobody@example.com", "password": password or "-"}).status_code == 401
+        )
     assert len(hash_checks) == 3
 
 
 def test_real_accounts_still_sign_in(client: TestClient, hash_checks: list[str]) -> None:
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 200
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 200
     assert len(hash_checks) == 1

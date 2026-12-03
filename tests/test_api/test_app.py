@@ -229,6 +229,19 @@ class TestAPIAppLifespan:
 
             # Success if no exception was raised
 
+    @pytest.mark.asyncio
+    async def test_lifespan_refuses_to_start_on_email_case_conflicts(self) -> None:
+        """A database the email migration cannot fold needs an operator: start-up fails instead of carrying on."""
+        import importlib
+
+        from vtt_server.database import EmailCaseConflictError
+
+        app_module = importlib.import_module("vtt_server.app")
+        with patch.object(app_module, "init_db", side_effect=EmailCaseConflictError("ids 2 and 3")):
+            with pytest.raises(EmailCaseConflictError):
+                async with app_module.lifespan(MagicMock()):
+                    pass
+
 
 class TestAPIModels:
     """Test vtt_server/models.py __repr__ methods."""
@@ -237,7 +250,7 @@ class TestAPIModels:
         """Should generate readable repr for User."""
         from vtt_server.models import User
 
-        user = User(id=1, username="test", email="test@example.com", hashed_password="hash")
+        user = User(id=1, email="test@example.com", hashed_password="hash")
         repr_str = repr(user)
 
         assert "<User(" in repr_str

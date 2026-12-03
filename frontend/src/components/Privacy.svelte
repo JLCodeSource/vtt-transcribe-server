@@ -18,9 +18,7 @@
 
   <h3>What is stored</h3>
   <ul>
-    <li>
-      Your account: username, email address and a hashed password (never the password itself).
-    </li>
+    <li>Your account: email address and a hashed password (never the password itself).</li>
     <li>Your uploaded audio and video files, while a job is kept.</li>
     <li>
       The transcripts made from them, and every version of the output: the original text, each

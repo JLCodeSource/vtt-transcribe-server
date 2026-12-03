@@ -5,7 +5,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
@@ -20,7 +20,6 @@ class AdminUser(BaseModel):
     """A user as seen by an administrator (never includes the password hash)."""
 
     id: int
-    username: str
     email: str
     is_active: bool
     is_superuser: bool
@@ -54,7 +53,6 @@ class PasswordResetResponse(BaseModel):
 def _view(user: User, job_count: int) -> AdminUser:
     return AdminUser(
         id=user.id,
-        username=user.username,
         email=user.email,
         is_active=user.is_active,
         is_superuser=user.is_superuser,
@@ -90,15 +88,14 @@ async def _other_active_admins(db: AsyncSession, excluding_id: int) -> int:
 async def list_users(
     _admin: Annotated[User, Depends(get_current_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
-    q: str | None = Query(None, description="Substring of username or email"),
+    q: str | None = Query(None, description="Substring of the email"),
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
 ) -> UserList:
-    """List users, newest first, optionally filtered by username or email."""
+    """List users, newest first, optionally filtered by email."""
     where = []
     if q:
-        like = f"%{q}%"
-        where.append(or_(User.username.ilike(like), User.email.ilike(like)))
+        where.append(User.email.ilike(f"%{q}%"))
     total = int((await db.execute(select(func.count()).select_from(User).where(*where))).scalar_one())
     page = select(User).where(*where).order_by(User.id.desc()).limit(limit).offset(offset)
     rows = (await db.execute(page)).scalars().all()

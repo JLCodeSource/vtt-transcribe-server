@@ -11,17 +11,17 @@
 
   interface Props {
     token: string;
-    currentUsername: string;
+    currentEmail: string;
   }
 
-  let { token, currentUsername }: Props = $props();
+  let { token, currentEmail }: Props = $props();
 
   let users = $state<AdminUser[]>([]);
   let total = $state(0);
   let query = $state('');
   let error = $state('');
   let loading = $state(false);
-  let temp = $state<{ username: string; password: string } | null>(null);
+  let temp = $state<{ email: string; password: string } | null>(null);
 
   async function load() {
     loading = true;
@@ -51,14 +51,12 @@
   const toggleAdmin = (u: AdminUser) => act(() => adminSetAdmin(token, u.id, !u.is_superuser));
 
   async function resetPassword(u: AdminUser) {
-    if (
-      !confirm(`Reset the password for ${u.username}? They must choose a new one at next sign-in.`)
-    )
+    if (!confirm(`Reset the password for ${u.email}? They must choose a new one at next sign-in.`))
       return;
     error = '';
     try {
       const r = await adminResetPassword(token, u.id);
-      temp = { username: u.username, password: r.temporary_password };
+      temp = { email: u.email, password: r.temporary_password };
       await load();
     } catch (e: unknown) {
       error = e instanceof Error ? e.message : 'Action failed.';
@@ -68,7 +66,7 @@
   async function remove(u: AdminUser) {
     if (
       !confirm(
-        `Permanently delete ${u.username} and all their jobs and API keys? This cannot be undone.`
+        `Permanently delete ${u.email} and all their jobs and API keys? This cannot be undone.`
       )
     )
       return;
@@ -86,12 +84,7 @@
       load();
     }}
   >
-    <input
-      type="search"
-      placeholder="Search username or email"
-      bind:value={query}
-      aria-label="Search users"
-    />
+    <input type="search" placeholder="Search email" bind:value={query} aria-label="Search users" />
     <button type="submit" class="primary">Search</button>
     <span class="count">{total} user{total === 1 ? '' : 's'}</span>
   </form>
@@ -100,7 +93,7 @@
 
   {#if temp}
     <div class="notice warning temp" role="status">
-      Temporary password for <strong>{temp.username}</strong>: <code>{temp.password}</code>
+      Temporary password for <strong>{temp.email}</strong>: <code>{temp.password}</code>
       <span>(shown once; share it securely)</span>
       <button type="button" class="sm" onclick={() => (temp = null)}>Dismiss</button>
     </div>
@@ -110,17 +103,16 @@
     <table>
       <thead>
         <tr>
-          <th>User</th><th>Email</th><th>Status</th><th>Jobs</th><th>Joined</th><th>Actions</th>
+          <th>Email</th><th>Status</th><th>Jobs</th><th>Joined</th><th>Actions</th>
         </tr>
       </thead>
       <tbody>
         {#each users as u (u.id)}
-          <tr data-user={u.username}>
+          <tr data-user={u.email}>
             <td>
-              {u.username}{#if u.is_superuser}
+              {u.email}{#if u.is_superuser}
                 <span class="chip info">admin</span>{/if}
             </td>
-            <td>{u.email}</td>
             <td>
               {#if u.is_active}<span class="chip success">active</span>{:else}<span
                   class="chip danger"
@@ -136,7 +128,7 @@
             <td>{u.created_at.slice(0, 10)}</td>
             <td>
               <div class="actions">
-                {#if u.username !== currentUsername}
+                {#if u.email !== currentEmail}
                   <button type="button" class="sm" onclick={() => toggleActive(u)}>
                     {u.is_active ? 'Deactivate' : 'Activate'}
                   </button>

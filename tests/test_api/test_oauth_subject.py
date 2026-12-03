@@ -118,15 +118,15 @@ def callback(client: TestClient, provider: str, token: dict[str, Any], github: l
 def users(maker: async_sessionmaker[AsyncSession]) -> dict[str, User]:
     async def read() -> dict[str, User]:
         async with maker() as db:
-            return {u.username: u for u in (await db.execute(select(User))).scalars()}
+            return {u.email.split("@")[0]: u for u in (await db.execute(select(User))).scalars()}
 
     return asyncio.run(read())
 
 
-def make_oauth_user(maker: async_sessionmaker[AsyncSession], username: str, provider: str, subject: str | None) -> None:
+def make_oauth_user(maker: async_sessionmaker[AsyncSession], name: str, provider: str, subject: str | None) -> None:
     async def write() -> None:
         async with maker() as db:
-            user = (await db.execute(select(User).where(User.username == username))).scalar_one()
+            user = (await db.execute(select(User).where(User.email == f"{name}@example.com"))).scalar_one()
             user.oauth_provider, user.oauth_subject = provider, subject
             await db.commit()
 
@@ -153,7 +153,7 @@ def test_an_email_change_at_the_provider_keeps_the_same_account(
     make_oauth_user(three_users, "alice", "google", "g-1")
     location = callback(client, "google", google("g-1", "alice.renamed@example.com"))
     assert "#token=" in location
-    assert "username=alice" in location
+    assert "email=alice%40example.com" in location
     assert len(users(three_users)) == 3
 
 
@@ -172,7 +172,7 @@ def test_a_legacy_google_account_is_linked_on_a_verified_email_match(
     client: TestClient, three_users: async_sessionmaker[AsyncSession]
 ) -> None:
     make_oauth_user(three_users, "alice", "google", None)
-    assert "username=alice" in callback(client, "google", google("g-1", "alice@example.com"))
+    assert "email=alice%40example.com" in callback(client, "google", google("g-1", "alice@example.com"))
     assert users(three_users)["alice"].oauth_subject == "g-1"
 
 
@@ -181,7 +181,7 @@ def test_a_legacy_github_account_is_linked_on_a_verified_email_match(
 ) -> None:
     make_oauth_user(three_users, "alice", "github", None)
     location = callback(client, "github", {"access_token": "t"}, [{"id": 77, "email": "alice@example.com"}])
-    assert "username=alice" in location
+    assert "email=alice%40example.com" in location
     assert users(three_users)["alice"].oauth_subject == "77"
 
 
@@ -206,3 +206,34 @@ def test_a_token_without_a_subject_signs_nobody_in(client: TestClient) -> None:
     assert callback(client, "google", {"userinfo": {"email": "a@example.com", "email_verified": True}}) == (
         f"{FRONTEND}#error=oauth_failed"
     )
+
+
+def test_a_new_account_stores_the_providers_email_folded_to_lower_case(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    location = callback(client, "google", google("g-9", "New.Person@Example.COM"))
+    assert "email=new.person%40example.com" in location
+    assert "new.person" in users(three_users)
+
+
+def test_a_legacy_account_is_linked_whatever_case_the_provider_uses(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "google", None)
+    assert "email=alice%40example.com" in callback(client, "google", google("g-1", "ALICE@example.com"))
+    assert users(three_users)["alice"].oauth_subject == "g-1"
+
+
+def test_an_unverified_email_never_creates_an_account(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    location = callback(client, "microsoft", microsoft(TENANT, OBJECT, "carol@example.com"))
+    assert location == f"{FRONTEND}#error=email_unverified"
+    assert len(users(three_users)) == 3
+
+
+def test_a_microsoft_account_already_bound_to_its_subject_still_signs_in(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "microsoft", f"{TENANT}:{OBJECT}")
+    assert "#token=" in callback(client, "microsoft", microsoft(TENANT, OBJECT, "anything@example.com"))

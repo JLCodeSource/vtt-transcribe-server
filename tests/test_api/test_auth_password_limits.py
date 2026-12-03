@@ -13,8 +13,8 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
     return TestClient(app)
 
 
-def login(client: TestClient, username: str, password: str = PASSWORD) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": password})
+def login(client: TestClient, name: str, password: str = PASSWORD) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": password})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -31,4 +31,4 @@ def test_admin_reset_refuses_more_than_72_bytes(client: TestClient) -> None:
     url = "/admin/users/2/reset-password"
     assert client.post(url, json={"temporary_password": "é" * 37}, headers=admin).status_code == 400
     assert client.post(url, json={"temporary_password": "x" * 72}, headers=admin).status_code == 200
-    assert client.post("/auth/token", data={"username": "alice", "password": PASSWORD}).status_code == 401
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 401
