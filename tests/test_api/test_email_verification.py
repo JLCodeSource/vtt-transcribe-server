@@ -224,3 +224,15 @@ def test_the_expiry_can_be_switched_off(
 
     assert asyncio.run(purge()) == 0
     assert "old@example.com" in _emails(three_users)
+
+
+def test_the_background_sweep_expires_unverified_accounts(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch  # noqa: ARG001
+) -> None:
+    from vtt_server import app as app_module
+    from vtt_server import database
+
+    monkeypatch.setattr(database, "AsyncSessionLocal", three_users)
+    _add_unverified(three_users, "old@example.com", timedelta(days=8))
+    asyncio.run(app_module._expire_unverified())
+    assert "old@example.com" not in _emails(three_users)

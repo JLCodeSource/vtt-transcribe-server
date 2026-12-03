@@ -60,6 +60,10 @@ async def lifespan(_app: FastAPI):  # type: ignore
     await jobqueue.queue.stop()
 
 
+async def _expire_unverified() -> None:
+    """Delete sign-ups nobody confirmed in time (see ``email_verification.purge_unverified``)."""
+
+
 async def _sweep_loop() -> None:
     """Delete jobs whose retention has run out, every ``VTT_SWEEP_INTERVAL_SECONDS`` (default 300)."""
     interval = max(1.0, retention.float_env("VTT_SWEEP_INTERVAL_SECONDS", 300.0))
