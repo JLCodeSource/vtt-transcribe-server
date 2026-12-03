@@ -215,6 +215,19 @@ class JobQueue:
 queue = JobQueue()
 
 
+async def _give_up(job: dict[str, Any]) -> None:
+    """Fail a job the server died under too many times (see :func:`recover`)."""
+    from vtt_server.routes import transcription as tx
+
+    logger.error("Job failed after repeated server restarts", extra={"job_id": job["job_id"]})
+    reason = (
+        f"The server stopped while this job was running, {job.get('restarts', 0) + 1} times in a row, "
+        "so it was not tried again. It probably needs more memory than the server has: try a shorter file or "
+        "the OpenAI engine."
+    )
+    await tx.finish_job(job, "failed", reason)
+
+
 async def recover(jobs: dict[str, dict[str, Any]]) -> int:
     """Load persisted jobs into ``jobs``; re-queue anything that was waiting or running. Returns how many were re-queued.
 
@@ -222,8 +235,6 @@ async def recover(jobs: dict[str, dict[str, Any]]) -> int:
     and past :func:`max_restarts` the job is failed instead of re-queued, so a job that always runs the box out of
     memory cannot loop forever.
     """
-    from vtt_server.routes import transcription as tx
-
     requeued = 0
     limit = max_restarts()
     for job in await store.load_all():
@@ -232,13 +243,7 @@ async def recover(jobs: dict[str, dict[str, Any]]) -> int:
         job["queue_seq"] = next_seq()  # rows arrive oldest first, so FIFO order is preserved
         jobs[job["job_id"]] = job
         if job.get("status") == "processing" and job.get("restarts", 0) >= limit:
-            reason = (
-                f"The server stopped while this job was running, {job.get('restarts', 0) + 1} times in a row, "
-                "so it was not tried again. It probably needs more memory than the server has: try a shorter file or "
-                "the OpenAI engine."
-            )
-            logger.error("Job failed after repeated server restarts", extra={"job_id": job["job_id"]})
-            await tx.finish_job(job, "failed", reason)
+            await _give_up(job)
             continue
         if job.get("status") in ACTIVE:
             if job["status"] == "processing":
