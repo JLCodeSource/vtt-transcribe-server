@@ -61,7 +61,7 @@
     <p class="muted">{loading ? 'Loading…' : 'No one is waiting for approval.'}</p>
   {:else}
     <div class="table-wrap">
-      <table>
+      <table class="data-table">
         <thead>
           <tr><th>Email</th><th>Signed up with</th><th>Requested (UTC)</th><th>Actions</th></tr>
         </thead>
@@ -72,7 +72,7 @@
               <td><span class="chip">{r.provider}</span></td>
               <td>{when(r.requested_at)}</td>
               <td>
-                <div class="actions">
+                <div class="row-actions">
                   <button
                     type="button"
                     class="sm primary"
@@ -118,42 +118,7 @@
     font-size: var(--text-lg);
   }
 
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-
   table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm);
     min-width: 36rem;
-  }
-
-  th {
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: var(--space-3);
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
-
-  tbody tr:last-child td {
-    border-bottom: 0;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
   }
 </style>

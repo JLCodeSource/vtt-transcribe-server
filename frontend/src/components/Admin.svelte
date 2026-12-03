@@ -100,7 +100,7 @@
   {/if}
 
   <div class="table-wrap">
-    <table>
+    <table class="data-table">
       <thead>
         <tr>
           <th>Email</th><th>Status</th><th>Jobs</th><th>Joined</th><th>Actions</th>
@@ -127,7 +127,7 @@
             <td>{u.job_count}</td>
             <td>{u.created_at.slice(0, 10)}</td>
             <td>
-              <div class="actions">
+              <div class="row-actions">
                 {#if u.email !== currentEmail}
                   <button type="button" class="sm" onclick={() => toggleActive(u)}>
                     {u.is_active ? 'Deactivate' : 'Activate'}
@@ -183,43 +183,8 @@
     font-size: var(--text-sm);
   }
 
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-
   table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm);
     min-width: 40rem;
-  }
-
-  th {
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: var(--space-3);
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
-
-  tbody tr:last-child td {
-    border-bottom: 0;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
   }
 
   .temp {
