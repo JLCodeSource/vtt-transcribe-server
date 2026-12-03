@@ -1,7 +1,8 @@
 #!/bin/sh
-# On-box monitor: publish four CloudWatch custom metrics (namespace VTT/Box) every 5 minutes (vtt-monitor.timer).
+# On-box monitor: publish CloudWatch custom metrics (namespace VTT/Box) every 5 minutes (vtt-monitor.timer).
 # The alarms on them live in tofu/monitoring.tf and email the SNS topic there.
 #   DiskUsedPercent  root filesystem use, in percent
+#   DataVolumeUsedPercent  PostgreSQL's data volume (DATA_MOUNT), in percent; NOT published while nothing is mounted there
 #   BackupAgeHours   hours since backup-state/last-success was written; 9999 if it is missing or backup-state/last-failure exists
 #   UpdateFailed     1 while vtt-edge-update.service is in the failed state, else 0
 #   Heartbeat        always 1: if it stops arriving, the box or this timer is dead
@@ -9,12 +10,13 @@
 # regular run puts the real value back and the alarm clears). See "Monitoring and alerts" in docs/AWS_EDGE.md.
 # The AWS CLI runs from a pinned image on the host network, so it reads the instance role as the host (imds-guard.sh
 # blocks bridged containers other than production's server). The only permission it needs is cloudwatch:PutMetricData (tofu/monitoring.tf).
-# VTT_AWS, VTT_DF and VTT_SYSTEMCTL replace the real commands in the tests.
+# VTT_AWS, VTT_DF, VTT_MOUNTPOINT and VTT_SYSTEMCTL replace the real commands in the tests.
 set -eu
 
 REGION="eu-west-2"
 NAMESPACE="VTT/Box"
 AWS_CLI_IMAGE="amazon/aws-cli:2.22.35"
+DATA_MOUNT="/srv/vtt-pgdata" # mount-data-volume.sh mounts PostgreSQL's volume here
 UPDATE_UNIT="vtt-edge-update.service"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
@@ -39,6 +41,14 @@ disk_used_percent() {
   "${VTT_DF:-df}" --output=pcent / | tail -n 1 | tr -dc '0-9'
 }
 
+# Prints the data volume's use, or nothing when it is not mounted: a missing metric is honest, a 0 would be a lie and
+# alarming on the missing mount would fire for good until the volume exists. The alarm treats missing data as fine.
+data_volume_used_percent() {
+  if "${VTT_MOUNTPOINT:-mountpoint}" -q "$DATA_MOUNT"; then
+    "${VTT_DF:-df}" --output=pcent "$DATA_MOUNT" | tail -n 1 | tr -dc '0-9'
+  fi
+}
+
 backup_age_hours() {
   if [ -e "$BACKUP_STATE/last-failure" ] || [ ! -e "$BACKUP_STATE/last-success" ]; then
     echo "$NO_GOOD_BACKUP_HOURS"
@@ -58,8 +68,9 @@ usage() {
 
 case "${1:-}" in
   "")
-    publish "DiskUsedPercent=$(disk_used_percent)" "BackupAgeHours=$(backup_age_hours)" \
-      "UpdateFailed=$(update_failed)" "Heartbeat=1"
+    data_pct="$(data_volume_used_percent)"
+    publish "DiskUsedPercent=$(disk_used_percent)" ${data_pct:+"DataVolumeUsedPercent=$data_pct"} \
+      "BackupAgeHours=$(backup_age_hours)" "UpdateFailed=$(update_failed)" "Heartbeat=1"
     ;;
   --fire)
     case "${2:-}" in
