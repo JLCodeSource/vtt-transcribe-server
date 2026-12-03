@@ -130,3 +130,52 @@ def test_without_a_public_url_the_message_carries_the_bare_token(
     client.post("/auth/register", json=NEW)
     confirm_email(client, smtp, "carol@example.com")
     assert sign_in(client).status_code == 200
+
+
+def resend(client: TestClient, email: str = "carol@example.com") -> Any:
+    return client.post("/auth/resend-verification", json={"email": email})
+
+
+def expire_link(three_users: async_sessionmaker[AsyncSession]) -> None:
+    async def expire() -> None:
+        async with three_users() as db:
+            user = (await db.execute(select(User).where(User.email == "carol@example.com"))).scalar_one()
+            user.verification_expires_at = datetime.now(UTC) - timedelta(minutes=1)
+            await db.commit()
+
+    asyncio.run(expire())
+
+
+def test_an_expired_link_can_be_replaced_with_a_new_one(
+    client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    client.post("/auth/register", json=NEW)
+    old = link_token(confirmations(smtp)[0])
+    expire_link(three_users)
+    assert resend(client).status_code == 202
+    new = link_token(confirmations(smtp)[-1])
+    assert new != old
+    assert verify(client, old).status_code == 400
+    assert verify(client, new).status_code == 200
+    assert sign_in(client).status_code == 200
+
+
+@pytest.mark.parametrize("email", ["nobody@example.com", "alice@example.com"], ids=["unknown", "verified"])
+def test_resending_says_the_same_and_sends_nothing_for_an_unknown_or_verified_address(
+    client: TestClient, smtp: list[Any], email: str
+) -> None:
+    assert resend(client, email).status_code == 202
+    assert confirmations(smtp, email) == []
+
+
+def test_resending_is_rate_limited_per_address(
+    client: TestClient, smtp: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from vtt_server.routes.auth import resend_limiter
+
+    monkeypatch.setenv("VTT_VERIFY_RESEND_LIMIT", "2")
+    resend_limiter.reset("carol@example.com")
+    client.post("/auth/register", json=NEW)
+    assert [resend(client).status_code for _ in range(3)] == [202, 202, 429]
+    assert len(confirmations(smtp)) == 3  # the sign-up's, and two resends
+    resend_limiter.reset("carol@example.com")

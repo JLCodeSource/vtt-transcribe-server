@@ -32,6 +32,8 @@ login_limiter = RateLimiter("VTT_LOGIN_RATE_LIMIT", 10, 300)
 register_limiter = RateLimiter("VTT_REGISTER_RATE_LIMIT", 5, 300)
 # ... and failed sign-ins per account, from anywhere (VTT_LOGIN_ACCOUNT_RATE_LIMIT per 15 minutes; a good sign-in clears it)
 account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)
+# ... and verification emails per address (VTT_VERIFY_RESEND_LIMIT per hour), so resend cannot be used to flood someone
+resend_limiter = RateLimiter("VTT_VERIFY_RESEND_LIMIT", 3, 3600)
 
 
 # Request/Response models
