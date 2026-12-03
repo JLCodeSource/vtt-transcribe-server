@@ -343,14 +343,14 @@ async def _check_local_length(path: Path) -> None:
         )
 
 
-async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
+async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
-    cap = storage_cap()
+    cap = storage_cap(user)
     used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
@@ -445,7 +445,7 @@ async def create_transcription_job(
         from vtt_server.routes.api_keys import encrypt_key
 
         job["secret"] = encrypt_key(api_key)
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     logger.info("Transcription job queued", extra={"job_id": job["job_id"], "file_name": file.filename})
     return await _enqueue(job, size)
 
@@ -614,7 +614,7 @@ async def create_diarization_job(
         "retention_mode": policy["mode"],
         "retention_days": policy["days"],
     }
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     result = await _enqueue(job, size)
     result["message"] = "Diarization job queued"
     return result

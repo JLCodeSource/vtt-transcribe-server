@@ -24,9 +24,14 @@ def _jobs() -> dict[str, dict[str, Any]]:
     return jobs
 
 
-def storage_cap() -> int | None:
-    """Per-user limit on stored audio in bytes (``VTT_USER_STORAGE_QUOTA_BYTES``); ``None`` (unset or 0) means no limit."""
-    cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0)
+def storage_cap(user: User) -> int | None:
+    """The user's storage allowance in bytes, from their tier; ``None`` means no limit.
+
+    A tier's ``storage_bytes`` of NULL follows ``VTT_USER_STORAGE_QUOTA_BYTES`` (unset or 0: no limit), so the default
+    tier keeps the old global setting; 0 on a tier is an explicit "no limit", whatever the platform sets.
+    """
+    stored = user.tier.storage_bytes if user.tier is not None else None
+    cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0) if stored is None else stored
     return cap if cap > 0 else None
 
 

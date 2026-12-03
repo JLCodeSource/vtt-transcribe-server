@@ -85,7 +85,8 @@ async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
         "notify_job_ready": bool(user.notify_job_ready),
         "email_enabled": mailer.email_configured(),
         "default_options": _default_options(user),
-        "storage": {"used_bytes": storage_used(user.id), "cap_bytes": storage_cap()},
+        "tier": user.tier_name,
+        "storage": {"used_bytes": storage_used(user.id), "cap_bytes": storage_cap(user)},
         "has_openai_key": key is not None,
         "openai_key_hint": _hint(key),
     }
