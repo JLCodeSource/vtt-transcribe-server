@@ -53,10 +53,6 @@ class LocalMediaStore:
             job["job_id"]: sum(f.stat().st_size for f in self.job_dir(job["job_id"]).rglob("*") if f.is_file()) for job in jobs
         }
 
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
-        """Bytes in the given jobs' folders."""
-        return sum(self.sizes_of(jobs).values())
-
     def release(self, job: dict[str, Any]) -> None:
         """Nothing to do: the job folder is the store, not a cache."""
 
@@ -151,10 +147,6 @@ class S3MediaStore:
                 if job_id in ids:
                     sizes[job_id] += obj["Size"]
         return sizes
-
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
-        """Bytes in the bucket for the given jobs."""
-        return sum(self.sizes_of(jobs).values())
 
     def release(self, job: dict[str, Any]) -> None:
         """Drop the job's cached copy (the bucket keeps the original)."""

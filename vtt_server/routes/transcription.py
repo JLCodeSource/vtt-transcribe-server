@@ -1087,11 +1087,3 @@ async def download_transcript(
         media_type=_MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="transcript.{format}"'},
     )
-
-
-def stored_bytes(user_id: int) -> int:
-    """Bytes of audio stored for the user's jobs, as the media store reports them (S3: the bucket, not the cache).
-
-    Blocking (one bucket listing in S3 mode): call it from a thread in async code.
-    """
-    return media.current().bytes_of([job for job in jobs.values() if job.get("user_id") == user_id])
