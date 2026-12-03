@@ -31,8 +31,8 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> Iterator[TestClient
         limiter.hits.clear()
 
 
-def login(client: TestClient, username: str) -> dict[str, str]:
-    token = client.post("/auth/token", data={"username": username, "password": PASSWORD}).json()["access_token"]
+def login(client: TestClient, name: str) -> dict[str, str]:
+    token = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD}).json()["access_token"]
     return {"Authorization": f"Bearer {token}"}
 
 

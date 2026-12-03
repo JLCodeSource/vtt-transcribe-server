@@ -15,8 +15,8 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
     return TestClient(app)
 
 
-def login(client: TestClient, username: str, password: str = PASSWORD) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": password})
+def login(client: TestClient, name: str, password: str = PASSWORD) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": password})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 

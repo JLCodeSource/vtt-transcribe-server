@@ -28,8 +28,8 @@ class Env:
         self.client = client
         self.maker = maker
 
-    def login(self, username: str) -> dict[str, str]:
-        r = self.client.post("/auth/token", data={"username": username, "password": PASSWORD})
+    def login(self, name: str) -> dict[str, str]:
+        r = self.client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
         assert r.status_code == 200, r.text
         return {"Authorization": f"Bearer {r.json()['access_token']}"}
 

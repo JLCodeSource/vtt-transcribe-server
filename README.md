@@ -229,13 +229,17 @@ created it (others get `404`; administrators can see all). A user whose password
 before the API will serve them. Administrators manage users on the **Admin** page or under `/admin`
 ([docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
+The email is the login name; there are no usernames. Emails are trimmed and lower-cased, so they are unique in any letter
+case. On upgrading from 0.3, start-up folds the stored emails and refuses to start if two accounts' emails differ only in
+case, naming them so an administrator can resolve them (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
+
 Uploads are limited to 100 MB. Environment settings (all optional):
 
 | Variable | Default | Effect |
 |---|---|---|
 | `VTT_ALLOW_REGISTRATION` | `true` | `false` closes self-service sign-up; create users another way and promote with `python -m vtt_server.manage` |
 | `VTT_LOGIN_RATE_LIMIT` / `VTT_REGISTER_RATE_LIMIT` | `10` / `5` | attempts per client address per 5 minutes before `429` (`0` disables) |
-| `VTT_LOGIN_ACCOUNT_RATE_LIMIT` | `5` | failed sign-ins (and wrong "current password" entries in change-password and account deletion) per username per 15 minutes before `429`, from any address; a good one clears the count (`0` disables). Someone who knows a username can lock it out for up to 15 minutes by failing on purpose |
+| `VTT_LOGIN_ACCOUNT_RATE_LIMIT` | `5` | failed sign-ins (and wrong "current password" entries in change-password and account deletion) per account email (in any letter case) per 15 minutes before `429`, from any address; a good one clears the count (`0` disables). Someone who knows an email can lock it out for up to 15 minutes by failing on purpose |
 | `VTT_JOB_ADDRESS_RATE_LIMIT` / `VTT_JOB_RATE_LIMIT` | `60` / `30` | submissions per client address / per account per hour before `429`, shared by transcribe, diarize, detect-language and translate; every attempt counts, accepted or not (`0` disables) |
 | `VTT_OAUTH_RATE_LIMIT` | `30` | OAuth sign-in and callback requests per client address per 5 minutes (`0` disables) |
 | `VTT_MAIL_RECIPIENT_RATE_LIMIT` / `VTT_MAIL_RATE_LIMIT` | `5` / `200` | emails per recipient address / per server per hour; sign-up accepts any address, so this stops the server being used to flood a stranger. Over the cap a message is dropped and logged (`0` disables) |

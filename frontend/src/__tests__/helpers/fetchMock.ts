@@ -15,7 +15,6 @@ export const ok = (body: unknown) => ({ ok: true, status: 200, json: async () =>
 
 /** The /api/profile payload; override any field per test. */
 export const makeProfile = (over: Record<string, unknown> = {}) => ({
-  username: 'alice',
   email: 'a@example.com',
   oauth_provider: null,
   retention_mode: 'default',

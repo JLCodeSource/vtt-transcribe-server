@@ -34,7 +34,7 @@ def db(memory_db: OpenDb) -> Iterator[Any]:
     """An in-memory database behind the job store (as in test_queue)."""
 
     async def seed(session: AsyncSession) -> None:
-        session.add(User(username="alice", email="alice@example.com", hashed_password="x"))
+        session.add(User(email="alice@example.com", hashed_password="x"))
         await session.commit()
 
     maker = memory_db(seed)

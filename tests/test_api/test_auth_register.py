@@ -1,4 +1,4 @@
-"""Sign-up: duplicate usernames and emails are indistinguishable, and passwords are bounded."""
+"""Sign-up: the email is the login name, folded to lower case and unique in any case; passwords are bounded."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from vtt_server.app import app
 
-NEW = {"username": "carol", "email": "carol@example.com", "password": "correct-horse-battery"}
+NEW = {"email": "carol@example.com", "password": "correct-horse-battery"}
 
 
 @pytest.fixture
@@ -14,17 +14,25 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
     return TestClient(app)
 
 
-def test_duplicate_username_and_duplicate_email_get_the_same_answer(client: TestClient) -> None:
-    taken_username = client.post("/auth/register", json={**NEW, "username": "alice"})
-    taken_email = client.post("/auth/register", json={**NEW, "email": "alice@example.com"})
-    assert taken_username.status_code == taken_email.status_code == 400
-    assert taken_username.json() == taken_email.json()
-    assert "email" not in taken_email.json()["detail"].lower().replace("or email", "")
+@pytest.mark.parametrize("email", ["alice@example.com", "Alice@Example.COM", "  ALICE@example.com  "])
+def test_an_email_already_registered_in_any_case_is_refused(client: TestClient, email: str) -> None:
+    taken = client.post("/auth/register", json={**NEW, "email": email})
+    assert taken.status_code == 400
+    assert taken.json()["detail"] == "Email is already registered"
 
 
-def test_a_new_account_can_still_sign_up_and_sign_in(client: TestClient) -> None:
-    assert client.post("/auth/register", json=NEW).status_code == 201
-    assert client.post("/auth/token", data={"username": "carol", "password": NEW["password"]}).status_code == 200
+def test_a_new_account_signs_up_with_just_an_email_and_a_password(client: TestClient) -> None:
+    r = client.post("/auth/register", json=NEW)
+    assert r.status_code == 201
+    assert r.json()["email"] == "carol@example.com"
+    assert "username" not in r.json()
+    assert client.post("/auth/token", data={"username": "carol@example.com", "password": NEW["password"]}).status_code == 200
+
+
+def test_the_email_is_stored_folded_to_lower_case(client: TestClient) -> None:
+    r = client.post("/auth/register", json={**NEW, "email": "  Carol.Smith@Example.COM "})
+    assert r.status_code == 201
+    assert r.json()["email"] == "carol.smith@example.com"
 
 
 @pytest.mark.parametrize("password", ["", "short", "1234567"])

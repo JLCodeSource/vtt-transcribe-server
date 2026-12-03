@@ -5,7 +5,7 @@ import os
 import secrets
 from dataclasses import dataclass
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
@@ -18,8 +18,8 @@ from vtt_server.access import RateLimiter
 from vtt_server.auth import (
     get_password_hash,
     get_user_by_email,
-    get_user_by_username,
     issue_token,
+    normalize_email,
 )
 from vtt_server.database import get_db
 from vtt_server.models import User
@@ -194,31 +194,6 @@ def identity_from_microsoft(token: dict[str, object]) -> OAuthIdentity | None:
     return OAuthIdentity(f"{tid}:{oid}", email if isinstance(email, str) else None, email_trusted=False)
 
 
-async def generate_unique_username(
-    db: AsyncSession,
-    base_username: str,
-    provider: str,
-    max_attempts: int = 100,
-) -> str | None:
-    """
-    Generate a unique username with format oauth-{provider}-{base}.
-
-    Returns None if unable to generate unique username after max_attempts.
-    """
-    # Use OAuth-specific prefix to avoid confusion with regular users
-    username = f"oauth-{provider}-{base_username}"
-
-    for _ in range(max_attempts):
-        existing_user = await get_user_by_username(db, username)
-        if not existing_user:
-            return username
-        # Add random suffix for uniqueness
-        username = f"oauth-{provider}-{base_username}-{secrets.token_hex(4)}"
-
-    logger.error("Failed to generate unique username after %s attempts", max_attempts)
-    return None
-
-
 async def _user_by_subject(db: AsyncSession, provider: str, subject: str) -> User | None:
     result = await db.execute(select(User).where(User.oauth_provider == provider, User.oauth_subject == subject))
     return result.scalar_one_or_none()
@@ -253,17 +228,11 @@ async def get_or_create_oauth_user(
         await db.refresh(existing)
         return existing
 
-    # Create new OAuth user
-    local_part = identity.email.split("@", 1)[0]
-    username = await generate_unique_username(db, local_part, provider)
-
-    if not username:
-        logger.error("Could not generate unique username for %s", identity.email)
+    if not identity.email_trusted:
+        logger.warning("Refused a new OAuth account via %s: the provider did not verify the email", provider)
         return None
-
     user = User(
-        username=username,
-        email=identity.email,
+        email=normalize_email(identity.email),
         # Random password for OAuth users (they can ONLY log in via OAuth)
         # Password-based login is intentionally disabled for OAuth users
         hashed_password=get_password_hash(secrets.token_hex(32)),
@@ -285,8 +254,11 @@ ERROR_MESSAGES = {
         "We couldn't retrieve your email address. Please ensure your email is visible in your provider settings and try again."
     ),
     "invalid_provider": ("Invalid authentication provider. Please use one of the supported providers."),
-    "username_unavailable": ("Unable to create your account. Please contact support for assistance."),
     "account_disabled": "This account has been deactivated. Please contact an administrator.",
+    "email_unverified": (
+        "Your sign-in provider did not confirm your email address, so we can't create an account from it. "
+        "Please sign up with your email and a password instead."
+    ),
     "account_mismatch": (
         "This email is already registered with a different login method. Please use your original login method."
     ),
@@ -300,6 +272,15 @@ async def _provider_identity(provider: str, client: object, token: dict[str, obj
     if provider == "microsoft":
         return identity_from_microsoft(token)
     return identity_from_google(token)
+
+
+async def _refusal(db: AsyncSession, identity: OAuthIdentity) -> str:
+    """Why ``get_or_create_oauth_user`` found no account for ``identity``, as an ``ERROR_MESSAGES`` key."""
+    if not identity.email:
+        return "no_email"
+    if not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
+        return "email_unverified"
+    return "account_mismatch"  # the email belongs to an account bound to another sign-in
 
 
 @router.get("/callback/{provider}", dependencies=[Depends(oauth_limiter)])
@@ -328,9 +309,7 @@ async def oauth_callback(
     user = await get_or_create_oauth_user(db, identity, provider)
 
     if not user:
-        # No account for this subject, and the email is missing or belongs to someone else
-        error = "account_mismatch" if identity.email else "no_email"
-        return RedirectResponse(url=f"{FRONTEND_URL}#error={error}")
+        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity)}")
 
     if not user.is_active:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")
@@ -339,4 +318,4 @@ async def oauth_callback(
     access_token = issue_token(user)
 
     # Redirect to frontend with token in URL fragment (more secure than query params)
-    return RedirectResponse(url=f"{FRONTEND_URL}#token={access_token}&username={user.username}")
+    return RedirectResponse(url=f"{FRONTEND_URL}#{urlencode({'token': access_token, 'email': user.email})}")

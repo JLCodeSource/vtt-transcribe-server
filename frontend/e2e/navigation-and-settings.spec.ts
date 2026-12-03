@@ -39,7 +39,7 @@ test.describe('VTT Transcribe - User Menu', () => {
     // Check user menu exists
     const userMenu = page.locator('.user-menu');
     await expect(userMenu).toBeVisible();
-    await expect(page.getByText('testuser')).toBeVisible();
+    await expect(page.getByText('test@example.com')).toBeVisible();
   });
 
   test('should open user menu dropdown', async ({ page }) => {

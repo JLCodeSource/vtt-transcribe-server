@@ -28,7 +28,10 @@ describe('App with Auth Integration', () => {
   it('registers a new user and logs in', async () => {
     fetchMock
       .mockResolvedValueOnce(noProviders)
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ id: 1, username: 'newuser' }) })
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ id: 1, email: 'newuser@example.com' }),
+      })
       .mockResolvedValueOnce({
         ok: true,
         json: async () => ({ access_token: 'new-user-token', token_type: 'bearer' }),
@@ -39,12 +42,10 @@ describe('App with Auth Integration', () => {
     const registerToggle = screen.getByRole('button', { name: /register/i });
     await fireEvent.click(registerToggle);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
     const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /create account/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'newuser' } });
     await fireEvent.input(emailInput, { target: { value: 'newuser@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
@@ -54,6 +55,13 @@ describe('App with Auth Integration', () => {
     });
 
     expect(localStorage.getItem('access_token')).toBe('new-user-token');
+    const [, registerInit] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(JSON.parse(registerInit.body as string)).toEqual({
+      email: 'newuser@example.com',
+      password: 'password123',
+    });
+    const [, tokenInit] = fetchMock.mock.calls[2] as [string, RequestInit];
+    expect(String(tokenInit.body)).toBe('username=newuser%40example.com&password=password123');
   });
 
   it('shows registration error when register call fails', async () => {
@@ -68,12 +76,10 @@ describe('App with Auth Integration', () => {
     const registerToggle = screen.getByRole('button', { name: /register/i });
     await fireEvent.click(registerToggle);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
     const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /create account/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'existinguser' } });
     await fireEvent.input(emailInput, { target: { value: 'existing@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
@@ -103,11 +109,11 @@ describe('App with Auth Integration', () => {
 
     render(App);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /sign in/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'testuser' } });
+    await fireEvent.input(emailInput, { target: { value: 'test@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
 
@@ -121,25 +127,25 @@ describe('App with Auth Integration', () => {
     fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
       ok: false,
       status: 401,
-      json: async () => ({ detail: 'Incorrect username or password' }),
+      json: async () => ({ detail: 'Incorrect email or password' }),
     });
 
     render(App);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /sign in/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'testuser' } });
+    await fireEvent.input(emailInput, { target: { value: 'test@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'wrongpassword' } });
     await fireEvent.click(submitButton);
 
     await waitFor(() => {
-      expect(screen.getByText(/Incorrect username or password/i)).toBeTruthy();
+      expect(screen.getByText(/Incorrect email or password/i)).toBeTruthy();
     });
   });
 
-  it('updates UserMenu with username after login', async () => {
+  it('updates UserMenu with the email after login', async () => {
     // Mock OAuth providers fetch, then login request
     fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
       ok: true,
@@ -148,16 +154,16 @@ describe('App with Auth Integration', () => {
 
     render(App);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /sign in/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'testuser' } });
+    await fireEvent.input(emailInput, { target: { value: 'test@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
 
     await waitFor(() => {
-      expect(screen.getByText('testuser')).toBeTruthy();
+      expect(screen.getByText('test@example.com')).toBeTruthy();
     });
   });
 
@@ -170,11 +176,11 @@ describe('App with Auth Integration', () => {
 
     render(App);
 
-    const usernameInput = screen.getByLabelText(/username/i) as HTMLInputElement;
+    const emailInput = screen.getByLabelText(/email/i) as HTMLInputElement;
     const passwordInput = screen.getByLabelText(/password/i) as HTMLInputElement;
     const submitButton = screen.getByRole('button', { name: /sign in/i });
 
-    await fireEvent.input(usernameInput, { target: { value: 'testuser' } });
+    await fireEvent.input(emailInput, { target: { value: 'test@example.com' } });
     await fireEvent.input(passwordInput, { target: { value: 'password123' } });
     await fireEvent.click(submitButton);
 
@@ -185,7 +191,7 @@ describe('App with Auth Integration', () => {
 
   it('restores session from localStorage on mount', async () => {
     localStorage.setItem('access_token', 'existing-token');
-    localStorage.setItem('username', 'existinguser');
+    localStorage.setItem('email', 'user@example.com');
 
     // When App mounts, Login initially renders (isAuthenticated=false) and fetches OAuth providers
     // Then App's onMount validates token with /auth/me
@@ -194,7 +200,7 @@ describe('App with Auth Integration', () => {
       .mockResolvedValueOnce(noProviders) // Login's OAuth providers fetch
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ username: 'existinguser', email: 'user@example.com' }),
+        json: async () => ({ email: 'user@example.com' }),
       }); // App's /auth/me
 
     render(App);
@@ -203,13 +209,13 @@ describe('App with Auth Integration', () => {
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: /Sign In/i })).toBeFalsy();
       expect(screen.getByText(/Drop your video or audio files here/i)).toBeTruthy();
-      expect(screen.getByText('existinguser')).toBeTruthy();
+      expect(screen.getByText('user@example.com')).toBeTruthy();
     });
   });
 
   it('clears token and shows login on logout', async () => {
     localStorage.setItem('access_token', 'existing-token');
-    localStorage.setItem('username', 'existinguser');
+    localStorage.setItem('email', 'user@example.com');
 
     // Initial: OAuth providers fetch, then /auth/me validates session
     // After logout: OAuth providers fetch again when Login re-renders
@@ -217,7 +223,7 @@ describe('App with Auth Integration', () => {
       .mockResolvedValueOnce(noProviders) // Initial OAuth providers
       .mockResolvedValueOnce({
         ok: true,
-        json: async () => ({ username: 'existinguser', email: 'user@example.com' }),
+        json: async () => ({ email: 'user@example.com' }),
       }) // /auth/me validation
       .mockResolvedValueOnce(noProviders); // OAuth providers after logout
 
@@ -225,7 +231,7 @@ describe('App with Auth Integration', () => {
 
     // Wait for session to restore
     await waitFor(() => {
-      expect(screen.getByText('existinguser')).toBeTruthy();
+      expect(screen.getByText('user@example.com')).toBeTruthy();
     });
 
     // Click user menu to open dropdown
@@ -240,6 +246,32 @@ describe('App with Auth Integration', () => {
       expect(localStorage.getItem('access_token')).toBeNull();
       expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy();
     });
+  });
+});
+
+describe('OAuth sign-in', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  it('signs in from the redirect, which carries the email', async () => {
+    window.history.replaceState({}, '', '/#token=oauth-token&email=carol%40example.com');
+    fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ email: 'carol@example.com' }),
+    });
+    render(App);
+    await waitFor(() => expect(screen.getByText('carol@example.com')).toBeTruthy());
+    expect(localStorage.getItem('email')).toBe('carol@example.com');
+    expect(localStorage.getItem('username')).toBeNull();
+  });
+
+  it('explains an unverified provider email', async () => {
+    window.history.replaceState({}, '', '/#error=email_unverified');
+    fetchMock.mockResolvedValue(noProviders);
+    render(App);
+    expect(await screen.findByText(/did not confirm your email address/i)).toBeTruthy();
   });
 });
 
@@ -262,7 +294,7 @@ describe('Privacy notice links', () => {
 
   it('links the privacy notice from the footer when signed in', async () => {
     localStorage.setItem('access_token', 'tok');
-    localStorage.setItem('username', 'alice');
+    localStorage.setItem('email', 'alice@example.com');
     fetchMock.mockImplementation(async (url: string) => ({
       ok: true,
       json: async () =>

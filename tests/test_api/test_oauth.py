@@ -45,13 +45,12 @@ def mock_user_factory():
     from vtt_server.models import User
 
     def _create_mock_user(
-        username: str = "test-user",
         email: str = "test@example.com",
         oauth_provider: str | None = None,
     ) -> MagicMock:
         """Create a mock User object with customizable properties."""
         mock_user = MagicMock(spec=User)
-        mock_user.username = username
+        mock_user.id = 1
         mock_user.email = email
         mock_user.oauth_provider = oauth_provider
         mock_user.hashed_password = "not-a-real-hash"  # tokens carry a fingerprint of it
@@ -201,7 +200,7 @@ class TestOAuthCallback:
         )
 
         # Create mock user
-        mock_user = mock_user_factory(username="oauth-google-test", oauth_provider="google")
+        mock_user = mock_user_factory(oauth_provider="google")
 
         with (
             patch("vtt_server.routes.oauth.oauth") as mock_oauth,
@@ -220,7 +219,7 @@ class TestOAuthCallback:
             location = response.headers["location"]
             assert "http://localhost:3000" in location
             assert "#token=" in location  # Should use fragment
-            assert "&username=" in location
+            assert "&email=test%40example.com" in location
 
     def test_callback_google_no_email(self, client, mock_oauth_client):
         """Should redirect with error when Google doesn't provide email."""
@@ -253,7 +252,7 @@ class TestOAuthCallback:
         mock_oauth_client.get = AsyncMock(return_value=user_response)
 
         # Create mock user
-        mock_user = mock_user_factory(username="oauth-github-test", oauth_provider="github")
+        mock_user = mock_user_factory(oauth_provider="github")
 
         with (
             patch("vtt_server.routes.oauth.oauth") as mock_oauth,
@@ -290,7 +289,7 @@ class TestOAuthCallback:
         mock_oauth_client.get = AsyncMock(side_effect=[user_response, emails_response])
 
         # Create mock user
-        mock_user = mock_user_factory(username="oauth-github-test", oauth_provider="github")
+        mock_user = mock_user_factory(oauth_provider="github")
 
         with (
             patch("vtt_server.routes.oauth.oauth") as mock_oauth,
@@ -336,7 +335,6 @@ class TestOAuthCallback:
 
         # Mock existing OAuth user
         existing_user = mock_user_factory(
-            username="oauth-google-existing",
             email="existing@example.com",
             oauth_provider="google",
         )
@@ -378,37 +376,6 @@ class TestOAuthCallback:
             response = client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307
             assert "error=account_mismatch" in response.headers["location"]
-
-    def test_callback_username_generation_with_collision(self, client, mock_oauth_client, mock_user_factory):
-        """Should generate unique username when collision occurs."""
-        mock_oauth_client.authorize_access_token = AsyncMock(
-            return_value={
-                "userinfo": {"sub": "g-1", "email": "test@example.com", "email_verified": True},
-            }
-        )
-
-        # Create mock user
-        mock_user = mock_user_factory(
-            username="oauth-google-test-abc123",
-            oauth_provider="google",
-        )
-
-        with (
-            patch("vtt_server.routes.oauth.oauth") as mock_oauth,
-            patch("vtt_server.routes.oauth.get_or_create_oauth_user") as mock_get_or_create,
-            patch(
-                "vtt_server.auth.SECRET_KEY",
-                TEST_SECRET_KEY,
-            ),
-            patch.dict("os.environ", {"FRONTEND_URL": "http://localhost:3000"}, clear=False),
-        ):
-            mock_oauth.create_client.return_value = mock_oauth_client
-            mock_get_or_create.return_value = mock_user
-
-            response = client.get("/oauth/callback/google", follow_redirects=False)
-            assert response.status_code == 307
-            assert "#token=" in response.headers["location"]
-            assert "#token=" in response.headers["location"]
 
 
 class TestOAuthHelpers:

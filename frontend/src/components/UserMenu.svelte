@@ -1,12 +1,12 @@
 <script lang="ts">
   interface Props {
     isLoggedIn?: boolean;
-    username?: string;
+    email?: string;
     onlogout?: () => void;
     onsettings?: () => void;
   }
 
-  let { isLoggedIn = false, username = 'Guest', onlogout, onsettings }: Props = $props();
+  let { isLoggedIn = false, email = 'Guest', onlogout, onsettings }: Props = $props();
 
   let menuOpen = $state(false);
 
@@ -42,9 +42,9 @@
 <div class="user-menu">
   <button class="user-button" onclick={toggleMenu} aria-label="User menu">
     <span class="user-avatar">
-      {isLoggedIn && username.trim() ? username[0].toUpperCase() : '👤'}
+      {isLoggedIn && email.trim() ? email[0].toUpperCase() : '👤'}
     </span>
-    <span class="user-name">{username}</span>
+    <span class="user-name">{email}</span>
     <span class="chevron" class:open={menuOpen}>▼</span>
   </button>
 

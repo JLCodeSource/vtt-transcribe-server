@@ -15,8 +15,8 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
     return TestClient(app)
 
 
-def login(client: TestClient, username: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+def login(client: TestClient, name: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
     assert r.status_code == 200, r.text
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
@@ -69,7 +69,7 @@ def test_websocket_requires_login(client: TestClient) -> None:
 
 def test_user_who_must_change_password_is_blocked(client: TestClient) -> None:
     temporary = client.post("/admin/users/3/reset-password", headers=login(client, "admin")).json()["temporary_password"]
-    token = client.post("/auth/token", data={"username": "bob", "password": temporary}).json()["access_token"]
+    token = client.post("/auth/token", data={"username": "bob@example.com", "password": temporary}).json()["access_token"]
     assert client.get("/api/engines", headers={"Authorization": f"Bearer {token}"}).status_code == 403
 
 
@@ -180,14 +180,18 @@ def test_login_is_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPat
 
     login_limiter.hits.clear()
     monkeypatch.setenv("VTT_LOGIN_RATE_LIMIT", "3")
-    codes = [client.post("/auth/token", data={"username": "alice", "password": "wrong"}).status_code for _ in range(5)]
+    codes = [
+        client.post("/auth/token", data={"username": "alice@example.com", "password": "wrong"}).status_code for _ in range(5)
+    ]
     assert codes == [401, 401, 401, 429, 429]
-    assert int(client.post("/auth/token", data={"username": "alice", "password": "wrong"}).headers["retry-after"]) > 0
+    assert (
+        int(client.post("/auth/token", data={"username": "alice@example.com", "password": "wrong"}).headers["retry-after"]) > 0
+    )
     login_limiter.hits.clear()
 
 
 def test_registration_can_be_closed(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    body = {"username": "carol", "email": "carol@example.com", "password": PASSWORD}
+    body = {"email": "carol@example.com", "password": PASSWORD}
     monkeypatch.setenv("VTT_ALLOW_REGISTRATION", "false")
     r = client.post("/auth/register", json=body)
     assert r.status_code == 403

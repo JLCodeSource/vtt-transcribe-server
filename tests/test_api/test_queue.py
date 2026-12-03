@@ -46,8 +46,8 @@ def clean_jobs() -> Iterator[dict[str, dict[str, Any]]]:
 def db(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]:
     async def seed(session: AsyncSession) -> None:
         hashed = get_password_hash(PASSWORD)
-        session.add(User(username="alice", email="alice@example.com", hashed_password=hashed))
-        session.add(User(username="bob", email="bob@example.com", hashed_password=hashed))
+        session.add(User(email="alice@example.com", hashed_password=hashed))
+        session.add(User(email="bob@example.com", hashed_password=hashed))
         await session.commit()
 
     maker = memory_db(seed)
@@ -342,8 +342,8 @@ def client(
     app.dependency_overrides.clear()
 
 
-def login(client: TestClient, username: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": username, "password": PASSWORD})
+def login(client: TestClient, name: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
@@ -393,7 +393,9 @@ def test_cancel_and_retention_endpoints(client: TestClient) -> None:
 def test_user_default_retention_applies_and_item_overrides(client: TestClient, db: Any) -> None:
     async def set_default() -> None:
         async with db() as session:
-            alice = (await session.execute(__import__("sqlalchemy").select(User).where(User.username == "alice"))).scalar_one()
+            alice = (
+                await session.execute(__import__("sqlalchemy").select(User).where(User.email == "alice@example.com"))
+            ).scalar_one()
             alice.retention_mode = "delete"
             await session.commit()
 
@@ -484,7 +486,7 @@ def test_email_is_skipped_without_smtp_and_never_fails(monkeypatch: pytest.Monke
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert mailer.email_configured() is False
     assert mailer.send_email_sync("a@example.com", "Hi", "text", "<p>html</p>") is False
-    mailer.notify_welcome("a@example.com", "alice")  # no error, nothing sent
+    mailer.notify_welcome("a@example.com")  # no error, nothing sent
     mailer.notify_job_finished({"job_id": "j", "user_id": 1})
 
 
@@ -510,11 +512,12 @@ def test_send_failures_are_logged_not_raised(smtp: type[FakeSMTP], monkeypatch: 
 
 def test_job_message_links_to_the_job_and_escapes_html(smtp: type[FakeSMTP]) -> None:
     job = {"job_id": "abc", "filename": "<script>.mp3", "status": "completed", "expires_at": "2026-06-08T12:00:00+00:00"}
-    subject, text, body = mailer.job_message("al<ice>", job)
+    subject, text, body = mailer.job_message(job)
     assert "https://vtt.example.com/?job=abc" in text and "https://vtt.example.com/?job=abc" in body
-    assert "<script>" not in body and "al<ice>" not in body
+    assert "<script>" not in body
+    assert text.startswith("Hello,\n")  # no login name to greet by
     assert "2026-06-08" in text
-    failed = mailer.job_message("alice", {"job_id": "x", "filename": "f.mp3", "status": "failed", "error": "boom"})
+    failed = mailer.job_message({"job_id": "x", "filename": "f.mp3", "status": "failed", "error": "boom"})
     assert "failed" in failed[0].lower()
     assert "boom" in failed[1]
 

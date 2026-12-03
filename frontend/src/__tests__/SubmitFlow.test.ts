@@ -26,7 +26,7 @@ describe('submitting a file', () => {
   beforeEach(() => {
     requests.length = 0;
     localStorage.setItem('access_token', 'tok');
-    localStorage.setItem('username', 'alice');
+    localStorage.setItem('email', 'a@example.com');
     vi.stubGlobal(
       'fetch',
       vi.fn(async (url: string, init?: RequestInit) => {
@@ -42,7 +42,6 @@ describe('submitting a file', () => {
         if (url === '/auth/me')
           return ok({
             id: 1,
-            username: 'alice',
             email: 'a@example.com',
             is_active: true,
             is_superuser: false,

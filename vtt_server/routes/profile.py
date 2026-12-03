@@ -76,7 +76,6 @@ async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
     key = await _openai_key(db, user)
     effective = retention.resolve(None, None, user.retention_mode, user.retention_days)
     return {
-        "username": user.username,
         "email": user.email,
         "oauth_provider": user.oauth_provider,
         "retention_mode": user.retention_mode or "default",
