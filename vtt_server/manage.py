@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from vtt_server.auth import get_user_by_email
 from vtt_server.database import AsyncSessionLocal, init_db
-from vtt_server.models import APPROVAL_APPROVED, User
+from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -22,6 +22,7 @@ async def _run(args: argparse.Namespace) -> int:
         if args.command == "list":
             for user in (await db.execute(select(User).order_by(User.id))).scalars():
                 flags = ("admin " if user.is_superuser else "") + ("" if user.is_active else "inactive ")
+                flags += "pending " if user.approval == APPROVAL_PENDING else ""
                 print(f"{user.id}\t{user.email}\t{flags.strip()}")
             return 0
         user = await get_user_by_email(db, args.email)
