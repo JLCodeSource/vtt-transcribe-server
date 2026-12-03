@@ -46,6 +46,7 @@ class Box:
             "PATH": f"{self.root / 'bin'}{os.pathsep}{os.environ['PATH']}",
             "HARDEN_ETC": str(self.etc),
             "HARDEN_SWAPFILE": str(self.swapfile),
+            "HARDEN_SBIN": str(self.root / "sbin"),
             "FAKE_LOG": str(self.root / "calls.log"),
             "FAKE_SWAPON": str(self.root / "swapon.out"),
             "FAKE_SSHD_STATUS": "0" if sshd_ok else "1",
@@ -59,11 +60,14 @@ def box(tmp_path: Path) -> Box:
     bindir.mkdir()
     (tmp_path / "etc").mkdir()
     recorder = "#!/bin/sh\n" + RECORD_CALL
-    for name in ("ufw", "apt-get", "systemctl", "mkswap"):
+    for name in ("ufw", "apt-get", "systemctl", "mkswap", "iptables"):
         (bindir / name).write_text(recorder)
     (bindir / "fallocate").write_text(recorder + 'for last; do :; done; : > "$last"\n')
     (bindir / "swapon").write_text(recorder + 'case "$1" in --show*) cat "$FAKE_SWAPON" ;; esac\n')
     (bindir / "sshd").write_text(recorder + 'exit "$FAKE_SSHD_STATUS"\n')
+    # mount-data-volume.sh sees no disk at all here (it then skips): no real disk is ever looked at
+    (bindir / "lsblk").write_text("#!/bin/sh\n")
+    (bindir / "blkid").write_text("#!/bin/sh\nexit 2\n")
     for tool in bindir.iterdir():
         tool.chmod(0o755)
     return Box(tmp_path)
@@ -155,3 +159,22 @@ def test_it_refreshes_the_package_lists_before_installing(box: Box) -> None:
 
     install = next(i for i, call in enumerate(box.calls) if call.startswith("apt-get install"))
     assert box.calls.index("apt-get update -q") < install
+
+
+def test_it_installs_and_applies_the_imds_guard_and_keeps_it_across_reboots(box: Box) -> None:
+    """Containers can reach the instance role (hop limit 2): only production's server may, from the first boot on."""
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert (box.root / "sbin/vtt-imds-guard").read_text() == (AWS_TEST_DIR / "imds-guard.sh").read_text()
+    unit = box.etc / "systemd/system/vtt-imds-guard.service"
+    assert unit.read_text() == (AWS_TEST_DIR / "vtt-imds-guard.service").read_text()
+    assert "systemctl enable vtt-imds-guard.service" in box.calls
+    assert any(call.startswith("iptables -I DOCKER-USER") for call in box.calls)  # applied now, not only at boot
+
+
+def test_it_mounts_the_postgresql_volume_when_it_is_attached(box: Box) -> None:
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "mount-data-volume.sh: data volume not attached yet" in result.stdout  # the stub box has no disk

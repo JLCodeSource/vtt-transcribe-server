@@ -16,6 +16,9 @@ HARDENING_FILES = (
     "docker-daemon.json",
     "20auto-upgrades",
     "fail2ban-sshd.local",
+    "mount-data-volume.sh",
+    "imds-guard.sh",
+    "vtt-imds-guard.service",
 )
 
 # 82 bytes: HS512 wants a key of at least 64 bytes (RFC 7518 section 3.2), or PyJWT warns
