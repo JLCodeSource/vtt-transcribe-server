@@ -15,6 +15,8 @@ from vtt_server.models import APIKey, User
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
+VALID_SERVICES = ("openai", "huggingface")
+
 # Encryption key for API keys (must be set via environment variable)
 encryption_key_str = os.getenv("ENCRYPTION_KEY")
 if encryption_key_str is None:
@@ -75,12 +77,10 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
 ) -> APIKey:
     """Store an encrypted API key for external services."""
-    # Validate service type
-    valid_services = ["openai", "huggingface"]
-    if key_data.service not in valid_services:
+    if key_data.service not in VALID_SERVICES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid service. Must be one of: {', '.join(valid_services)}",
+            detail=f"Invalid service. Must be one of: {', '.join(VALID_SERVICES)}",
         )
 
     # Encrypt the API key
