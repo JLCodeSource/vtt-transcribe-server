@@ -19,9 +19,9 @@ from vtt_server.auth import (
     get_password_hash,
     get_user_by_email,
     issue_token,
-    normalize_email,
 )
 from vtt_server.database import get_db
+from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_PENDING, User
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
