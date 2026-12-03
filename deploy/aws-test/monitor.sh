@@ -21,6 +21,7 @@ UPDATE_UNIT="vtt-edge-update.service"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
 NO_GOOD_BACKUP_HOURS=9999
+FIRE_PERCENT=100 # what --fire publishes for a disk alarm: a full filesystem
 
 aws_cli() {
   if [ -n "${VTT_AWS:-}" ]; then
@@ -74,8 +75,8 @@ case "${1:-}" in
     ;;
   --fire)
     case "${2:-}" in
-      disk) publish "DiskUsedPercent=100" ;;
-      data) publish "DataVolumeUsedPercent=100" ;; # published even before the volume is mounted
+      disk) publish "DiskUsedPercent=$FIRE_PERCENT" ;;
+      data) publish "DataVolumeUsedPercent=$FIRE_PERCENT" ;; # published even before the volume is mounted
       backup) publish "BackupAgeHours=$NO_GOOD_BACKUP_HOURS" ;;
       update) publish "UpdateFailed=1" ;;
       *) usage ;;
