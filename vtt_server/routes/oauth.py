@@ -23,6 +23,7 @@ from vtt_server.auth import (
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.registration_blocks import is_blocked
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
 oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # per client address, shared by login and callback
@@ -215,6 +216,9 @@ async def get_or_create_oauth_user(
     user = await _user_by_subject(db, provider, identity.subject)
     if user:
         return user
+    if await is_blocked(db, identity.email, provider, identity.subject):
+        logger.warning("Refused OAuth sign-up via %s: an administrator blocked this identity", provider)
+        return None
 
     if not identity.email:
         return None
@@ -262,6 +266,7 @@ ERROR_MESSAGES = {
         "Your sign-in provider did not confirm your email address, so we can't create an account from it. "
         "Please sign up with your email and a password instead."
     ),
+    "registration_blocked": "This account cannot register here.",
     "account_mismatch": (
         "This email is already registered with a different login method. Please use your original login method."
     ),
@@ -277,8 +282,10 @@ async def _provider_identity(provider: str, client: object, token: dict[str, obj
     return identity_from_google(token)
 
 
-async def _refusal(db: AsyncSession, identity: OAuthIdentity) -> str:
+async def _refusal(db: AsyncSession, identity: OAuthIdentity, provider: str) -> str:
     """Why ``get_or_create_oauth_user`` found no account for ``identity``, as an ``ERROR_MESSAGES`` key."""
+    if await is_blocked(db, identity.email, provider, identity.subject):
+        return "registration_blocked"
     if not identity.email:
         return "no_email"
     if not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
@@ -312,7 +319,7 @@ async def oauth_callback(
     user = await get_or_create_oauth_user(db, identity, provider)
 
     if not user:
-        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity)}")
+        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity, provider)}")
 
     if not user.is_active:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")

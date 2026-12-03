@@ -160,6 +160,13 @@ def approved_message() -> tuple[str, str, str]:
     return "Your VTT Transcribe account is ready", text, body
 
 
+def declined_message() -> tuple[str, str, str]:
+    """(subject, plain text, html): the short notice that a registration request was turned down."""
+    text = "Hello,\n\nAn administrator has declined your request for a VTT Transcribe account."
+    body = "<p>Hello,</p><p>An administrator has declined your request for a VTT Transcribe account.</p>"
+    return "Your VTT Transcribe account request", text, body
+
+
 def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
     name = job.get("filename") or "your file"
     link = _link(f"?job={job['job_id']}") if job.get("job_id") else ""
@@ -192,6 +199,11 @@ def notify_welcome(email: str) -> None:
 async def send_approved(email: str) -> bool:
     """Tell ``email`` their account was approved (skipped when SMTP is not configured)."""
     return await send_email(email, *approved_message())
+
+
+async def send_declined(email: str) -> bool:
+    """Tell ``email`` their registration request was declined (skipped when SMTP is not configured)."""
+    return await send_email(email, *declined_message())
 
 
 def notify_job_finished(job: dict[str, Any]) -> None:

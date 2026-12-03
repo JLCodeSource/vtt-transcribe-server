@@ -8,7 +8,7 @@ from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer
+from vtt_server import mailer, registration_blocks
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
@@ -144,6 +144,35 @@ async def approve_request(
     await db.commit()
     background.add_task(mailer.send_approved, user.email)
     return _view(user, await _job_count(db, user.id))
+
+
+@router.post("/requests/{user_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
+async def reject_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> None:
+    """Delete a pending account and send its owner a short notice. They may ask again."""
+    user = await _pending_user(db, user_id)
+    await db.delete(user)
+    await db.commit()
+    background.add_task(mailer.send_declined, user.email)
+
+
+@router.post("/requests/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+async def block_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> None:
+    """Reject a pending account and refuse its email and OAuth identity from now on."""
+    user = await _pending_user(db, user_id)
+    registration_blocks.block(db, user)
+    await db.delete(user)
+    await db.commit()
+    background.add_task(mailer.send_declined, user.email)
 
 
 @router.get("/users", response_model=UserList)

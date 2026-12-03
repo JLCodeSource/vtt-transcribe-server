@@ -115,3 +115,18 @@ class TranscriptionJob(Base):
 
     def __repr__(self) -> str:
         return f"<TranscriptionJob(id={self.id}, job_id={self.job_id}, status={self.status})>"
+
+
+class BlockedRegistration(Base):
+    """An email and/or OAuth identity an administrator blocked: sign-ups with either are refused."""
+
+    __tablename__ = "blocked_registrations"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)  # folded, as sign-in compares
+    oauth_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    oauth_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<BlockedRegistration(id={self.id}, email={self.email}, oauth_provider={self.oauth_provider})>"

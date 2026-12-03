@@ -21,6 +21,7 @@ from vtt_server.auth import (
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.registration_blocks import BLOCKED_DETAIL, is_blocked
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -88,6 +89,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     email = normalize_email(user_data.email)
     if await get_user_by_email(db, email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered")
+    if await is_blocked(db, email):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BLOCKED_DETAIL)
 
     hashed_password = get_password_hash(user_data.password)
     new_user = User(
