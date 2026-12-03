@@ -6,6 +6,7 @@ are the API's own: a refused request comes back to the client as the API's refus
 or OpenAI key as an argument.
 """
 
+import base64
 import os
 import re
 from typing import Any, Literal
@@ -127,13 +128,43 @@ async def diarize_job(job_id: str, num_speakers: int | None = None) -> dict[str,
     return await _json("POST", _job_path(job_id, "/rediarize"), json={"num_speakers": num_speakers})
 
 
-# Stub for the next test (replaced in the feat commit).
+def _recording(url: str | None, content_base64: str | None, filename: str | None) -> tuple[str, bytes]:
+    """The (filename, bytes) to upload, from exactly one of ``url`` or ``content_base64``."""
+    if bool(url) == (content_base64 is not None):
+        msg = "Give either url or content_base64 (with filename), not both and not neither."
+        raise ToolError(msg)
+    if content_base64 is None:
+        msg = "Fetching from a url is not available yet."
+        raise ToolError(msg)
+    if not filename:
+        msg = "Give a filename (with its extension, for example talk.mp3) along with content_base64."
+        raise ToolError(msg)
+    try:
+        return filename, base64.b64decode(content_base64, validate=True)
+    except ValueError as exc:
+        msg = "content_base64 is not valid base64."
+        raise ToolError(msg) from exc
+
+
 @mcp.tool
 async def submit_recording(
-    url: str | None = None,  # noqa: ARG001
-    content_base64: str | None = None,  # noqa: ARG001
-    filename: str | None = None,  # noqa: ARG001
-    diarize: bool = False,  # noqa: ARG001, FBT001, FBT002
-    num_speakers: int | None = None,  # noqa: ARG001
+    url: str | None = None,
+    content_base64: str | None = None,
+    filename: str | None = None,
+    diarize: bool = False,  # noqa: FBT001, FBT002
+    num_speakers: int | None = None,
+    translate_to: str | None = None,
+    engine: Literal["openai", "local"] = "openai",
 ) -> dict[str, Any]:
-    return {}
+    """Queue a recording for transcription: give a ``url`` or the file itself as ``content_base64`` plus ``filename``.
+
+    Jobs run one at a time; follow one with job_status. Uses the OpenAI key saved in the user's vtt profile (or the
+    server's local engine). ``diarize`` labels speakers, ``translate_to`` names a language to translate into.
+    """
+    name, content = _recording(url, content_base64, filename)
+    form = {"diarize": str(diarize).lower(), "engine": engine}
+    if num_speakers is not None:
+        form["num_speakers"] = str(num_speakers)
+    if translate_to:
+        form["translate_to"] = translate_to
+    return await _json("POST", "/api/transcribe", data=form, files={"file": (name, content)})
