@@ -128,6 +128,9 @@ locals {
     "docker-daemon.json",
     "20auto-upgrades",
     "fail2ban-sshd.local",
+    "mount-data-volume.sh",
+    "imds-guard.sh",
+    "vtt-imds-guard.service",
   ]
 }
 
@@ -165,7 +168,7 @@ resource "aws_instance" "vtt" {
     %{for name in local.harden_files~}
     echo '${base64encode(file("${path.module}/../${name}"))}' | base64 -d > /opt/vtt-harden/${name}
     %{endfor~}
-    chmod +x /opt/vtt-harden/harden-host.sh
+    chmod +x /opt/vtt-harden/harden-host.sh /opt/vtt-harden/mount-data-volume.sh /opt/vtt-harden/imds-guard.sh
     cd /opt/vtt-harden && ./harden-host.sh
   EOT
 
