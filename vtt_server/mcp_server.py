@@ -6,6 +6,7 @@ are the API's own: a refused request comes back to the client as the API's refus
 or OpenAI key as an argument.
 """
 
+import argparse
 import asyncio
 import base64
 import ipaddress
@@ -20,8 +21,11 @@ from urllib.parse import unquote, urljoin
 import httpx
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
+from fastmcp.server.dependencies import get_http_request
 
 DEFAULT_API_URL = "http://127.0.0.1:8000"
+DEFAULT_HTTP_PORT = 8765
+HTTP_PATH = "/mcp"
 REQUEST_TIMEOUT_SECONDS = 600.0  # translation and re-diarization run inside the request
 
 mcp = FastMCP("vtt", instructions="Transcribe recordings and read the results on a vtt server, as the signed-in user.")
@@ -46,7 +50,23 @@ def fetch_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(timeout=60.0, follow_redirects=False)
 
 
+def _http_authorization() -> str | None:
+    """The Authorization header of the HTTP request being served, or None when not serving over HTTP (stdio)."""
+    try:
+        return get_http_request().headers.get("authorization", "")
+    except RuntimeError:
+        return None
+
+
 def _token() -> str:
+    """The token to act with. Over HTTP, the caller's own bearer token and nothing else: the server's environment token
+    must never sign in a caller who sent none. Over stdio, the user's own ``VTT_API_TOKEN``."""
+    if (authorization := _http_authorization()) is not None:
+        scheme, _, value = authorization.partition(" ")
+        if scheme.lower() != "bearer" or not value.strip():
+            msg = "Send your vtt personal API token as 'Authorization: Bearer <token>'."
+            raise ToolError(msg)
+        return value.strip()
     token = os.getenv("VTT_API_TOKEN", "").strip()
     if not token:
         msg = "No API token: set VTT_API_TOKEN to a personal token made in the vtt web app (Profile) or with POST /api/tokens."
@@ -274,9 +294,20 @@ async def submit_recording(
             content.close()
 
 
-def _http_authorization() -> str | None:
-    return None
+def main(argv: list[str] | None = None) -> None:
+    """``vtt-mcp``: serve over stdio (an MCP client starts it) or, with ``--transport http``, over streamable HTTP."""
+    parser = argparse.ArgumentParser(prog="vtt-mcp", description="MCP server for a vtt-transcribe server.")
+    parser.add_argument("--transport", choices=["stdio", "http"], default="stdio")
+    parser.add_argument(
+        "--host", default="127.0.0.1", help="http only (default: loopback; put TLS in front before exposing it)"
+    )
+    parser.add_argument("--port", type=int, default=DEFAULT_HTTP_PORT, help="http only")
+    args = parser.parse_args(argv)
+    if args.transport == "http":
+        mcp.run(transport="http", host=args.host, port=args.port, path=HTTP_PATH)
+    else:
+        mcp.run(transport="stdio")
 
 
-def main(argv: list[str] | None = None) -> None:  # noqa: ARG001  stub: the next feat commit parses the arguments
-    return None
+if __name__ == "__main__":
+    main()

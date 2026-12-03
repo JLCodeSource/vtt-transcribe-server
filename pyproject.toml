@@ -53,6 +53,7 @@ local = ["vtt-transcribe[local]>=0.6.2"]
 
 [project.scripts]
 vtt-server = "vtt_server.cli:main"
+vtt-mcp = "vtt_server.mcp_server:main"
 
 [dependency-groups]
 dev = [
