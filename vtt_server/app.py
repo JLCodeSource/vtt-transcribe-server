@@ -14,7 +14,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from vtt_server import jobqueue, retention
 from vtt_server._version import __version__
 from vtt_server.database import EmailCaseConflictError, init_db
-from vtt_server.routes import admin, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
+from vtt_server.routes import admin, admin_tiers, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
 from vtt_server.upload_limit import BodySizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
@@ -113,6 +113,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(admin_tiers.router)
 
 # OAuth routes (optional - only if dependencies installed)
 if OAUTH_AVAILABLE and oauth is not None:
