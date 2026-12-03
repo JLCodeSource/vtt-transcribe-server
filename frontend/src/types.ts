@@ -181,6 +181,14 @@ export interface AdminUser extends Me {
   oauth_provider: string | null;
   created_at: string;
   job_count: number;
+  tier: string;
+  storage_used_bytes: number;
+  /** bytes the tier allows; null = no limit */
+  storage_cap_bytes: number | null;
+  /** the policy new jobs get, with the override and the tier applied */
+  retention: RetentionPolicy;
+  /** set by an administrator; beats the user's own choices and the tier */
+  retention_override: RetentionPolicy | null;
 }
 
 export interface AdminUserList {

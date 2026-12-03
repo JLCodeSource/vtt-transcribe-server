@@ -195,6 +195,15 @@ export const adminResetPassword = (token: string, id: number) =>
     `${adminUser(id)}/reset-password`,
     authed(token, { method: 'POST' })
   );
+export const adminSetTier = (token: string, id: number, tier: string) =>
+  request<AdminUser>(`${adminUser(id)}/tier`, authed(token, json('PUT', { tier })));
+/** mode: keep | delete | hold, or "default" to clear the override */
+export const adminSetRetention = (
+  token: string,
+  id: number,
+  mode: string,
+  days: number | null = null
+) => request<AdminUser>(`${adminUser(id)}/retention`, authed(token, json('PUT', { mode, days })));
 export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
 

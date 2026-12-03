@@ -13,3 +13,13 @@ export const retentionLabel = (policy: RetentionPolicy): string =>
     : policy.mode === 'keep'
       ? 'until you delete them'
       : 'after you download them';
+
+/** What an administrator typed for a retention override: "keep", "delete", "hold 7" or "default"; null if unreadable. */
+export const parseRetentionAnswer = (
+  answer: string
+): { mode: string; days: number | null } | null => {
+  const match = /^\s*(keep|delete|default|hold\s+(\d+))\s*$/i.exec(answer);
+  if (!match) return null;
+  const mode = match[1].toLowerCase().split(/\s/)[0];
+  return { mode, days: match[2] ? Number(match[2]) : null };
+};
