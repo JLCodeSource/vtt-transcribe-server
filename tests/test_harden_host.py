@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, RECORD_CALL
 
 SCRIPT = AWS_TEST_DIR / "harden-host.sh"
 
@@ -58,7 +58,7 @@ def box(tmp_path: Path) -> Box:
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (tmp_path / "etc").mkdir()
-    recorder = '#!/bin/sh\necho "$(basename "$0") $*" >> "$FAKE_LOG"\n'
+    recorder = "#!/bin/sh\n" + RECORD_CALL
     for name in ("ufw", "apt-get", "systemctl", "mkswap"):
         (bindir / name).write_text(recorder)
     (bindir / "fallocate").write_text(recorder + 'for last; do :; done; : > "$last"\n')

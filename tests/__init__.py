@@ -22,6 +22,10 @@ HARDENING_FILES = (
 TEST_SECRET_KEY = "test-secret-key-for-jwt-signing-only-padded-to-at-least-sixty-four-bytes-for-hs512"
 
 
+# The body line of a stub binary that records how it was called ("<name> <args>") in $FAKE_LOG, for host-script tests.
+RECORD_CALL = 'echo "$(basename "$0") $*" >> "$FAKE_LOG"\n'
+
+
 def write_executable(path: Path, text: str) -> None:
     """Write a script (or a stub binary) and make it executable: the pattern every shell-script test fixture repeats."""
     path.write_text(text)

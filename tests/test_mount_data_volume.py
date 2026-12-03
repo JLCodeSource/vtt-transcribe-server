@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR, write_executable
+from tests import AWS_TEST_DIR, RECORD_CALL, write_executable
 
 SCRIPT = AWS_TEST_DIR / "mount-data-volume.sh"
 ROOT_DISK = 'NAME="nvme0n1" TYPE="disk" FSTYPE="" PKNAME=""\nNAME="nvme0n1p1" TYPE="part" FSTYPE="ext4" PKNAME="nvme0n1"\n'
@@ -55,15 +55,14 @@ def box(tmp_path: Path) -> Box:
     bindir = tmp_path / "bin"
     bindir.mkdir()
     (tmp_path / "etc").mkdir()
-    log = 'echo "$(basename "$0") $*" >> "$FAKE_LOG"\n'
     write_executable(bindir / "lsblk", '#!/bin/sh\ncat "$FAKE_DIR/lsblk.out"\n')
     # blkid -L <label>: found once formatted (or when the test says so); blkid -p <dev>: a blank disk has no signature
     write_executable(
         bindir / "blkid",
         '#!/bin/sh\ncase "$1" in\n  -L) [ -n "$FAKE_LABELLED" ] || [ -f "$FAKE_DIR/formatted" ] ;;\n  -p) exit 2 ;;\nesac\n',
     )
-    write_executable(bindir / "mkfs.ext4", f'#!/bin/sh\n{log}: > "$FAKE_DIR/formatted"\n')
-    write_executable(bindir / "mount", f'#!/bin/sh\n{log}[ -n "$FAKE_MOUNTS" ] && : > "$FAKE_DIR/mounted"\n')
+    write_executable(bindir / "mkfs.ext4", f'#!/bin/sh\n{RECORD_CALL}: > "$FAKE_DIR/formatted"\n')
+    write_executable(bindir / "mount", f'#!/bin/sh\n{RECORD_CALL}[ -n "$FAKE_MOUNTS" ] && : > "$FAKE_DIR/mounted"\n')
     write_executable(bindir / "mountpoint", '#!/bin/sh\n[ -f "$FAKE_DIR/mounted" ]\n')
     return Box(tmp_path)
 
