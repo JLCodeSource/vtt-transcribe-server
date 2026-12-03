@@ -11,7 +11,7 @@ your vtt profile.
 
 ## 1. Make a personal API token
 
-A personal API token acts as you, so treat it like a password. It is shown once, stored only as a hash on the server,
+A personal API token acts as you, so treat it like a password. It goes only in the `Authorization: Bearer` header, never in a URL or query string (the server refuses it there, because URLs are logged). It is shown once, stored only as a hash on the server,
 and can be revoked at any time. Anyone can make one for their own account once they are approved; a token cannot make
 other tokens, and it stops working when the account is deleted or no longer approved.
 

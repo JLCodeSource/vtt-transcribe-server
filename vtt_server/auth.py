@@ -228,7 +228,16 @@ async def get_current_active_user_header_or_query(
     access_token: str | None = Query(None, description="Bearer token for <audio src> and WebSocket URLs"),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Like get_current_active_user, but the token may also arrive as ``?access_token=`` (media elements, WebSockets)."""
+    """Like get_current_active_user, but a session token may also arrive as ``?access_token=`` (media elements, WebSockets).
+
+    Personal API tokens are long-lived and URLs are logged, so they are accepted in the Authorization header only.
+    """
+    if not token and access_token and access_token.startswith(TOKEN_PREFIX):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Could not validate credentials",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
     return _require_usable(await user_from_token(token or access_token, db))
 
 
