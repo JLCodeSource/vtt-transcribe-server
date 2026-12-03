@@ -19,7 +19,8 @@ Everything is in `deploy/aws-test/`:
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
 | `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
-| `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, then run `update-prod.sh`. One run at a time: it holds a lock (`.update.lock`), so the timer, `deploy.sh` and a hand-run update wait for each other (up to 10 minutes, then fail). |
+| `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, run `update-prod.sh`, then `prune-images.sh`. One run at a time: it holds a lock (`.update.lock`), so the timer, `deploy.sh` and a hand-run update wait for each other (up to 10 minutes, then fail). |
+| `prune-images.sh` | Run last by `update.sh`, inside its lock: removes every Docker image nothing uses, keeping the pins and the previous production release (see "Image clean-up"). |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
@@ -172,6 +173,28 @@ then pulls that exact image (which never changes) and stays put.
 
 To go back to following `edge`, delete those lines and run `./update.sh`. Data lives in named volumes
 (`vtt-edge_data`, `_models`, `_jobs`, `_uploads`) and survives all of this.
+
+## Image clean-up
+
+Every poller run ends with `prune-images.sh`, so old edge builds and old releases don't fill the box's disk (on
+2026-12-02 about 2 GB of them had to be removed by hand; `docker image prune` only removes dangling images, never old
+tagged ones). It runs inside `update.sh`'s lock, after edge and production are updated, so it never removes anything
+while an update is pulling. It keeps:
+
+- **every image a container uses**, running or stopped: edge's server (an `edge-local` tag or a `SERVER_IMAGE` digest
+  pin), production's server and database, Mailpit and Caddy;
+- **the pins** the compose files (`image:` lines) and scripts (`*IMAGE=` assignments) name: `amazon/aws-cli` and
+  `alpine` for the backup and monitor timers, Mailpit, Caddy and `postgres`. They are read from those files on the box,
+  so bumping a pin needs no second edit;
+- **production's rollback image**: the release in `.release.env` and the two newest `<version>-local` tags of our server
+  image, so the release before the current one is still on the box when a rollback PR lands.
+
+Everything else is removed (by tag, or by id when untagged). Removal is never forced: Docker refuses an image a container
+started using in the meantime, and the run logs it as a warning. A failed clean-up prints `WARN: image clean-up failed`
+in `journalctl -u vtt-edge-update.service` but does not fail the unit, so it does not raise the `UpdateFailed` alarm.
+An older edge build is gone once nothing runs it: rolling edge back by digest (above) pulls it again.
+
+`prune-images.sh` reaches the box with `deploy.sh`, like the other scripts.
 
 ## Trusted proxy (forwarded headers)
 
