@@ -269,3 +269,94 @@ async def test_a_pending_user_cannot_submit(
     with pytest.raises(ToolError, match="waiting for an administrator's approval"):
         await call("submit_recording", content_base64=audio(), filename="a.mp3")
     assert not jobs
+
+
+PUBLIC_IP = "93.184.216.34"
+HOSTS = {"localhost": ["127.0.0.1", "::1"], "internal.example": ["10.1.2.3"], "mixed.example": [PUBLIC_IP, "192.168.0.9"]}
+MP3 = b"ID3-not-really-audio"
+
+
+@pytest.fixture
+def remote(submissions: None, monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:  # noqa: ARG001
+    """A fake internet: names resolve through HOSTS (default: a public address), and every request is recorded."""
+    seen: list[httpx.Request] = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        path = request.url.path
+        if path == "/to-private":
+            return httpx.Response(302, headers={"Location": "http://169.254.169.254/latest/meta-data/a.mp3"})
+        if path == "/to-public":
+            return httpx.Response(302, headers={"Location": "https://cdn.example/final.mp3"})
+        if path == "/missing.mp3":
+            return httpx.Response(404)
+        return httpx.Response(200, content=MP3)
+
+    monkeypatch.setattr(mcp_server, "resolve_host", lambda host: HOSTS.get(host, [PUBLIC_IP]))
+    monkeypatch.setattr(mcp_server, "fetch_client", lambda: httpx.AsyncClient(transport=httpx.MockTransport(serve)))
+    return seen
+
+
+async def test_submit_recording_by_url_fetches_and_queues_it(remote: list[httpx.Request]) -> None:
+    queued = await call("submit_recording", url="https://media.example/talks/standup.mp3")
+    job = jobs[queued["job_id"]]
+    assert (job["user_id"], job["filename"]) == (ALICE, "standup.mp3")
+    assert await asyncio.to_thread(Path(job["audio_path"]).read_bytes) == MP3
+    (request,) = remote
+    assert request.url.host == PUBLIC_IP  # connected to the address that was checked, not looked up again
+    assert request.headers["host"] == "media.example"
+    assert request.extensions["sni_hostname"] == "media.example"
+
+
+async def test_a_url_without_a_file_name_needs_one(remote: list[httpx.Request]) -> None:  # noqa: ARG001
+    with pytest.raises(ToolError, match="Unsupported file type"):
+        await call("submit_recording", url="https://media.example/download?id=7")
+    queued = await call("submit_recording", url="https://media.example/download?id=7", filename="memo.m4a")
+    assert jobs[queued["job_id"]]["filename"] == "memo.m4a"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "ftp://media.example/a.mp3",
+        "http://127.0.0.1/a.mp3",
+        "http://localhost/a.mp3",
+        "http://[::1]/a.mp3",
+        "http://169.254.169.254/latest/a.mp3",
+        "http://10.0.0.5/a.mp3",
+        "http://internal.example/a.mp3",
+        "http://mixed.example/a.mp3",
+        "http://user:secret@media.example/a.mp3",
+        "https:///a.mp3",
+    ],
+)
+async def test_a_url_to_a_private_or_odd_place_is_never_fetched(remote: list[httpx.Request], url: str) -> None:
+    with pytest.raises(ToolError, match="Refusing to fetch"):
+        await call("submit_recording", url=url)
+    assert remote == []
+    assert not jobs
+
+
+async def test_a_redirect_to_a_private_address_is_refused(remote: list[httpx.Request]) -> None:
+    with pytest.raises(ToolError, match="Refusing to fetch"):
+        await call("submit_recording", url="https://media.example/to-private")
+    assert [r.url.path for r in remote] == ["/to-private"]
+    assert not jobs
+
+
+async def test_a_redirect_to_a_public_address_is_followed(remote: list[httpx.Request]) -> None:  # noqa: ARG001
+    queued = await call("submit_recording", url="https://media.example/to-public")
+    assert jobs[queued["job_id"]]["filename"] == "final.mp3"
+
+
+async def test_a_download_over_the_upload_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("vtt_server.routes.transcription.MAX_FILE_SIZE", 5)
+    with pytest.raises(ToolError, match="larger than the 5 byte"):
+        await call("submit_recording", url="https://media.example/a.mp3")
+    assert not jobs
+
+
+async def test_a_failed_download_is_reported(remote: list[httpx.Request]) -> None:  # noqa: ARG001
+    with pytest.raises(ToolError, match="404"):
+        await call("submit_recording", url="https://media.example/missing.mp3")

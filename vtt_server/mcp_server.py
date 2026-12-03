@@ -30,6 +30,14 @@ def api_client(token: str) -> httpx.AsyncClient:
     )
 
 
+def resolve_host(host: str) -> list[str]:  # noqa: ARG001  stub: the next feat commit resolves it for real
+    return []
+
+
+def fetch_client() -> httpx.AsyncClient:  # stub: the next feat commit builds the real client
+    return httpx.AsyncClient()
+
+
 def _token() -> str:
     token = os.getenv("VTT_API_TOKEN", "").strip()
     if not token:
