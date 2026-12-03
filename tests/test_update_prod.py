@@ -225,3 +225,16 @@ def test_deploy_ships_the_production_files_and_makes_the_updater_executable() ->
     for name in ("compose.prod.yml", "update-prod.sh", "prod-release.env"):
         assert name in stack_files[1].split(), name
     assert re.search(r"chmod \+x .*update-prod\.sh", deploy)
+
+
+def test_empty_oauth_settings_never_stop_production_starting(box: Box) -> None:
+    """Characterisation: sign-in with Google or GitHub is optional, so only SMTP, the secrets and storage are required."""
+    (box.dir / ".env").write_text(
+        ENV + "PROD_GOOGLE_CLIENT_ID=\nPROD_GOOGLE_CLIENT_SECRET=\nPROD_GITHUB_CLIENT_ID=\nPROD_GITHUB_CLIENT_SECRET=\n"
+    )
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP" not in result.stdout
+    assert any(" up " in c for c in box.docker_calls)
