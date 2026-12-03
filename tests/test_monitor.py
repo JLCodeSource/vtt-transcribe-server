@@ -185,13 +185,26 @@ def test_an_aws_failure_fails_the_run_so_the_unit_shows_it(box: Box) -> None:
 
 @pytest.mark.parametrize(
     ("kind", "metric", "value"),
-    [("disk", "DiskUsedPercent", 100), ("backup", "BackupAgeHours", 9999), ("update", "UpdateFailed", 1)],
+    [
+        ("disk", "DiskUsedPercent", 100),
+        ("data", "DataVolumeUsedPercent", 100),
+        ("backup", "BackupAgeHours", 9999),
+        ("update", "UpdateFailed", 1),
+    ],
 )
 def test_fire_publishes_one_breaching_value_for_that_alert_only(box: Box, kind: str, metric: str, value: int) -> None:
     result = box.run("--fire", kind)
 
     assert result.returncode == 0, result.stderr
     assert box.metrics() == {metric: value}
+
+
+def test_fire_data_publishes_even_while_the_volume_is_not_mounted(box: Box) -> None:
+    box.set_data_volume(mounted=False)
+
+    box.run("--fire", "data")
+
+    assert box.metrics() == {"DataVolumeUsedPercent": 100}
 
 
 def test_fire_refuses_an_unknown_alert(box: Box) -> None:
