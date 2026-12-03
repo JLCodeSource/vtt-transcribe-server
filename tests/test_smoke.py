@@ -1,0 +1,64 @@
+"""deploy/aws-test/smoke.sh: the live checks run after each edge auto-deploy. Never touches a real box (curl is stubbed)."""
+
+import subprocess
+
+from tests import AWS_TEST_DIR
+
+LIB = AWS_TEST_DIR / "smoke-lib.sh"
+AUDIT_LIB = AWS_TEST_DIR / "audit-lib.sh"
+
+HEALTHY = '{"status":"healthy","version":"0.4.0","core_version":"1.2.3","build":{"server_sha":"aaa1111","core_sha":"bbb2222"}}'
+
+
+def run_check(check: str, status: str, body: str, **env: str) -> subprocess.CompletedProcess[str]:
+    """Run one smoke-lib.sh check on a probe's status and body, the way smoke.sh does."""
+    script = f'. "{AUDIT_LIB}"; . "{LIB}"; printf %s "$BODY" | {check} {status}'
+    return subprocess.run(
+        ["/bin/sh", "-c", script],
+        capture_output=True,
+        text=True,
+        env={"BODY": body, "PATH": "/usr/bin:/bin", **env},
+        check=False,
+    )
+
+
+def test_a_healthy_answer_passes_and_reports_both_build_shas() -> None:
+    result = run_check("check_health", "200", HEALTHY)
+    assert result.stdout.startswith("PASS health:")
+    assert "aaa1111" in result.stdout
+    assert "bbb2222" in result.stdout
+    assert result.returncode == 0
+
+
+def test_health_fails_on_a_bad_status() -> None:
+    result = run_check("check_health", "502", "Bad Gateway")
+    assert result.stdout.startswith("FAIL health:")
+    assert "502" in result.stdout
+    assert result.returncode == 1
+
+
+def test_health_fails_when_the_server_is_not_healthy() -> None:
+    result = run_check("check_health", "200", HEALTHY.replace("healthy", "degraded"))
+    assert result.stdout.startswith("FAIL health:")
+    assert result.returncode == 1
+
+
+def test_health_fails_when_a_build_sha_is_unknown() -> None:
+    """An image built without BUILD_SHA / CORE_SHA reports 'unknown': the deploy cannot be tied to a commit."""
+    result = run_check("check_health", "200", HEALTHY.replace("bbb2222", "unknown"))
+    assert result.stdout.startswith("FAIL health:")
+    assert "core_sha" in result.stdout
+    assert result.returncode == 1
+
+
+def test_health_fails_when_the_server_sha_is_not_the_one_just_built() -> None:
+    result = run_check("check_health", "200", HEALTHY, SMOKE_EXPECT_SERVER_SHA="ccc3333")
+    assert result.stdout.startswith("FAIL health:")
+    assert "ccc3333" in result.stdout
+    assert result.returncode == 1
+
+
+def test_health_accepts_the_expected_server_sha_as_a_prefix() -> None:
+    """CI knows the full commit SHA; the image reports whatever length its build set."""
+    result = run_check("check_health", "200", HEALTHY, SMOKE_EXPECT_SERVER_SHA="aaa1111ffffffffff")
+    assert result.stdout.startswith("PASS health:")
