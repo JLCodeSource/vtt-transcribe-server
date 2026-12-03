@@ -23,7 +23,7 @@ def sign_up(client: TestClient, email: str = "carol@example.com") -> int:
     return int(r.json()["id"])
 
 
-def test_the_admin_sees_whether_each_request_and_user_is_verified(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
+def test_the_admin_sees_whether_each_request_and_user_is_verified(client: TestClient, smtp: list[Any]) -> None:
     sign_up(client, "carol@example.com")
     sign_up(client, "dave@example.com")
     confirm_email(client, smtp, "dave@example.com")

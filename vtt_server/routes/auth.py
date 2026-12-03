@@ -186,7 +186,9 @@ async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncS
 
 
 @router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(register_limiter)])
-async def resend_verification(data: EmailAddress, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+async def resend_verification(
+    data: EmailAddress, background: BackgroundTasks, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
     """Send a new verification link to an unverified password account. The answer is the same for every address.
 
     The old link stops working. Attempts are counted per address, known or not, so a refusal reveals nothing.
@@ -195,7 +197,7 @@ async def resend_verification(data: EmailAddress, background: BackgroundTasks, d
     resend_limiter.check(email)
     resend_limiter.hit(email)
     user = await get_user_by_email(db, email)
-    if user is not None and not user.email_verified and user.oauth_provider is None and email_verification.verification_required():
+    if user is not None and email_verification.is_unclaimed(user) and email_verification.verification_required():
         token = email_verification.issue_link_token(user)
         await db.commit()
         background.add_task(mailer.send_verification, user.email, token)

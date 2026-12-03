@@ -53,7 +53,7 @@ def test_the_squatters_link_stops_working_once_the_account_is_replaced(
     client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
 ) -> None:
     sign_up(client, SQUATTER)
-    first = [m for m in smtp if str(m["To"]) == EMAIL][0]
+    first = next(m for m in smtp if str(m["To"]) == EMAIL)
     sign_up(client, OWNER)
     assert len(accounts(three_users)) == 1
     old = str(first.get_body(preferencelist=("plain",)).get_content()).split("Confirmation code: ")[-1].split()[0]
@@ -76,7 +76,7 @@ def test_a_verified_oauth_sign_in_takes_over_an_unverified_password_account(
     (account,) = accounts(three_users)
     assert (account.oauth_provider, account.oauth_subject, account.email_verified) == ("google", "g-9", True)
     assert sign_in(client, SQUATTER) == 401
-    assert [m for m in smtp if str(m["To"]) == EMAIL][0]["Subject"]  # the squatter's link was sent, and is now dead
+    assert next(m for m in smtp if str(m["To"]) == EMAIL)["Subject"]  # the squatter's link was sent, and is now dead
 
 
 def test_an_oauth_email_the_provider_did_not_verify_does_not_displace_anything(

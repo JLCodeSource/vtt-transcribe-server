@@ -161,9 +161,7 @@ def test_resending_says_the_same_and_sends_nothing_for_an_unknown_or_verified_ad
     assert confirmations(smtp, email) == []
 
 
-def test_resending_is_rate_limited_per_address(
-    client: TestClient, smtp: list[Any], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_resending_is_rate_limited_per_address(client: TestClient, smtp: list[Any], monkeypatch: pytest.MonkeyPatch) -> None:
     from vtt_server.routes.auth import resend_limiter
 
     monkeypatch.setenv("VTT_VERIFY_RESEND_LIMIT", "2")
@@ -202,7 +200,7 @@ def _emails(three_users: async_sessionmaker[AsyncSession]) -> set[str]:
 
 
 def test_old_unverified_accounts_expire_and_nothing_else_does(
-    client: TestClient, three_users: async_sessionmaker[AsyncSession]  # noqa: ARG001
+    three_users: async_sessionmaker[AsyncSession],
 ) -> None:
     _add_unverified(three_users, "old@example.com", timedelta(days=8))
     _add_unverified(three_users, "fresh@example.com", timedelta(days=1))
@@ -211,11 +209,17 @@ def test_old_unverified_accounts_expire_and_nothing_else_does(
     assert _purge(three_users) == 1
     left = _emails(three_users)
     assert "old@example.com" not in left
-    assert {"fresh@example.com", "oldoauth@example.com", "alice@example.com", "admin@example.com"} <= left  # verified ones stay
+    assert {
+        "fresh@example.com",
+        "oldoauth@example.com",
+        "alice@example.com",
+        "admin@example.com",
+    } <= left  # verified ones stay
 
 
 def test_the_expiry_can_be_switched_off(
-    client: TestClient, three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch  # noqa: ARG001
+    three_users: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("VTT_UNVERIFIED_ACCOUNT_DAYS", "0")
     _add_unverified(three_users, "old@example.com", timedelta(days=80))
@@ -225,7 +229,8 @@ def test_the_expiry_can_be_switched_off(
 
 
 def test_the_background_sweep_expires_unverified_accounts(
-    client: TestClient, three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch  # noqa: ARG001
+    three_users: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from vtt_server import app as app_module
     from vtt_server import database
