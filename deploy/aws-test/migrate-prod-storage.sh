@@ -45,6 +45,7 @@ aws() { # the AWS CLI with the instance role (host network: IMDSv2), the jobs vo
     -v vtt-prod_jobs:/jobs:ro "$AWSCLI_IMAGE" "$@"
 }
 as_root() { docker run --rm -v vtt-prod_jobs:/jobs:ro -v "$PGMOUNT":/mnt "$ALPINE" "$@"; }
+owner_of() { awk -v job="$1" '$1 == job { print $2 }' "$WORK/owners"; } # the job's user id, empty for an orphan
 counts() { docker exec -i "$DB" psql -U vtt -d vtt -At -F'|' <table-counts.sql; }
 
 mode="${1:-migrate}"
@@ -87,7 +88,7 @@ echo "== job audio to s3://$bucket/users/<owner>/jobs/<job>/"
 docker exec "$DB" psql -U vtt -d vtt -At -F' ' -c "select job_id, user_id from transcription_jobs" >"$WORK/owners"
 as_root find /jobs -mindepth 2 -maxdepth 2 -type f -exec stat -c '%n %s' {} + | sed 's|^/jobs/||' >"$WORK/files"
 cut -d/ -f1 "$WORK/files" | sort -u | while read -r job; do
-  owner=$(awk -v job="$job" '$1 == job { print $2 }' "$WORK/owners")
+  owner=$(owner_of "$job")
   if [ -z "$owner" ]; then
     echo "orphan: $job has no job row; left for the server's orphan sweep"
     continue
@@ -99,7 +100,7 @@ echo "== verifying every file is in the bucket"
 aws s3 ls --recursive "s3://$bucket/users/" | awk '{ print $4 " " $3 }' >"$WORK/bucket"
 missing=""
 while read -r path size; do
-  owner=$(awk -v job="${path%%/*}" '$1 == job { print $2 }' "$WORK/owners")
+  owner=$(owner_of "${path%%/*}")
   [ -n "$owner" ] || continue # an orphan: not uploaded on purpose
   grep -qxF "users/$owner/jobs/$path $size" "$WORK/bucket" || missing="$missing $path"
 done <"$WORK/files"
