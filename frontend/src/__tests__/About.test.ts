@@ -10,6 +10,12 @@ const CORE_SHA = '0123456789abcdef0123456789abcdef01234567';
 
 const health = (build: unknown) => ok({ status: 'healthy', version: '1.2.3', build });
 
+/** Let the mount-time /health fetch finish, then check the page. */
+async function settled() {
+  await screen.findByRole('heading', { name: /About VTT Transcribe/ });
+  await new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 describe('About build info', () => {
   it('shows the short SHAs from /health', async () => {
     fetchMock.mockResolvedValue(health({ server_sha: SERVER_SHA, core_sha: CORE_SHA }));
@@ -32,16 +38,14 @@ describe('About build info', () => {
   it('shows nothing extra when the SHAs are unknown', async () => {
     fetchMock.mockResolvedValue(health({ server_sha: 'unknown', core_sha: 'unknown' }));
     render(About);
-    await screen.findByRole('heading', { name: /About VTT Transcribe/ });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await settled();
     expect(screen.queryByText(/build/i)).toBeNull();
   });
 
   it('shows nothing extra when /health fails', async () => {
     fetchMock.mockRejectedValue(new Error('offline'));
     render(About);
-    await screen.findByRole('heading', { name: /About VTT Transcribe/ });
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    await settled();
     expect(screen.queryByText(/build/i)).toBeNull();
   });
 });
