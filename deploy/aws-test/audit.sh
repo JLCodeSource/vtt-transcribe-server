@@ -17,7 +17,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 . "$HERE/audit-lib.sh" # sets the AUDIT_ALLOWED_PORTS / AUDIT_PINNED_IMAGES defaults
 
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+boxout=$(mktemp)
+trap 'rm -f "$out" "$boxout"' EXIT
 
 echo "== from here: what the internet can reach"
 # 1-1024, plus the usual database / docker / dev-server / mail ports (mailpit 1025 and 8025 among them).
@@ -43,8 +44,6 @@ cat "$out"
 
 echo "== on the box"
 # Into a file, not a pipe: dash has no pipefail, and a pipe would hide ssh's exit status behind tee's.
-boxout=$(mktemp)
-trap 'rm -f "$out" "$boxout"' EXIT
 { cat "$HERE/audit-lib.sh" "$HERE/audit-box.sh"; } |
   ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
     "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" >"$boxout"
