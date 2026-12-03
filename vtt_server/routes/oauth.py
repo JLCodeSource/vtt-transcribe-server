@@ -9,13 +9,15 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
+from vtt_server import mailer
 from vtt_server.access import RateLimiter
 from vtt_server.auth import (
+    active_admin_emails,
     get_password_hash,
     get_user_by_email,
     issue_token,
@@ -206,9 +208,12 @@ async def get_or_create_oauth_user(
     db: AsyncSession,
     identity: OAuthIdentity,
     provider: str,
+    background: BackgroundTasks | None = None,
 ) -> User | None:
     """
     Find the account for a provider identity, linking or creating it as needed.
+
+    A new account waits for approval; with ``background``, the person and the administrators are emailed about it.
 
     Accounts are keyed on provider + subject. An email is only a contact address: it may link a legacy account
     (one with no subject yet) when the provider vouches for it, and it never reaches an account bound to another subject.
@@ -251,6 +256,8 @@ async def get_or_create_oauth_user(
     db.add(user)
     await db.commit()
     await db.refresh(user)
+    if background is not None:
+        background.add_task(mailer.send_request_received, user.email, provider, await active_admin_emails(db))
     return user
 
 
@@ -297,6 +304,7 @@ async def _refusal(db: AsyncSession, identity: OAuthIdentity, provider: str) -> 
 async def oauth_callback(
     provider: str,
     request: Request,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Handle OAuth callback from provider."""
@@ -316,7 +324,7 @@ async def oauth_callback(
     if not identity:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=oauth_failed")
 
-    user = await get_or_create_oauth_user(db, identity, provider)
+    user = await get_or_create_oauth_user(db, identity, provider, background)
 
     if not user:
         return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity, provider)}")

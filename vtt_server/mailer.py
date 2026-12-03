@@ -149,6 +149,31 @@ def welcome_message() -> tuple[str, str, str]:
     return "Welcome to VTT Transcribe", text, body
 
 
+def waiting_message() -> tuple[str, str, str]:
+    """(subject, plain text, html) telling someone who just signed up that an administrator must approve them."""
+    text = (
+        "Hello,\n\nWe have your request for a VTT Transcribe account. An administrator will review it, and we will "
+        "email you when your account is ready.\n\nIf this was not you, you can ignore this message."
+    )
+    body = (
+        "<p>Hello,</p><p>We have your request for a VTT Transcribe account. An administrator will review it, and we "
+        "will email you when your account is ready.</p><p>If this was not you, you can ignore this message.</p>"
+    )
+    return "Your VTT Transcribe account request is waiting", text, body
+
+
+def new_request_message(email: str, provider: str) -> tuple[str, str, str]:
+    """(subject, plain text, html) telling an administrator that ``email`` asked for an account."""
+    link = _link()
+    lead = f"{email} asked for a VTT Transcribe account (signed up with {provider})."
+    text = f"Hello,\n\n{lead} Approve, reject or block the request on the Admin page."
+    body = f"<p>Hello,</p><p>{html.escape(lead)} Approve, reject or block the request on the Admin page.</p>"
+    if link:
+        text += f"\n\nOpen VTT Transcribe: {link}"
+        body += f'<p><a href="{html.escape(link)}">Open VTT Transcribe</a></p>'
+    return "New VTT Transcribe account request", text, body
+
+
 def approved_message() -> tuple[str, str, str]:
     """(subject, plain text, html) telling a user an administrator approved their account."""
     link = _link()
@@ -194,6 +219,14 @@ def notify_welcome(email: str) -> None:
         return
     subject, text, body = welcome_message()
     _spawn(send_email(email, subject, text, body))
+
+
+async def send_request_received(email: str, provider: str, admin_emails: list[str]) -> None:
+    """Tell the person signing up that they wait for approval, and each administrator that a request came in."""
+    await send_email(email, *waiting_message())
+    notice = new_request_message(email, provider)
+    for admin in admin_emails:
+        await send_email(admin, *notice)
 
 
 async def send_approved(email: str) -> bool:

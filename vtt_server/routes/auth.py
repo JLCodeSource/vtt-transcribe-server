@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server import mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
+    active_admin_emails,
     authenticate_user,
     get_current_user_allow_reset,
     get_password_hash,
@@ -82,7 +83,7 @@ class PasswordChange(BaseModel):
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(register_limiter)],
 )
-async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) -> User:
+async def register(user_data: UserCreate, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
     """Register a new user (unless an administrator has switched sign-ups off with VTT_ALLOW_REGISTRATION=false)."""
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
@@ -104,7 +105,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    mailer.notify_welcome(new_user.email)  # background; skipped when SMTP is not configured
+    # After the response; each send is skipped when SMTP is not configured
+    background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
 
     return new_user
 

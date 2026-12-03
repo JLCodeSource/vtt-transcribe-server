@@ -113,6 +113,12 @@ async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
     return result.scalar_one_or_none()
 
 
+async def active_admin_emails(db: AsyncSession) -> list[str]:
+    """The email of every active administrator, to tell about new registration requests."""
+    query = select(User.email).where(User.is_superuser.is_(True), User.is_active.is_(True)).order_by(User.id)
+    return list((await db.execute(query)).scalars())
+
+
 @functools.cache
 def _stand_in_hash() -> str:
     """A hash of a password nobody knows, to check against when there is no real hash to check."""
