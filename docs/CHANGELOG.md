@@ -4,6 +4,10 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** `engine=local` (and diarization-only) uploads longer than `VTT_LOCAL_MAX_SECONDS` (default 600 s) are refused
+  with `413` before queuing, because a local job needs about 1.1 GB per 10 minutes of audio. `0` disables the limit.
+- **New:** a job that was running when the server died is re-queued at most `VTT_MAX_JOB_RESTARTS` times (default 2),
+  then marked failed with a reason, instead of looping on an out-of-memory crash. The count is stored with the job.
 - **Breaking:** the email is the only login name; usernames are gone from sign-up, sign-in, the API, the web app, the
   admin page, the `manage` CLI (`promote EMAIL`) and emails. The sign-in form's `username` field carries the email.
   Emails are stored trimmed and lower-cased and are unique in any letter case.
