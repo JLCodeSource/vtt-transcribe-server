@@ -35,6 +35,7 @@ def scratch_engine(backend: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[As
         async with made.begin() as conn:
             await conn.run_sync(User.metadata.drop_all)
             await conn.run_sync(User.metadata.create_all)
+            await conn.execute(text("INSERT INTO tiers (name) VALUES ('basic')"))  # users.tier_name refers to it
 
     async def drop() -> None:
         async with made.begin() as conn:
