@@ -4,7 +4,9 @@ import asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from fastapi import WebSocket, WebSocketDisconnect
 from fastapi.testclient import TestClient
+from starlette.websockets import WebSocketState
 
 from vtt_server.models import User
 
@@ -12,6 +14,16 @@ pytestmark = pytest.mark.usefixtures("fake_auth")
 
 # For tests that call the handler directly (bypassing the dependency): an administrator may open any job.
 _ADMIN = User(id=1, email="t@example.com", hashed_password="x", is_active=True, is_superuser=True)
+
+
+def _mock_websocket(**send_json_kwargs) -> AsyncMock:
+    """A connected WebSocket double for calling the handler directly; ``send_json_kwargs`` configure its send_json."""
+    mock_ws = AsyncMock(spec=WebSocket)
+    mock_ws.application_state = WebSocketState.CONNECTED
+    mock_ws.client_state = WebSocketState.CONNECTED
+    mock_ws.send_json = AsyncMock(**send_json_kwargs)
+    mock_ws.close = AsyncMock()
+    return mock_ws
 
 
 @pytest.fixture
@@ -140,18 +152,13 @@ class TestWebSocketConnection:
 class TestWebSocketProgressUpdates:
     """Tests for WebSocket progress reporting."""
 
-    def test_websocket_reports_processing_status(self, client):
+    def test_websocket_reports_processing_status(self, client, inline_queue):
         """WebSocket should report when job starts processing."""
-        import time
+        from vtt_server.routes.transcription import jobs
 
         with patch("vtt_server.routes.transcription.VideoTranscriber") as mock:
-            # Slow transcription to ensure we catch processing state
-            def slow_transcribe(*_args):
-                time.sleep(0.3)
-                return "[00:00 - 00:05] Test"
-
             mock_instance = mock.return_value
-            mock_instance.transcribe = slow_transcribe
+            mock_instance.transcribe.return_value = "[00:00 - 00:05] Test"
             mock_instance.detect_language.return_value = "en"
 
             response = client.post(
@@ -161,12 +168,12 @@ class TestWebSocketProgressUpdates:
             )
             job_id = response.json()["job_id"]
 
-        # Give job a moment to start
-        time.sleep(0.1)
+        # The job has run to its end (inline_queue); put it back to "processing" so that is what the socket reports.
+        jobs[job_id]["status"] = "processing"
 
         with client.websocket_connect(f"/ws/jobs/{job_id}") as websocket:
             data = websocket.receive_json()
-            assert data["status"] in ["pending", "processing", "completed", "failed"]
+            assert data["status"] == "processing"
 
     def test_websocket_includes_progress_percentage(self, client):
         """WebSocket updates should include progress percentage."""
@@ -183,7 +190,7 @@ class TestWebSocketProgressUpdates:
             # Progress may or may not be present initially, but structure should exist
             assert isinstance(data, dict)
 
-    def test_websocket_streams_progress_events(self, client):
+    def test_websocket_streams_progress_events(self, client, inline_queue):
         """WebSocket should stream detailed progress events."""
         from vtt_server.routes.transcription import _emit_progress
 
@@ -208,25 +215,12 @@ class TestWebSocketProgressUpdates:
 
         messages_received = []
         with client.websocket_connect(f"/ws/jobs/{job_id}") as websocket:
-            # Receive status update
-            msg = websocket.receive_json()
-            messages_received.append(msg)
-
-            # Receive progress updates (without timeout - TestClient doesn't support it)
-            import time
-
-            time.sleep(0.2)  # Give progress queue time to be processed
-            # Try to receive more messages - will stop when no more are immediately available
-            for _ in range(10):  # Try up to 10 times
+            # The job is completed (inline_queue), so the socket sends its status, drains the queued progress events
+            # and closes; read until it does.
+            while True:
                 try:
-                    # TestClient's receive_json doesn't support timeout, so use small sleep
-                    time.sleep(0.1)
-                    msg = websocket.receive_json()
-                    messages_received.append(msg)
-                    if len(messages_received) >= 4:  # Status + 3 progress
-                        break
-                except Exception:
-                    # No more messages available
+                    messages_received.append(websocket.receive_json())
+                except WebSocketDisconnect:
                     break
 
         # Should have received at least the status message
@@ -478,6 +472,8 @@ class TestAPIWebsocketsCoverage:
         except Exception:  # noqa: S110
             # Exception may close websocket
             pass
+        finally:
+            jobs.pop(job_id, None)  # never leave the corrupt entry for the next test that drains the queue
 
 
 class TestAPIWebsocketsCoverageComplete:
@@ -492,30 +488,20 @@ class TestAPIWebsocketsCoverageComplete:
 
         client = TestClient(app)
 
-        # Create a job
-        with patch("vtt_server.routes.transcription.VideoTranscriber"):
-            response = client.post(
-                "/api/transcribe",
-                files={"file": ("test.mp3", b"fake audio", "audio/mpeg")},
-                data={"api_key": "test-key"},
-            )
-            job_id = response.json()["job_id"]
+        # A job nothing will run, so only this test changes it
+        job_id = "job-deleted-while-connected"
+        jobs[job_id] = {"job_id": job_id, "status": "pending", "filename": "test.mp3"}
 
-        # Connect to websocket, then delete the job
-        with client.websocket_connect(f"/ws/jobs/{job_id}") as websocket:
-            # Delete the job while websocket is connected
-            if job_id in jobs:
+        try:
+            with client.websocket_connect(f"/ws/jobs/{job_id}") as websocket:
+                assert websocket.receive_json()["status"] == "pending"
+
+                # Delete the job while websocket is connected; the socket notices at its next poll
                 del jobs[job_id]
 
-            # Should receive job deleted message
-            import time
-
-            time.sleep(0.6)  # Wait for poll
-            try:
-                data = websocket.receive_json()
-                assert "error" in data or "status" in data
-            except Exception:  # noqa: S110
-                pass  # Websocket may have closed
+                assert websocket.receive_json() == {"error": "Job deleted"}
+        finally:
+            jobs.pop(job_id, None)
 
     def test_websocket_status_change_detection(self) -> None:
         """Test websocket detects status changes (line 44)."""
@@ -538,12 +524,11 @@ class TestAPIWebsocketsCoverageComplete:
             data1 = websocket.receive_json()
             assert "status" in data1 or "error" in data1
 
-    def test_websocket_failed_status_handling(self) -> None:
+    def test_websocket_failed_status_handling(self, inline_queue) -> None:
         """Test websocket handling of failed status (lines 51-52)."""
         from fastapi.testclient import TestClient
 
         from vtt_server.app import app
-        from vtt_server.routes.transcription import jobs
 
         client = TestClient(app)
 
@@ -560,21 +545,11 @@ class TestAPIWebsocketsCoverageComplete:
             )
             job_id = response.json()["job_id"]
 
-        # Give it time to fail
-        import time
-
-        time.sleep(0.5)
-
-        # Mark as failed manually for test
-        if job_id in jobs:
-            jobs[job_id]["status"] = "failed"
-            jobs[job_id]["error"] = "Test error"
-
+        # inline_queue ran the job to its end, so it has really failed (nothing is set by hand)
         with client.websocket_connect(f"/ws/jobs/{job_id}") as websocket:
             data = websocket.receive_json()
-            # Should include error field
-            if data.get("status") == "failed":
-                assert "error" in data
+            assert data["status"] == "failed"
+            assert "error" in data
 
     def test_websocket_exception_handling(self) -> None:
         """Test websocket exception handling (line 58)."""
@@ -633,19 +608,11 @@ class TestWebsocketEdgeCases:
                 data1 = websocket.receive_json()
                 assert data1["status"] == "pending"
 
-                # Change status manually
+                # Change status manually; the socket's next poll sends it (receive blocks until then)
                 jobs[test_job_id]["status"] = "processing"
 
-                # Wait for next poll (>0.5s)
-                import time
-
-                time.sleep(0.6)
-
-                # Should detect status change
                 data2 = websocket.receive_json()
                 assert data2["status"] == "processing"  # Line 42 executed
-        except Exception:  # noqa: S110
-            pass  # May timeout
         finally:
             # Cleanup
             if test_job_id in jobs:
@@ -685,20 +652,11 @@ class TestWebsocketEdgeCases:
 
 def test_websocket_job_deleted_check() -> None:
     """Test websocket detects job deletion during processing (lines 27-28)."""
-    import asyncio
-
-    from fastapi import WebSocket
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-    mock_ws.send_json = AsyncMock()
-    mock_ws.close = AsyncMock()
+    sent: asyncio.Queue[dict] = asyncio.Queue()
+    mock_ws = _mock_websocket(side_effect=sent.put)
 
     # Job starts existing, then gets deleted - should trigger lines 27-28
     job_id = "to-be-deleted-job"
@@ -713,23 +671,13 @@ def test_websocket_job_deleted_check() -> None:
         task = asyncio.create_task(websocket_job_updates(mock_ws, job_id, user=_ADMIN))
 
         # Wait for first status send
-        await asyncio.sleep(0.1)
+        await asyncio.wait_for(sent.get(), timeout=5)
 
         # Delete the job to trigger lines 27-28
         del jobs[job_id]
 
-        # Wait for job deletion detection
-        await asyncio.sleep(0.7)
-
-        # Clean up
-        try:
-            await asyncio.wait_for(task, timeout=0.1)
-        except (TimeoutError, asyncio.CancelledError):
-            task.cancel()
-            try:  # noqa: SIM105
-                await task
-            except asyncio.CancelledError:
-                pass
+        # The handler sends "Job deleted" at its next poll and returns
+        await asyncio.wait_for(task, timeout=5)
 
     # Run the coroutine
     asyncio.run(run_test())
@@ -747,18 +695,11 @@ def test_websocket_job_deleted_check() -> None:
 
 def test_websocket_status_change() -> None:
     """Test websocket status change detection (line 42)."""
-    from fastapi import WebSocket
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-    mock_ws.send_json = AsyncMock()
-    mock_ws.close = AsyncMock()
+    sent: asyncio.Queue[dict] = asyncio.Queue()
+    mock_ws = _mock_websocket(side_effect=sent.put)
 
     # Create job
     job_id = "status-change-job"
@@ -773,27 +714,16 @@ def test_websocket_status_change() -> None:
         task = asyncio.create_task(websocket_job_updates(mock_ws, job_id, user=_ADMIN))
 
         # Wait for first status send
-        await asyncio.sleep(0.1)
+        assert (await asyncio.wait_for(sent.get(), timeout=5))["status"] == "pending"
 
         # Change status to trigger line 42
         jobs[job_id]["status"] = "processing"
+        assert (await asyncio.wait_for(sent.get(), timeout=5))["status"] == "processing"
 
-        # Wait for status change detection
-        await asyncio.sleep(0.6)
-
-        # Mark as completed to close connection
+        # Mark as completed: the handler sends the result, then closes and returns
         jobs[job_id]["status"] = "completed"
         jobs[job_id]["result"] = "Test result"
-
-        # Wait for completion
-        await asyncio.sleep(0.6)
-
-        # Clean up
-        task.cancel()
-        try:  # noqa: SIM105
-            await task
-        except asyncio.CancelledError:
-            pass
+        await asyncio.wait_for(task, timeout=5)
 
     asyncio.run(run_test())
 
@@ -807,20 +737,11 @@ def test_websocket_status_change() -> None:
 
 def test_websocket_generic_exception() -> None:
     """Test websocket WebSocketDisconnect handling (line 58: pass in except block)."""
-    from fastapi import WebSocket, WebSocketDisconnect
-    from starlette.websockets import WebSocketState
-
     from vtt_server.routes.transcription import jobs
     from vtt_server.routes.websockets import websocket_job_updates
 
-    # Create mock websocket
-    mock_ws = AsyncMock(spec=WebSocket)
-    mock_ws.application_state = WebSocketState.CONNECTED
-    mock_ws.client_state = WebSocketState.CONNECTED
-
     # Make send_json raise WebSocketDisconnect to trigger line 57-58
-    mock_ws.send_json = AsyncMock(side_effect=WebSocketDisconnect(code=1000))
-    mock_ws.close = AsyncMock()
+    mock_ws = _mock_websocket(side_effect=WebSocketDisconnect(code=1000))
 
     # Create job
     job_id = "websocket-disconnect-job"
