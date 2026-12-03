@@ -60,3 +60,19 @@ def test_sign_up_sends_a_link_and_leaves_the_account_unverified(
     assert user.verification_token_hash == hashlib.sha256(token.encode()).hexdigest()
     assert token != user.verification_token_hash
     assert user.verification_expires_at is not None
+
+
+def sign_in(client: TestClient, password: str = PASSWORD) -> Any:
+    return client.post("/auth/token", data={"username": "carol@example.com", "password": password})
+
+
+def test_an_unverified_account_cannot_sign_in_and_is_told_to_check_its_email(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
+    client.post("/auth/register", json=NEW)
+    r = sign_in(client)
+    assert r.status_code == 403
+    assert r.json()["detail"] == "Check your email: confirm your address with the link we sent before signing in."
+
+
+def test_a_wrong_password_on_an_unverified_account_is_still_a_plain_401(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
+    client.post("/auth/register", json=NEW)
+    assert sign_in(client, "not-the-password").status_code == 401
