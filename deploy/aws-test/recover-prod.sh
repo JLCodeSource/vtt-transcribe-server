@@ -30,6 +30,7 @@ AWSCLI_IMAGE=amazon/aws-cli:2.22.35
 REGION="${AWS_DEFAULT_REGION:-eu-west-2}"
 WORK=recovery-work
 UID_GID="$(id -u):$(id -g)"
+CORE_TABLES="users transcription_jobs api_keys" # what a real production backup must hold (vtt_server/models.py)
 HEALTH_WAIT="${HEALTH_WAIT:-5}" # seconds between the final health checks (tests set 0)
 
 pc() { docker compose -f compose.prod.yml --env-file .env --env-file .release.env "$@"; }
@@ -42,10 +43,19 @@ aws() { # the AWS CLI with the instance role; the work directory is /s inside
 
 mkdir -p "$WORK"
 step="starting"
+stopped="" # set once the server is stopped: from then on a failure leaves production down
 finish() {
   rc=$?
   rm -rf "$WORK"
-  [ "$rc" -eq 0 ] || echo "RECOVERY FAILED while $step" >&2
+  if [ "$rc" -ne 0 ]; then
+    echo "RECOVERY FAILED while $step" >&2
+    if [ -n "$stopped" ]; then
+      echo "The production server is STOPPED. Fix the cause, then start it: docker compose -f compose.prod.yml --env-file .env --env-file .release.env up -d server" >&2
+      case "$step" in "restoring the dump"*) echo "The restore runs in one transaction, so the database is unchanged." >&2 ;; esac
+    else
+      echo "Production was not touched." >&2
+    fi
+  fi
   exit "$rc"
 }
 trap finish EXIT
@@ -70,14 +80,25 @@ done
 step="verifying checksums"
 (cd "$WORK" && sha256sum -c SHA256SUMS)
 
+for t in $CORE_TABLES; do
+  grep -q "^$t|" "$WORK/tables.txt" || { echo "ERROR: the backup has no table $t" >&2; exit 1; }
+done
+
 step="starting the database"
 pc up -d --wait --wait-timeout 120 db
 
 step="stopping the production server"
 pc stop server
+stopped=1
 
 step="restoring the dump (pg_restore --clean)"
 pc exec -T db pg_restore --clean --if-exists --no-owner --single-transaction -U vtt -d vtt < "$WORK/db.dump"
+
+step="comparing row counts"
+pc exec -T db psql -U vtt -d vtt -At -F'|' < table-counts.sql > "$WORK/restored-tables.txt"
+while read -r line; do # every table the backup lists; a newer table the dump never had is left alone
+  grep -qxF "$line" "$WORK/restored-tables.txt" || { echo "ERROR: after the restore, '$line' (table|rows) is not what the backup recorded" >&2; exit 1; }
+done < "$WORK/tables.txt"
 
 step="starting production"
 pc up -d --remove-orphans --wait --wait-timeout 300 db server
@@ -90,4 +111,11 @@ until pc exec -T server python -c "import urllib.request as u; u.urlopen('http:/
   sleep "$HEALTH_WAIT"
 done
 
+stopped=""
+echo "Restored: the database from prod/$ID, $(wc -l < "$WORK/tables.txt") tables."
+if [ -f "$WORK/files.tar.gz" ]; then
+  echo "files.tar.gz in this backup (the old volumes) was verified but is not restored: uploads are in the media bucket now."
+else
+  echo "Not covered by a backup: uploads (the media bucket), the models cache, .env secrets, Caddy certificates, the host."
+fi
 echo "RECOVERY OK prod/$ID"
