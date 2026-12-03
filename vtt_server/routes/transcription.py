@@ -47,7 +47,7 @@ from vtt_server.jobqueue import (
 )
 from vtt_server.jobqueue import queue as job_queue  # noqa: F401
 from vtt_server.jobstore import store
-from vtt_server.models import User
+from vtt_server.models import MAX_FILENAME_LENGTH, User
 from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
@@ -245,9 +245,18 @@ def _check_engine(engine: str, api_key: str | None) -> None:
 
 
 def _require_filename(file: UploadFile) -> None:
+    """Refuse (422) an upload with no file name, or one too long for the database column (PostgreSQL would 500)."""
     if not file.filename:
         logger.warning("Job creation failed: missing filename")
         raise HTTPException(status_code=422, detail="File must have a filename")
+    if len(file.filename) > MAX_FILENAME_LENGTH:
+        logger.warning("Job creation failed: filename too long", extra={"length": len(file.filename)})
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The file name is {len(file.filename)} characters long; the limit is {MAX_FILENAME_LENGTH}. Rename the file."
+            ),
+        )
 
 
 def validate_num_speakers(num_speakers: int | None) -> None:
@@ -322,18 +331,33 @@ def _minutes(seconds: float) -> str:
     return f"{round(seconds / 60, 1):g} minutes"
 
 
-async def _check_local_length(path: Path) -> None:
-    """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
-    limit = duration.local_max_seconds()
-    if not limit:
-        return
+async def _probe_upload(path: Path) -> duration.MediaInfo | None:
+    """The one ffmpeg probe of an upload; a hung probe refuses it (422)."""
     try:
-        length = await asyncio.to_thread(duration.probe_seconds, path)
+        return await asyncio.to_thread(duration.probe, path)
     except duration.ProbeTimeoutError:
         raise HTTPException(
             status_code=422, detail="Could not read the length of the audio in time. Try another file."
         ) from None
-    if length is not None and length > limit:
+
+
+def _check_media(info: duration.MediaInfo | None) -> None:
+    """Refuse (422) a file that is not audio or video, or has no audio stream. Unknown (no ffmpeg) is let through."""
+    if info is None:
+        return
+    if not info.is_media:
+        raise HTTPException(
+            status_code=422, detail="This file is not recognised as audio or video, whatever its name says. Try another file."
+        )
+    if not info.has_audio:
+        raise HTTPException(status_code=422, detail="This file has no audio track to transcribe. Try another file.")
+
+
+def _check_local_length(info: duration.MediaInfo | None) -> None:
+    """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
+    limit = duration.local_max_seconds()
+    length = info.seconds if info else None
+    if limit and length is not None and length > limit:
         raise HTTPException(
             status_code=413,
             detail=(
@@ -356,8 +380,10 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        info = await _probe_upload(path)  # the only ffmpeg call: the media check and the length check share it
+        _check_media(info)
         if job.get("engine") == "local" or job.get("diarize_only"):  # these run on the box
-            await _check_local_length(path)
+            _check_local_length(info)
         job["audio_path"] = str(path)
         await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
