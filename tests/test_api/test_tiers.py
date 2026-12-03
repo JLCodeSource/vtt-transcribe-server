@@ -1,0 +1,107 @@
+"""Tiers: a user's tier sets their storage allowance (and, further down, their retention); the default tier follows the
+platform's environment settings."""
+
+import asyncio
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from tests.test_api.conftest import PASSWORD
+from vtt_server.app import app
+from vtt_server.models import Tier, User
+from vtt_server.routes import transcription as tx
+
+
+@pytest.fixture
+def maker(three_users: async_sessionmaker[AsyncSession]) -> async_sessionmaker[AsyncSession]:
+    return three_users
+
+
+@pytest.fixture
+def client(maker: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
+    monkeypatch.delenv("VTT_DEFAULT_RETENTION_DAYS", raising=False)
+    assert maker
+    return TestClient(app)
+
+
+def bearer(client: TestClient, name: str) -> dict[str, str]:
+    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
+def put_in_tier(maker: async_sessionmaker[AsyncSession], name: str, tier: str, **settings: Any) -> None:
+    """Make (or update) the tier and move the user onto it, straight in the database."""
+
+    async def write() -> None:
+        async with maker() as db:
+            row = (await db.execute(select(Tier).where(Tier.name == tier))).scalar_one_or_none()
+            if row is None:
+                row = Tier(name=tier)
+                db.add(row)
+            for key, value in settings.items():
+                setattr(row, key, value)
+            user = (await db.execute(select(User).where(User.email == f"{name}@example.com"))).scalar_one()
+            user.tier_name = tier
+            await db.commit()
+
+    asyncio.run(write())
+
+
+def upload(client: TestClient, headers: dict[str, str]) -> Any:
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        return client.post(
+            "/api/transcribe", headers=headers, files={"file": ("a.mp3", b"audio", "audio/mpeg")}, data={"engine": "local"}
+        )
+
+
+def test_profile_shows_the_tier_and_its_allowance(client: TestClient, maker: async_sessionmaker[AsyncSession]) -> None:
+    alice = bearer(client, "alice")
+    tx.jobs["mine"] = {"job_id": "mine", "user_id": 2, "status": "completed", "file_size": 700}
+    put_in_tier(maker, "alice", "extended", storage_bytes=5000)
+    profile = client.get("/api/profile", headers=alice).json()
+    assert profile["tier"] == "extended"
+    assert profile["storage"] == {"used_bytes": 700, "cap_bytes": 5000}
+
+
+def test_the_default_tier_follows_the_platform_setting(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    alice = bearer(client, "alice")
+    assert client.get("/api/profile", headers=alice).json()["storage"]["cap_bytes"] is None
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "4096")
+    profile = client.get("/api/profile", headers=alice).json()
+    assert (profile["tier"], profile["storage"]["cap_bytes"]) == ("basic", 4096)
+
+
+def test_a_tier_can_lift_the_platform_cap(
+    client: TestClient, maker: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "4096")
+    put_in_tier(maker, "alice", "unlimited", storage_bytes=0)  # 0 is an explicit "no limit"
+    assert client.get("/api/profile", headers=bearer(client, "alice")).json()["storage"]["cap_bytes"] is None
+
+
+def test_uploads_are_checked_against_the_users_tier(client: TestClient, maker: async_sessionmaker[AsyncSession]) -> None:
+    put_in_tier(maker, "alice", "small", storage_bytes=10)  # each upload below is 5 bytes
+    alice, bob = bearer(client, "alice"), bearer(client, "bob")
+    assert upload(client, alice).status_code == 200
+    assert upload(client, alice).status_code == 200  # 5 + 5 == the allowance
+    refused = upload(client, alice)
+    assert refused.status_code == 413
+    assert "storage" in refused.json()["detail"].lower()
+    assert upload(client, bob).status_code == 200  # bob is on the default tier, which has no cap here
+
+
+def test_changing_the_tier_changes_the_next_upload(client: TestClient, maker: async_sessionmaker[AsyncSession]) -> None:
+    put_in_tier(maker, "alice", "small", storage_bytes=5)
+    alice = bearer(client, "alice")
+    assert upload(client, alice).status_code == 200
+    assert upload(client, alice).status_code == 413
+    put_in_tier(maker, "alice", "large", storage_bytes=1000)
+    assert upload(client, alice).status_code == 200
