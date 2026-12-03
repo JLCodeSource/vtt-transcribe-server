@@ -33,6 +33,8 @@ ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("DELETE", f"/admin/users/{OTHER}", None),
     ("GET", "/admin/requests", None),
     ("POST", f"/admin/requests/{OTHER}/approve", None),
+    ("POST", f"/admin/requests/{OTHER}/reject", None),
+    ("POST", f"/admin/requests/{OTHER}/block", None),
 ]
 
 

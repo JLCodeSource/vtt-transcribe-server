@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from tests.test_api.conftest import PASSWORD
 from vtt_server.app import app
 from vtt_server.models import User
 from vtt_server.routes import oauth as oauth_routes
@@ -251,3 +252,34 @@ def test_linking_a_legacy_oauth_account_keeps_it_approved(
     make_oauth_user(three_users, "alice", "google", None)
     callback(client, "google", google("g-1", "alice@example.com"))
     assert users(three_users)["alice"].approval == "approved"
+
+
+def block(client: TestClient, maker: async_sessionmaker[AsyncSession], name: str) -> None:
+    """Have the administrator block ``name``'s pending request."""
+    token = client.post("/auth/token", data={"username": "admin@example.com", "password": PASSWORD}).json()["access_token"]
+    user_id = users(maker)[name].id
+    r = client.post(f"/admin/requests/{user_id}/block", headers={"Authorization": f"Bearer {token}"})
+    assert r.status_code == 204, r.text
+
+
+def test_a_blocked_oauth_subject_cannot_sign_up_again_even_with_a_new_email(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    callback(client, "google", google("g-9", "new@example.com"))
+    block(client, three_users, "new")
+    assert callback(client, "google", google("g-9", "other@example.com")) == f"{FRONTEND}#error=registration_blocked"
+    assert "other" not in users(three_users)
+
+
+def test_a_blocked_email_cannot_sign_up_again_through_another_subject_or_a_password(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    callback(client, "google", google("g-9", "new@example.com"))
+    block(client, three_users, "new")
+    assert callback(client, "google", google("g-10", "New@example.com")) == f"{FRONTEND}#error=registration_blocked"
+    assert client.post("/auth/register", json={"email": "new@example.com", "password": PASSWORD}).status_code == 403
+    assert "new" not in users(three_users)
+
+
+def test_the_blocked_message_is_readable() -> None:
+    assert "registration_blocked" in oauth_routes.ERROR_MESSAGES

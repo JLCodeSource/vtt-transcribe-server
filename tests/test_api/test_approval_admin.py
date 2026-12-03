@@ -64,3 +64,30 @@ def test_only_a_pending_account_can_be_approved(client: TestClient) -> None:
     admin = bearer(client, "admin@example.com")
     assert client.post("/admin/requests/2/approve", headers=admin).status_code == 404  # alice is already approved
     assert client.post("/admin/requests/999/approve", headers=admin).status_code == 404
+
+
+def test_rejecting_removes_the_request_and_sends_a_short_notice(client: TestClient, smtp: list[Any]) -> None:
+    carol = request_account(client, "carol@example.com")
+    admin = bearer(client, "admin@example.com")
+    assert client.post(f"/admin/requests/{carol}/reject", headers=admin).status_code == 204
+    assert client.get("/admin/requests", headers=admin).json()["count"] == 0
+    refused = client.post("/auth/token", data={"username": "carol@example.com", "password": PASSWORD})
+    assert refused.status_code == 401  # the account is gone
+    assert ("carol@example.com", "Your VTT Transcribe account request") in [(to(m), m["Subject"]) for m in smtp]
+    request_account(client, "carol@example.com")  # a rejected person may ask again
+
+
+def test_blocking_removes_the_request_and_refuses_the_email_again(client: TestClient, smtp: list[Any]) -> None:
+    carol = request_account(client, "carol@example.com")
+    assert client.post(f"/admin/requests/{carol}/block", headers=bearer(client, "admin@example.com")).status_code == 204
+    assert ("carol@example.com", "Your VTT Transcribe account request") in [(to(m), m["Subject"]) for m in smtp]
+    again = client.post("/auth/register", json={"email": " Carol@Example.COM", "password": PASSWORD})
+    assert again.status_code == 403
+    assert again.json() == {"detail": "This email cannot register here."}
+
+
+def test_only_pending_accounts_can_be_rejected_or_blocked(client: TestClient) -> None:
+    admin = bearer(client, "admin@example.com")
+    assert client.post("/admin/requests/2/reject", headers=admin).status_code == 404
+    assert client.post("/admin/requests/2/block", headers=admin).status_code == 404
+    assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 200
