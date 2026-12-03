@@ -253,6 +253,19 @@
       </section>
 
       <section class="section">
+        <h3>Upload buffer</h3>
+        <p>
+          Using {sizeLabel(profile.buffer.used_bytes)}{profile.buffer.free_bytes === null
+            ? ''
+            : ` of ${sizeLabel(profile.buffer.cap_bytes ?? 0)}, ${sizeLabel(profile.buffer.free_bytes)} free`}
+        </p>
+        <p class="help">
+          Recordings that are queued or processing and the results you keep count against it. Space
+          frees up as jobs finish and as results expire or are deleted.
+        </p>
+      </section>
+
+      <section class="section">
         <h3>OpenAI API key</h3>
         {#if profile.has_openai_key}
           <p>Stored key: <code>{profile.openai_key_hint}</code></p>
