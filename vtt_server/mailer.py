@@ -147,12 +147,14 @@ def _add_link(text: str, body: str, label: str, path: str = "") -> tuple[str, st
 
 
 def verification_message(token: str) -> tuple[str, str, str]:
-    """(subject, plain text, html) with the link that confirms the address of someone who just signed up."""
-    link = _link(f"#verify-email={token}")
+    """(subject, plain text, html) with the link that confirms the address of someone who just signed up.
+
+    Without ``VTT_PUBLIC_URL`` there is no link to build, so the message carries the bare token instead.
+    """
     lead = "Please confirm this email address to finish signing up for VTT Transcribe."
-    text = f"Hello,\n\n{lead}\n\n{link or 'Confirmation code: ' + token}"
-    body = f"<p>Hello,</p><p>{html.escape(lead)}</p>"
-    body += f'<p><a href="{html.escape(link)}">Confirm my email</a></p>' if link else f"<p>Confirmation code: {html.escape(token)}</p>"
+    text, body = _add_link(f"Hello,\n\n{lead}", f"<p>Hello,</p><p>{lead}</p>", "Confirm my email", f"#verify-email={token}")
+    if not public_url():
+        text, body = f"{text}\n\nConfirmation code: {token}", f"{body}<p>Confirmation code: {html.escape(token)}</p>"
     tail = "The link works once and stops working after a while. If this was not you, ignore this message."
     return CONFIRM_SUBJECT, f"{text}\n\n{tail}", f"{body}<p>{tail}</p>"
 
