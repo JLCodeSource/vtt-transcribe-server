@@ -149,6 +149,17 @@ def welcome_message() -> tuple[str, str, str]:
     return "Welcome to VTT Transcribe", text, body
 
 
+def approved_message() -> tuple[str, str, str]:
+    """(subject, plain text, html) telling a user an administrator approved their account."""
+    link = _link()
+    text = "Hello,\n\nAn administrator has approved your VTT Transcribe account. You can use it now."
+    body = "<p>Hello,</p><p>An administrator has approved your VTT Transcribe account. You can use it now.</p>"
+    if link:
+        text += f"\n\nSign in: {link}"
+        body += f'<p><a href="{html.escape(link)}">Sign in</a></p>'
+    return "Your VTT Transcribe account is ready", text, body
+
+
 def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
     name = job.get("filename") or "your file"
     link = _link(f"?job={job['job_id']}") if job.get("job_id") else ""
@@ -176,6 +187,11 @@ def notify_welcome(email: str) -> None:
         return
     subject, text, body = welcome_message()
     _spawn(send_email(email, subject, text, body))
+
+
+async def send_approved(email: str) -> bool:
+    """Tell ``email`` their account was approved (skipped when SMTP is not configured)."""
+    return await send_email(email, *approved_message())
 
 
 def notify_job_finished(job: dict[str, Any]) -> None:

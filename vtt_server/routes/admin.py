@@ -1,16 +1,17 @@
-"""Administrator endpoints: review, deactivate, force a password reset for, and delete users."""
+"""Administrator endpoints: approve registration requests; review, deactivate, force a password reset for, delete users."""
 
 import secrets
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vtt_server import mailer
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
-from vtt_server.models import TranscriptionJob, User
+from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
 from vtt_server.routes.transcription import purge_job, purge_user_jobs
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -25,6 +26,7 @@ class AdminUser(BaseModel):
     is_superuser: bool
     must_change_password: bool
     oauth_provider: str | None
+    approval: str
     created_at: str
     job_count: int
 
@@ -34,6 +36,22 @@ class UserList(BaseModel):
 
     total: int
     users: list[AdminUser]
+
+
+class RegistrationRequest(BaseModel):
+    """An account waiting for approval: who, how they signed up ("password" or the OAuth provider) and when."""
+
+    id: int
+    email: str
+    provider: str
+    requested_at: str
+
+
+class RequestList(BaseModel):
+    """Every pending registration request, oldest first."""
+
+    count: int
+    requests: list[RegistrationRequest]
 
 
 class PasswordResetRequest(BaseModel):
@@ -58,6 +76,7 @@ def _view(user: User, job_count: int) -> AdminUser:
         is_superuser=user.is_superuser,
         must_change_password=user.must_change_password,
         oauth_provider=user.oauth_provider,
+        approval=user.approval,
         created_at=user.created_at.isoformat() if user.created_at else "",
         job_count=job_count,
     )
@@ -82,6 +101,49 @@ async def _other_active_admins(db: AsyncSession, excluding_id: int) -> int:
         .where(User.is_superuser.is_(True), User.is_active.is_(True), User.id != excluding_id)
     )
     return int((await db.execute(query)).scalar_one())
+
+
+async def _pending_user(db: AsyncSession, user_id: int) -> User:
+    """The account, if it is waiting for approval (404 otherwise, so a request can only be decided once)."""
+    user = await db.get(User, user_id)
+    if user is None or user.approval != APPROVAL_PENDING:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No pending request for this account")
+    return user
+
+
+@router.get("/requests", response_model=RequestList)
+async def list_requests(
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RequestList:
+    """Registration requests waiting for an administrator, oldest first, with their count."""
+    query = select(User).where(User.approval == APPROVAL_PENDING).order_by(User.created_at, User.id)
+    pending = (await db.execute(query)).scalars().all()
+    requests = [
+        RegistrationRequest(
+            id=u.id,
+            email=u.email,
+            provider=u.oauth_provider or "password",
+            requested_at=u.created_at.isoformat() if u.created_at else "",
+        )
+        for u in pending
+    ]
+    return RequestList(count=len(requests), requests=requests)
+
+
+@router.post("/requests/{user_id}/approve", response_model=AdminUser)
+async def approve_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> AdminUser:
+    """Activate a pending account and email its owner."""
+    user = await _pending_user(db, user_id)
+    user.approval = APPROVAL_APPROVED
+    await db.commit()
+    background.add_task(mailer.send_approved, user.email)
+    return _view(user, await _job_count(db, user.id))
 
 
 @router.get("/users", response_model=UserList)
