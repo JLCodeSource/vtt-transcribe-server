@@ -62,3 +62,50 @@ def test_health_accepts_the_expected_server_sha_as_a_prefix() -> None:
     """CI knows the full commit SHA; the image reports whatever length its build set."""
     result = run_check("check_health", "200", HEALTHY, SMOKE_EXPECT_SERVER_SHA="aaa1111ffffffffff")
     assert result.stdout.startswith("PASS health:")
+
+
+SHELL_PAGE = (
+    '<!doctype html><title>VTT Transcribe</title><div id="app"></div><script type="module" src="/assets/x.js"></script>'
+)
+
+
+def test_the_sign_in_page_passes_when_the_web_ui_shell_is_served() -> None:
+    result = run_check("check_signin", "200", SHELL_PAGE)
+    assert result.stdout.startswith("PASS signin:")
+    assert result.returncode == 0
+
+
+def test_the_sign_in_page_fails_on_a_bad_status() -> None:
+    result = run_check("check_signin", "502", "Bad Gateway")
+    assert result.stdout.startswith("FAIL signin:")
+    assert "502" in result.stdout
+    assert result.returncode == 1
+
+
+def test_the_sign_in_page_fails_when_the_answer_is_not_the_web_ui() -> None:
+    """A 200 that is not the app (an API-only image, Caddy's own page) leaves nobody able to sign in."""
+    result = run_check("check_signin", "200", '{"message":"vtt-transcribe server"}')
+    assert result.stdout.startswith("FAIL signin:")
+    assert result.returncode == 1
+
+
+def test_a_token_route_refuses_a_request_without_one() -> None:
+    for status in ("401", "403"):
+        result = run_check("check_api_refusal", status, "")
+        assert result.stdout.startswith("PASS api-auth:"), status
+        assert result.returncode == 0
+
+
+def test_an_api_route_that_answers_without_a_token_fails() -> None:
+    result = run_check("check_api_refusal", "200", "")
+    assert result.stdout.startswith("FAIL api-auth:")
+    assert "200" in result.stdout
+    assert result.returncode == 1
+
+
+def test_an_api_that_is_down_or_gone_does_not_count_as_a_refusal() -> None:
+    """502 and 404 are 'not refused': the route is not there to refuse anything."""
+    for status in ("404", "500", "502", "503", ""):
+        result = run_check("check_api_refusal", status, "")
+        assert result.stdout.startswith("FAIL api-auth:"), status
+        assert result.returncode == 1

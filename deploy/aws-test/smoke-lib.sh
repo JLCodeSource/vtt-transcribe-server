@@ -27,3 +27,9 @@ check_health() {
   fi
   verdict health "$problems" "the server's /health is wrong:" "healthy (server $server_sha, core $core_sha)"
 }
+
+# check_signin <status>: stdin is the body of GET / (the web UI's shell, which draws the sign-in page in the browser).
+check_signin() { :; }
+
+# check_api_refusal <status>: the status of an API route that needs a token (GET /api/profile), asked for without one.
+check_api_refusal() { :; }
