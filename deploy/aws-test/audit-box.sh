@@ -24,6 +24,14 @@ RELEASE_ENV=.release.env
 docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
 env_value PROD_SMTP_HOST | check_prod_smtp
 
+# Optional sign-in: when a provider's client ID is set its secret must be too. Only "set" or "unset" is passed on, never a value.
+for name in google github; do
+  upper=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
+  [ -n "$(env_value "PROD_${upper}_CLIENT_ID")" ] && id_state=set || id_state=unset
+  [ -n "$(env_value "PROD_${upper}_CLIENT_SECRET")" ] && secret_state=set || secret_state=unset
+  printf '%s %s %s\n' "$name" "$id_state" "$secret_state"
+done | check_prod_oauth
+
 # Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
 docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE </dev/null 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
 
@@ -36,7 +44,18 @@ caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_dat
 } | check_modes
 
 # Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
-secret_keys="SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD"
+secret_keys="
+  SECRET_KEY
+  SESSION_SECRET
+  ENCRYPTION_KEY
+  PROD_SECRET_KEY
+  PROD_SESSION_SECRET
+  PROD_ENCRYPTION_KEY
+  PROD_POSTGRES_PASSWORD
+  PROD_SMTP_PASSWORD
+  PROD_GOOGLE_CLIENT_SECRET
+  PROD_GITHUB_CLIENT_SECRET
+"
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")

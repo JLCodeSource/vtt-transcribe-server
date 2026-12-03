@@ -23,6 +23,15 @@ def seed_env(directory: Path, text: str) -> None:
     os.chmod(directory / ".env", 0o600)
 
 
+def fill_in(directory: Path, **values: str) -> None:
+    """Do what the operator does on the box: replace the empty placeholder line of each key with a value."""
+    text = (directory / ".env").read_text()
+    for key, value in values.items():
+        assert f"{key}=\n" in text, key
+        text = text.replace(f"{key}=\n", f"{key}={value}\n")
+    (directory / ".env").write_text(text)
+
+
 def test_creates_private_env_with_generated_secrets(tmp_path: Path) -> None:
     env = run(tmp_path)
 
@@ -129,11 +138,7 @@ def test_production_smtp_is_a_placeholder_for_the_operator_never_mailpit(tmp_pat
 
 def test_rerun_keeps_what_the_operator_filled_in_and_the_production_secrets(tmp_path: Path) -> None:
     first = run(tmp_path)
-    text = (tmp_path / ".env").read_text()
-    text = text.replace("PROD_SMTP_HOST=\n", "PROD_SMTP_HOST=smtp.example.test\n").replace(
-        "PROD_SMTP_USER=\n", "PROD_SMTP_USER=mailer\n"
-    )
-    (tmp_path / ".env").write_text(text)
+    fill_in(tmp_path, PROD_SMTP_HOST="smtp.example.test", PROD_SMTP_USER="mailer")
 
     second = run(tmp_path)
 
@@ -155,3 +160,21 @@ def test_the_maintenance_switch_is_never_overwritten(tmp_path: Path) -> None:
 
     assert (tmp_path / ".env").read_text().count("VTT_MAINTENANCE=") == 1
     assert run(tmp_path)["VTT_MAINTENANCE"] == "on"
+
+
+def test_production_oauth_settings_are_empty_placeholders_the_operator_fills_in(tmp_path: Path) -> None:
+    """Both providers start off (empty): production still starts, and no client secret is ever in the repo."""
+    env = run(tmp_path)
+
+    for key in ("PROD_GOOGLE_CLIENT_ID", "PROD_GOOGLE_CLIENT_SECRET", "PROD_GITHUB_CLIENT_ID", "PROD_GITHUB_CLIENT_SECRET"):
+        assert env[key] == "", key
+
+
+def test_rerun_never_overwrites_an_oauth_value_the_operator_set(tmp_path: Path) -> None:
+    run(tmp_path)
+    fill_in(tmp_path, PROD_GOOGLE_CLIENT_ID="abc.example.test")
+
+    second = run(tmp_path)
+
+    assert second["PROD_GOOGLE_CLIENT_ID"] == "abc.example.test"
+    assert (tmp_path / ".env").read_text().count("PROD_GOOGLE_CLIENT_ID=") == 1
