@@ -50,3 +50,42 @@ def run_with_stub_bin(
     """Run a host script with `bin_dir` first on PATH (its stub docker/aws) and $LOG naming the file the stubs record to."""
     full_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "LOG": str(log), **env}
     return subprocess.run([str(script), *args], input=stdin, capture_output=True, text=True, env=full_env, check=False)
+
+
+BACKUP_ACCOUNT = "111111111111"
+_BACKUP_STUB = r"""#!/bin/sh
+echo "$*" >> "$LOG"
+sdir=""
+for a; do case $a in *:/s) sdir=${a%:/s} ;; esac; done
+tables() { printf '%s' "${1:-api_keys|0\ntranscription_jobs|2\nusers|3\n}"; }
+case "$*" in
+  *"sts get-caller-identity"*) echo @@ACCOUNT@@ ;;
+  *"s3 ls"*)
+    echo "2026-12-01 03:31:00 5 prod/20261201T030000Z/SHA256SUMS"
+    echo "2026-12-02 03:31:00 5 prod/20261202T030000Z/SHA256SUMS"
+    echo "2026-12-02 03:30:00 5 prod/20261202T030000Z/db.dump"
+    echo "2026-12-03 03:30:00 5 prod/20261203T030000Z/db.dump" ;;
+  *"s3 cp"*)
+    for last; do :; done
+    case ${last##*/} in
+      db.dump) echo PGDMP > "$sdir/db.dump"; [ -z "${STUB_CORRUPT:-}" ] || echo tampered >> "$sdir/db.dump" ;;
+      tables.txt) tables "${STUB_TABLES:-}" | sed 's/\\n/\n/g' > "$sdir/tables.txt" ;;
+      files.tar.gz) echo old-archive > "$sdir/files.tar.gz" ;;
+      SHA256SUMS)
+        (cd "$sdir"
+         echo PGDMP > db.dump; tables "${STUB_TABLES:-}" | sed 's/\\n/\n/g' > tables.txt
+         if [ -n "${STUB_OLD_FORMAT:-}" ]; then echo old-archive > files.tar.gz; sha256sum db.dump files.tar.gz tables.txt
+         else sha256sum db.dump tables.txt; fi > SHA256SUMS
+         rm -f db.dump tables.txt files.tar.gz) ;;
+    esac ;;
+  *pg_restore*) [ -z "${STUB_RESTORE_FAIL:-}" ] || exit 1 ;;
+  *psql*) tables "${STUB_RESTORED:-${STUB_TABLES:-}}" | sed 's/\\n/\n/g' ;;
+@@EXTRA@@esac
+exit 0
+"""
+
+
+def stub_backup_docker(extra_arms: str = "") -> str:
+    """A stub `docker` for the backup-restoring scripts: it records its arguments in $LOG and plays the AWS CLI (a bucket of
+    fake backups, 20261203T030000Z unfinished), pg_restore and psql. `extra_arms` adds `case` arms (before esac)."""
+    return _BACKUP_STUB.replace("@@ACCOUNT@@", BACKUP_ACCOUNT).replace("@@EXTRA@@", extra_arms)

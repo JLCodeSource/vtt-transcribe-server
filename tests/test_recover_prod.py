@@ -11,43 +11,13 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR, run_with_stub_bin, write_executable
+from tests import AWS_TEST_DIR, BACKUP_ACCOUNT, run_with_stub_bin, stub_backup_docker, write_executable
 
 SCRIPT = AWS_TEST_DIR / "recover-prod.sh"
 DOMAIN = "vtt-transcribe.co.uk"
 BACKUP = "20261202T030000Z"
-ACCOUNT = "111111111111"
-STUB_DOCKER = f"""#!/bin/sh
-echo "$*" >> "$LOG"
-sdir=""
-for a; do case $a in *:/s) sdir=${{a%:/s}} ;; esac; done
-tables() {{ printf '%s' "${{1:-api_keys|0\\ntranscription_jobs|2\\nusers|3\\n}}"; }}
-case "$*" in
-  *"sts get-caller-identity"*) echo {ACCOUNT} ;;
-  *"s3 ls"*)
-    echo "2026-12-01 03:31:00 5 prod/20261201T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:31:00 5 prod/20261202T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:30:00 5 prod/20261202T030000Z/db.dump"
-    echo "2026-12-03 03:30:00 5 prod/20261203T030000Z/db.dump" ;;
-  *"s3 cp"*)
-    for last; do :; done
-    case ${{last##*/}} in
-      db.dump) echo PGDMP > "$sdir/db.dump"; [ -z "${{STUB_CORRUPT:-}}" ] || echo tampered >> "$sdir/db.dump" ;;
-      tables.txt) tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > "$sdir/tables.txt" ;;
-      files.tar.gz) echo old-archive > "$sdir/files.tar.gz" ;;
-      SHA256SUMS)
-        (cd "$sdir"
-         echo PGDMP > db.dump; tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > tables.txt
-         if [ -n "${{STUB_OLD_FORMAT:-}}" ]; then echo old-archive > files.tar.gz; sha256sum db.dump files.tar.gz tables.txt
-         else sha256sum db.dump tables.txt; fi > SHA256SUMS
-         rm -f db.dump tables.txt files.tar.gz) ;;
-    esac ;;
-  *pg_restore*) [ -z "${{STUB_RESTORE_FAIL:-}}" ] || exit 1 ;;
-  *psql*) tables "${{STUB_RESTORED:-${{STUB_TABLES:-}}}}" | sed 's/\\\\n/\\n/g' ;;
-  *"exec -T server"*) [ -z "${{STUB_HEALTH_FAIL:-}}" ] || exit 1 ;;
-esac
-exit 0
-"""
+ACCOUNT = BACKUP_ACCOUNT
+STUB_DOCKER = stub_backup_docker('  *"exec -T server"*) [ -z "${STUB_HEALTH_FAIL:-}" ] || exit 1 ;;\n')
 
 
 class Box:
