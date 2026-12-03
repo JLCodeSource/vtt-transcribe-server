@@ -44,3 +44,10 @@ def test_a_failed_ssh_connection_fails_the_audit(tmp_path: Path) -> None:
     result = run_audit(tmp_path, ssh_exit=255)
     assert "FAIL box: could not run the box checks (ssh exit 255)" in result.stdout
     assert result.returncode == 1
+
+
+def test_a_box_half_that_stops_early_fails_the_audit(tmp_path: Path) -> None:
+    """ssh exits 0 but the script never reached its end (cut off, or a shell that died quietly): no sentinel."""
+    result = run_audit(tmp_path, ssh_out="PASS sshd: ok")
+    assert "FAIL box: the box checks stopped early (no 'END box' line)" in result.stdout
+    assert result.returncode == 1
