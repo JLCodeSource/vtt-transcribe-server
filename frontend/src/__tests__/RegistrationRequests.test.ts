@@ -7,12 +7,14 @@ const carol = {
   id: 4,
   email: 'carol@example.com',
   provider: 'password',
+  email_verified: true,
   requested_at: '2026-12-01T09:30:00Z',
 };
 const dave = {
   id: 5,
   email: 'dave@example.com',
   provider: 'google',
+  email_verified: true,
   requested_at: '2026-12-02T10:00:00Z',
 };
 const noContent = { ok: true, status: 204, json: async () => ({}) };
@@ -38,6 +40,28 @@ describe('RegistrationRequests', () => {
     expect(screen.getByText('2026-12-01 09:30')).toBeTruthy();
     expect(calls()[0][0]).toBe('/admin/requests');
     expect((calls()[0][1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
+  });
+
+  it('marks an unverified request and will not approve it', async () => {
+    fetchFn().mockResolvedValue(
+      ok({ count: 2, requests: [{ ...carol, email_verified: false }, dave] })
+    );
+    render(RegistrationRequests, { token: 'tok' });
+    await screen.findByText('carol@example.com');
+    expect(screen.getByText('unverified')).toBeTruthy();
+    expect(screen.getByText('verified')).toBeTruthy();
+    expect(
+      (screen.getByRole('button', { name: 'Approve carol@example.com' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(true);
+    expect(
+      (screen.getByRole('button', { name: 'Approve dave@example.com' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(false);
+    expect(
+      (screen.getByRole('button', { name: 'Reject carol@example.com' }) as HTMLButtonElement)
+        .disabled
+    ).toBe(false);
   });
 
   it('says when nobody is waiting', async () => {

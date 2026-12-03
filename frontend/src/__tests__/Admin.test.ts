@@ -35,6 +35,21 @@ describe('Admin', () => {
     );
   });
 
+  it('flags an account whose email is not verified', async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ok({
+        total: 2,
+        users: [
+          user({ email_verified: true }),
+          user({ id: 3, email: 'carol@example.com', email_verified: false }),
+        ],
+      })
+    );
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    await screen.findByText('carol@example.com');
+    expect(screen.getAllByText('unverified')).toHaveLength(1);
+  });
+
   it('lists users with the bearer token and hides actions on your own row', async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
       ok({
