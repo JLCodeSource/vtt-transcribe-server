@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
-from vtt_server import jobqueue, mailer, retention, versions
+from vtt_server import duration, jobqueue, mailer, retention, versions
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
@@ -180,6 +180,80 @@ def test_jobs_survive_a_restart_and_unfinished_ones_are_requeued(
     assert clean_jobs["running"]["status"] == "pending"
     assert clean_jobs["running"]["secret"] == "enc"  # the encrypted per-job key is kept until it ends
     assert [j["job_id"] for j in jobqueue.waiting(clean_jobs)] == ["running", "waiting"]  # FIFO preserved
+
+
+def restart(clean_jobs: dict[str, dict[str, Any]]) -> int:
+    """Simulate the server dying and starting again: forget memory, recover from the database."""
+
+    async def scenario() -> int:
+        clean_jobs.clear()
+        with patch.object(jobqueue.queue, "ensure_running"):
+            return await jobqueue.recover(clean_jobs)
+
+    return asyncio.run(scenario())
+
+
+def start_running(clean_jobs: dict[str, dict[str, Any]], job_id: str) -> None:
+    """What the worker does when it picks a job up: mark it processing and persist that."""
+    clean_jobs[job_id].update(status="processing", step="transcribing")
+    asyncio.run(store.save(clean_jobs[job_id]))
+
+
+def test_a_job_that_was_running_when_the_server_died_counts_the_restart(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VTT_MAX_JOB_RESTARTS", raising=False)
+    asyncio.run(store.save(make_job("running", status="processing", step="transcribing")))
+    asyncio.run(store.save(make_job("waiting")))
+
+    assert restart(clean_jobs) == 2
+
+    assert clean_jobs["running"]["restarts"] == 1
+    assert "restarts" not in clean_jobs["waiting"]  # it never ran, so nothing to count
+    assert restart(clean_jobs) == 2  # the pending job runs, the count is read back from the database
+    assert clean_jobs["running"]["restarts"] == 1
+
+
+def test_a_job_that_keeps_killing_the_server_is_failed_after_n_restarts(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", "2")
+    asyncio.run(store.save(make_job("loop", status="processing", step="transcribing", secret="enc")))
+
+    for expected in (1, 2):  # re-queued twice, each time it starts and the server dies again
+        assert restart(clean_jobs) == 1
+        assert clean_jobs["loop"]["restarts"] == expected
+        start_running(clean_jobs, "loop")
+
+    assert restart(clean_jobs) == 0  # the third crash: no more tries
+    job = clean_jobs["loop"]
+    assert job["status"] == "failed"
+    assert job["step"] == "failed"
+    assert "stopped" in job["error"] and "memory" in job["error"]
+    assert job["completed_at"]
+    assert "secret" not in job
+    assert asyncio.run(store.load_all())[0]["status"] == "failed"  # persisted: stays failed after another restart
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["loop"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(("setting", "tries"), [("0", 0), ("1", 1), ("5", 5), ("abc", 2), ("-1", 2), ("", 2)])
+def test_the_restart_limit_is_configurable_and_defaults_to_two(
+    clean_jobs: dict[str, dict[str, Any]],
+    db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    tries: int,
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", setting)
+    asyncio.run(store.save(make_job("j", status="processing")))
+
+    for _ in range(tries):
+        assert restart(clean_jobs) == 1
+        start_running(clean_jobs, "j")
+
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["j"]["status"] == "failed"
 
 
 def test_removing_a_job_deletes_its_row(clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession]) -> None:
@@ -533,7 +607,7 @@ def test_finished_job_emails_the_owner_unless_opted_out(
                 await session.commit()
         job = make_job("n", user_id=1, status="processing")
         clean_jobs["n"] = job
-        await tx._finish(job, "completed")
+        await tx.finish_job(job, "completed")
         await asyncio.gather(*list(mailer._tasks))
 
     asyncio.run(scenario(opt_out=False))
@@ -658,3 +732,105 @@ def test_engines_reports_the_upload_limit(client: TestClient, db: Any, monkeypat
     monkeypatch.setattr("vtt_server.routes.transcription.MAX_FILE_SIZE", 777)
     h = login(client, "alice")
     assert client.get("/api/engines", headers=h).json()["max_upload_bytes"] == 777
+
+
+# ---- local jobs are refused when the audio is too long for the box ----
+
+
+def probe_says(monkeypatch: pytest.MonkeyPatch, seconds: float | None) -> list[Path]:
+    """Make every probe report ``seconds``; returns the list of probed paths."""
+    probed: list[Path] = []
+
+    def fake(path: Path) -> float | None:
+        probed.append(path)
+        return seconds
+
+    monkeypatch.setattr(duration, "probe_seconds", fake)
+    return probed
+
+
+def post_job(client: TestClient, headers: dict[str, str], url: str = "/api/transcribe", **data: str) -> Any:
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        return client.post(url, headers=headers, files={"file": ("a.mp3", b"audio", "audio/mpeg")}, data=data)
+
+
+def test_a_local_job_over_the_length_limit_is_refused_before_queuing(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probe_says(monkeypatch, 750)
+
+    refused = post_job(client, login(client, "alice"), engine="local")
+
+    assert refused.status_code == 413
+    detail = refused.json()["detail"]
+    assert "12.5 minutes" in detail
+    assert "10 minutes" in detail
+    assert "openai" in detail.lower()
+    assert tx.jobs == {}
+    assert list(tmp_path.iterdir()) == []  # the refused upload left nothing behind
+
+
+def test_a_local_job_at_the_limit_is_accepted(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "600")
+    probe_says(monkeypatch, 600)
+
+    assert post_job(client, login(client, "alice"), engine="local").status_code == 200
+
+
+def test_the_limit_is_configurable(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "1800")
+    probe_says(monkeypatch, 1500)
+    alice = login(client, "alice")
+    assert post_job(client, alice, engine="local").status_code == 200
+
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "1200")
+    assert post_job(client, alice, engine="local").status_code == 413
+
+
+def test_zero_turns_the_limit_off_and_skips_the_probe(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "0")
+    probed = probe_says(monkeypatch, 99999)
+
+    assert post_job(client, login(client, "alice"), engine="local").status_code == 200
+    assert probed == []
+
+
+def test_the_openai_engine_is_not_limited_or_probed(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probed = probe_says(monkeypatch, 99999)
+
+    assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
+    assert probed == []
+
+
+def test_diarization_only_jobs_run_on_the_box_so_they_are_limited_too(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probe_says(monkeypatch, 3600)
+
+    refused = post_job(client, login(client, "alice"), url="/api/diarize")
+
+    assert refused.status_code == 413
+    assert "60 minutes" in refused.json()["detail"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_unknown_length_is_let_through_and_a_hung_probe_is_refused(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    alice = login(client, "alice")
+    probe_says(monkeypatch, None)  # not told by ffmpeg: the job itself reports an unreadable file
+    assert post_job(client, alice, engine="local").status_code == 200
+
+    def hung(_path: Path) -> float:
+        raise duration.ProbeTimeoutError
+
+    monkeypatch.setattr(duration, "probe_seconds", hung)
+    refused = post_job(client, alice, engine="local")
+
+    assert refused.status_code == 422
+    assert "length" in refused.json()["detail"].lower()
+    assert len(list(tmp_path.iterdir())) == 1  # only the accepted job's folder

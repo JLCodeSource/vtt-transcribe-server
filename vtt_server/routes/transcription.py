@@ -21,7 +21,7 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import mailer, media, retention, versions
+from vtt_server import duration, mailer, media, retention, versions
 from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -48,6 +48,7 @@ from vtt_server.jobqueue import (
 from vtt_server.jobqueue import queue as job_queue  # noqa: F401
 from vtt_server.jobstore import store
 from vtt_server.models import User
+from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
 router = APIRouter(prefix="/api", tags=["transcription"], dependencies=[Depends(get_current_active_user)])
@@ -97,11 +98,7 @@ DEFAULT_MAX_UPLOAD = 4 * 1024**3
 
 
 def _configured_max_upload() -> int:
-    try:
-        value = int(os.environ.get("MAX_UPLOAD_SIZE") or DEFAULT_MAX_UPLOAD)
-    except ValueError:
-        return DEFAULT_MAX_UPLOAD
-    return value if value > 0 else DEFAULT_MAX_UPLOAD
+    return positive_int_env("MAX_UPLOAD_SIZE", DEFAULT_MAX_UPLOAD)
 
 
 MAX_FILE_SIZE = _configured_max_upload()
@@ -247,6 +244,12 @@ def _check_engine(engine: str, api_key: str | None) -> None:
         raise HTTPException(status_code=422 if "api_key" in str(exc) else 400, detail=str(exc)) from exc
 
 
+def _require_filename(file: UploadFile) -> None:
+    if not file.filename:
+        logger.warning("Job creation failed: missing filename")
+        raise HTTPException(status_code=422, detail="File must have a filename")
+
+
 def validate_num_speakers(num_speakers: int | None) -> None:
     if num_speakers is not None and not 1 <= num_speakers <= MAX_SPEAKERS:
         raise HTTPException(status_code=422, detail=f"num_speakers must be between 1 and {MAX_SPEAKERS}")
@@ -315,6 +318,31 @@ async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = No
     return size
 
 
+def _minutes(seconds: float) -> str:
+    return f"{round(seconds / 60, 1):g} minutes"
+
+
+async def _check_local_length(path: Path) -> None:
+    """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
+    limit = duration.local_max_seconds()
+    if not limit:
+        return
+    try:
+        length = await asyncio.to_thread(duration.probe_seconds, path)
+    except duration.ProbeTimeoutError:
+        raise HTTPException(
+            status_code=422, detail="Could not read the length of the audio in time. Try another file."
+        ) from None
+    if length is not None and length > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"This recording is {_minutes(length)} long, but this server's local engine accepts up to {_minutes(limit)} "
+                "(longer files need more memory than it has). Use the OpenAI engine, or split the file."
+            ),
+        )
+
+
 async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
@@ -328,6 +356,8 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        if job.get("engine") == "local" or job.get("diarize_only"):  # these run on the box
+            await _check_local_length(path)
         job["audio_path"] = str(path)
         await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
@@ -392,9 +422,7 @@ async def create_transcription_job(
     """
     logger.info("Creating transcription job", extra={"file_name": file.filename, "diarize": diarize, "engine": engine})
 
-    if not file.filename:
-        logger.warning("Job creation failed: missing filename")
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     stored_key = await resolve_openai_key(user.id, api_key) if engine == "openai" else api_key
@@ -496,8 +524,7 @@ async def detect_language(
     Returns:
         Detected language code and original filename
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     file_ext = _supported_extension(file.filename)
 
@@ -573,8 +600,7 @@ async def create_diarization_job(
     Returns:
         Job ID and status
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     validate_num_speakers(num_speakers)
@@ -636,7 +662,7 @@ async def run_job(job: dict[str, Any]) -> None:
     )
 
 
-async def _finish(job: dict[str, Any], status: str, error: str | None = None) -> None:
+async def finish_job(job: dict[str, Any], status: str, error: str | None = None) -> None:
     """Common end of a job: final status, timestamps, expiry, secrets dropped, persisted, owner notified."""
     job["status"] = status
     job["step"] = {"completed": "done", "failed": "failed", "cancelled": "cancelled"}[status]
@@ -681,15 +707,15 @@ async def _process_diarization(
         versions.set_original(job, speakers.turns_to_segments(turns))  # text-less: the turns are the segments
         versions.add_diarization(job, turns, num_speakers, labels=[t[2] for t in turns])
         _emit_progress(job_id, "Diarization complete", "diarization")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
     except JobCancelled:
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception("Diarization job failed", extra={"job_id": job_id})
         reason = friendly_error(e)
         _emit_progress(job_id, f"Diarization failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 async def _process_transcription(
@@ -765,7 +791,7 @@ async def _process_transcription(
             _emit_progress(job_id, f"Translation to {translate_to} complete", "translation")
 
         _emit_progress(job_id, "Job completed successfully", "info")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
 
         logger.info(
             "Transcription job completed successfully",
@@ -779,7 +805,7 @@ async def _process_transcription(
     except JobCancelled:
         logger.info("Transcription job cancelled", extra={"job_id": job_id})
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception(
             "Transcription job failed",
@@ -787,7 +813,7 @@ async def _process_transcription(
         )
         reason = friendly_error(e)
         _emit_progress(job_id, f"Transcription failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 def make_transcriber(engine: str, api_key: str | None) -> Any:

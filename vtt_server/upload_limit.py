@@ -13,13 +13,18 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 DEFAULT_MAX_BODY = 1024 * 1024
 
 
+def positive_int_env(name: str, default: int) -> int:
+    """An integer from the environment; ``default`` when unset, not a number or not positive."""
+    try:
+        value = int(os.environ.get(name) or default)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
 def max_body_size() -> int:
     """The cap for non-upload bodies: ``VTT_MAX_BODY_SIZE`` bytes, or 1 MiB when unset, not a number or not positive."""
-    try:
-        value = int(os.environ.get("VTT_MAX_BODY_SIZE") or DEFAULT_MAX_BODY)
-    except ValueError:
-        return DEFAULT_MAX_BODY
-    return value if value > 0 else DEFAULT_MAX_BODY
+    return positive_int_env("VTT_MAX_BODY_SIZE", DEFAULT_MAX_BODY)
 
 
 # Room for the form fields and multipart framing around the file itself.

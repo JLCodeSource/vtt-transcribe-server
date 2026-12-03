@@ -699,13 +699,20 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
 - **Production model: `base`** (what was measured). `small` and larger were not measured and are bigger: don't use them
   here. Diarization, not the model, is most of the memory.
 - **About 10 minutes of audio is what 2 GB is known to handle** for a local+diarization job. Longer files need
-  proportionally more, so past ~20 minutes they will swap and may be OOM-killed at the container's cap. For longer
-  recordings use `engine=openai` (no local memory) or a bigger instance; bead `vtt-local-duration-cap` tracks refusing long
-  local jobs up front.
+  proportionally more, so past ~20 minutes they swap and may be OOM-killed at the container's cap. The server therefore
+  **refuses a local job longer than `VTT_LOCAL_MAX_SECONDS`** (default **600**, ten minutes, the measured size) with a
+  `413` that names the length, the limit and the OpenAI alternative, before the job is queued. It applies to
+  `engine=local` and to diarization-only jobs (also on-box), not to `engine=openai`. The length is read with a bounded
+  `ffmpeg -i` call (argument list, 10 s timeout; a hung probe is refused with `422`, an unreadable length is let through
+  and the job reports the bad file itself). Set `0` to switch the limit off, or raise it on a bigger instance (about 1.1 GB
+  per 10 minutes with diarization). For longer recordings use `engine=openai` or a bigger instance.
 - **Swap: 2 GB** (the box already has a 2 GB file). It is what absorbs the ~550 MB overshoot above, plus bursts. Less than
   ~1 GB breaks the budget (`tests/test_memory_budget.py` checks that the caps fit RAM plus the swap in the file).
-- **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running. A job that always
-  runs the container out of memory therefore loops; cancel it or restart without it.
+- **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running, but only
+  `VTT_MAX_JOB_RESTARTS` times (default **2**). The count is stored with the job, so it survives restarts; the next
+  time the server starts and finds the job still running, the job is marked `failed` with the reason (it probably needs
+  more memory than the server has) and the owner is notified, instead of looping. A restart for any reason while a job
+  runs (a deploy included) uses one of the tries. `0` never re-queues a running job.
 - What the box can't do: serve several local jobs in parallel, transcribe long recordings locally, or keep both stacks
   fast while edge runs local jobs. What it can: production plus edge idle together, one 10-minute local job at a time, any
   number of `engine=openai` jobs.
