@@ -73,12 +73,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Upload bodies over MAX_UPLOAD_SIZE are refused before the multipart parser spools them to disk (and before auth runs).
-app.add_middleware(
-    UploadSizeLimit,
-    limit=lambda: transcription.MAX_FILE_SIZE,
-    paths=frozenset({"/api/transcribe", "/api/diarize", "/api/detect-language"}),
-)
+# Upload bodies (every route with an UploadFile) over MAX_UPLOAD_SIZE are refused before the multipart parser spools
+# them to disk (and before auth runs).
+app.add_middleware(UploadSizeLimit, limit=lambda: transcription.MAX_FILE_SIZE)
 
 # Session middleware for OAuth state management (CSRF protection)
 # Generate secure secret with: python -c "import secrets; print(secrets.token_hex(32))"
