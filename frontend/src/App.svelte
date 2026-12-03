@@ -249,13 +249,13 @@
     }
   }
 
+  // Sign in with a password and keep the session.
+  async function signIn(email: string, password: string) {
+    startSession(await loginWithPassword(email, password), email);
+  }
+
   const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
-    withLoginState(async () =>
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      )
-    );
+    withLoginState(() => signIn(event.detail.email, event.detail.password));
 
   const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
     withLoginState(async () => {
@@ -286,10 +286,7 @@
         return;
       }
 
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
+      await signIn(event.detail.email, event.detail.password);
     });
 
   const handleResend = (event: CustomEvent<{ email: string }>) =>
