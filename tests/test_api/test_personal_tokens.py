@@ -23,6 +23,16 @@ def sign_in(client: TestClient, email: str = "alice@example.com") -> dict[str, s
     return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
+def stored_tokens(maker: async_sessionmaker[AsyncSession]) -> list[PersonalAccessToken]:
+    import asyncio
+
+    async def rows() -> list[PersonalAccessToken]:
+        async with maker() as db:
+            return list((await db.execute(select(PersonalAccessToken))).scalars())
+
+    return asyncio.run(rows())
+
+
 def make_token(client: TestClient, email: str = "alice@example.com", name: str = "laptop") -> dict[str, str]:
     r = client.post("/api/tokens", json={"name": name}, headers=sign_in(client, email))
     assert r.status_code == 201, r.text
@@ -46,15 +56,10 @@ def test_listing_never_shows_the_token(client: TestClient) -> None:
 
 
 def test_only_a_hash_of_the_token_is_stored(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
-    import asyncio
 
     made = make_token(client)
 
-    async def rows() -> list[PersonalAccessToken]:
-        async with three_users() as db:
-            return list((await db.execute(select(PersonalAccessToken))).scalars())
-
-    (row,) = asyncio.run(rows())
+    (row,) = stored_tokens(three_users)
     assert row.token_hash == hashlib.sha256(made["token"].encode()).hexdigest()
     assert made["token"] not in {row.token_hash, row.prefix}
 
@@ -148,15 +153,9 @@ def test_a_token_cannot_make_more_tokens(client: TestClient) -> None:
 
 
 def test_deleting_an_account_deletes_its_tokens(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
-    import asyncio
-
     made = make_token(client)
     r = client.request("DELETE", "/api/profile", json={"password": PASSWORD}, headers=sign_in(client))
     assert r.status_code == 204, r.text
 
-    async def count() -> int:
-        async with three_users() as db:
-            return len(list((await db.execute(select(PersonalAccessToken))).scalars()))
-
-    assert asyncio.run(count()) == 0
+    assert stored_tokens(three_users) == []
     assert client.get("/api/engines", headers=bearer(made)).status_code == 401
