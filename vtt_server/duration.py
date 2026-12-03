@@ -1,7 +1,7 @@
-"""Audio duration, for the local-engine length cap.
+"""The upload probe: is it media, does it have audio, how long (the length feeds the local-engine cap).
 
-The probe is ``ffmpeg -i <file>`` with no output: ffmpeg prints the container's duration and exits at once, without
-decoding. (The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers
+The probe is ``ffmpeg -i <file>`` with no output: ffmpeg prints the container's duration and lists its streams and exits
+at once, without decoding. One call tells the length, whether the file is media at all, and whether it has audio. (The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers
 in core releases newer than the one it pins.) It runs as an argument list, never through a shell, and is killed
 after :data:`PROBE_TIMEOUT_SECONDS`.
 """
@@ -22,6 +22,8 @@ PROBE_TIMEOUT_SECONDS = 10
 DEFAULT_LOCAL_MAX_SECONDS = 600
 
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
+_INPUT = re.compile(r"^Input #\d+", re.MULTILINE)
+_AUDIO_STREAM = re.compile(r"^\s*Stream #\S+: Audio:", re.MULTILINE)
 
 
 class ProbeTimeoutError(Exception):
@@ -37,12 +39,8 @@ class MediaInfo:
     is_media: bool
 
 
-def probe(path: Path) -> MediaInfo | None:  # stub: the real probe comes with the next commit
-    return MediaInfo(seconds=None, has_audio=True, is_media=True)
-
-
-def probe_seconds(path: Path) -> float | None:
-    """The audio length in seconds; ``None`` when it cannot be told (unknown duration, or ffmpeg is not installed).
+def probe(path: Path) -> MediaInfo | None:
+    """What ffmpeg says about the file; ``None`` when ffmpeg is not installed (nothing can be told).
 
     Raises :class:`ProbeTimeoutError` when ffmpeg hangs.
     """
@@ -50,15 +48,20 @@ def probe_seconds(path: Path) -> float | None:
     try:
         proc = subprocess.run(cmd, capture_output=True, check=False, timeout=PROBE_TIMEOUT_SECONDS)  # noqa: S603
     except FileNotFoundError:
-        logger.warning("ffmpeg is not installed: audio length is not checked")
+        logger.warning("ffmpeg is not installed: uploads are not checked for media or length")
         return None
     except subprocess.TimeoutExpired as exc:
         raise ProbeTimeoutError from exc
-    match = _DURATION.search(proc.stderr.decode(errors="replace"))
-    if match is None:
-        return None
-    hours, minutes, seconds = match.groups()
-    return int(hours) * 3600 + int(minutes) * 60 + float(seconds)
+    output = proc.stderr.decode(errors="replace")
+    match = _DURATION.search(output)
+    seconds = None
+    if match is not None:
+        hours, minutes, secs = match.groups()
+        seconds = int(hours) * 3600 + int(minutes) * 60 + float(secs)
+    # ffmpeg prints "Input #0, ..." once it has recognised a container, even though this run (no output) exits non-zero
+    return MediaInfo(
+        seconds=seconds, has_audio=_AUDIO_STREAM.search(output) is not None, is_media=_INPUT.search(output) is not None
+    )
 
 
 def local_max_seconds() -> float:

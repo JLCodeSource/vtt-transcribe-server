@@ -322,18 +322,31 @@ def _minutes(seconds: float) -> str:
     return f"{round(seconds / 60, 1):g} minutes"
 
 
-async def _check_local_length(path: Path) -> None:
+async def _probe_upload(path: Path) -> duration.MediaInfo | None:
+    """The one ffmpeg probe of an upload; a hung probe refuses it (422)."""
+    try:
+        return await asyncio.to_thread(duration.probe, path)
+    except duration.ProbeTimeoutError:
+        raise HTTPException(status_code=422, detail="Could not read the length of the audio in time. Try another file.") from None
+
+
+def _check_media(info: duration.MediaInfo | None) -> None:
+    """Refuse (422) a file that is not audio or video, or has no audio stream. Unknown (no ffmpeg) is let through."""
+    if info is None:
+        return
+    if not info.is_media:
+        raise HTTPException(
+            status_code=422, detail="This file is not recognised as audio or video, whatever its name says. Try another file."
+        )
+    if not info.has_audio:
+        raise HTTPException(status_code=422, detail="This file has no audio track to transcribe. Try another file.")
+
+
+def _check_local_length(info: duration.MediaInfo | None) -> None:
     """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
     limit = duration.local_max_seconds()
-    if not limit:
-        return
-    try:
-        length = await asyncio.to_thread(duration.probe_seconds, path)
-    except duration.ProbeTimeoutError:
-        raise HTTPException(
-            status_code=422, detail="Could not read the length of the audio in time. Try another file."
-        ) from None
-    if length is not None and length > limit:
+    length = info.seconds if info else None
+    if limit and length is not None and length > limit:
         raise HTTPException(
             status_code=413,
             detail=(
@@ -356,8 +369,10 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        info = await _probe_upload(path)  # the only ffmpeg call: the media check and the length check share it
+        _check_media(info)
         if job.get("engine") == "local" or job.get("diarize_only"):  # these run on the box
-            await _check_local_length(path)
+            _check_local_length(info)
         job["audio_path"] = str(path)
         await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
