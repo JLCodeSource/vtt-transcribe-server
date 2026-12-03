@@ -111,6 +111,15 @@ async def _pending_user(db: AsyncSession, user_id: int) -> User:
     return user
 
 
+async def _decline(db: AsyncSession, user: User, background: BackgroundTasks, *, block: bool) -> None:
+    """Delete a pending account (recording its identity as blocked if asked) and queue the short notice."""
+    if block:
+        registration_blocks.block(db, user)
+    await db.delete(user)
+    await db.commit()
+    background.add_task(mailer.send_declined, user.email)
+
+
 @router.get("/requests", response_model=RequestList)
 async def list_requests(
     _admin: Annotated[User, Depends(get_current_admin)],
@@ -154,10 +163,7 @@ async def reject_request(
     background: BackgroundTasks,
 ) -> None:
     """Delete a pending account and send its owner a short notice. They may ask again."""
-    user = await _pending_user(db, user_id)
-    await db.delete(user)
-    await db.commit()
-    background.add_task(mailer.send_declined, user.email)
+    await _decline(db, await _pending_user(db, user_id), background, block=False)
 
 
 @router.post("/requests/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
@@ -168,11 +174,7 @@ async def block_request(
     background: BackgroundTasks,
 ) -> None:
     """Reject a pending account and refuse its email and OAuth identity from now on."""
-    user = await _pending_user(db, user_id)
-    registration_blocks.block(db, user)
-    await db.delete(user)
-    await db.commit()
-    background.add_task(mailer.send_declined, user.email)
+    await _decline(db, await _pending_user(db, user_id), background, block=True)
 
 
 @router.get("/users", response_model=UserList)
