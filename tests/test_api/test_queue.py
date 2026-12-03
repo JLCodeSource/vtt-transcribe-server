@@ -909,3 +909,28 @@ def test_without_ffmpeg_the_media_check_is_skipped_like_the_length_check(
     monkeypatch.setenv("PATH", str(tmp_path / "empty"))  # no ffmpeg anywhere; the job itself will report the file
 
     assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
+
+
+# ---- job file names fit the 255-character database column (bead vtt-security-upload-filename-length) ----
+
+
+def post_named(client: TestClient, url: str, name: str) -> Any:
+    data = {"engine": "openai", "api_key": "sk-test"} if url == "/api/transcribe" else {}
+    return client.post(url, headers=login(client, "alice"), files={"file": (name, b"audio", "audio/mpeg")}, data=data)
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_file_name_over_255_characters_is_refused_with_422_and_stores_nothing(
+    client: TestClient, db: Any, tmp_path: Path, url: str
+) -> None:
+    refused = post_named(client, url, "x" * 252 + ".mp3")  # 256 characters
+
+    assert refused.status_code == 422
+    assert "255" in refused.json()["detail"]
+    assert tx.jobs == {}
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_file_name_of_exactly_255_characters_is_accepted(client: TestClient, db: Any, url: str) -> None:
+    assert post_named(client, url, "x" * 251 + ".mp3").status_code == 200
