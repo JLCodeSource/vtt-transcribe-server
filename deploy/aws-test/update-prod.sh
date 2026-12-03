@@ -26,9 +26,11 @@ is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$
 
 echo "== $(date -u +%FT%TZ) production"
 
-# Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones.
+# Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones. The
+# optional PROD_GOOGLE_* / PROD_GITHUB_* sign-in settings are deliberately not here: empty leaves that provider off.
+required="PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD"
 missing=""
-for key in PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD; do
+for key in $required; do
   [ -n "$(env_value "$key")" ] || missing="$missing $key"
 done
 if [ -n "$missing" ]; then
