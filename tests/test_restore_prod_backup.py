@@ -12,41 +12,20 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, PROD_COMPOSE, write_executable
+from tests import (
+    AWS_TEST_DIR,
+    BACKUP_ACCOUNT,
+    PROD_COMPOSE,
+    run_with_stub_bin,
+    s3_downloads,
+    stub_backup_docker,
+    write_executable,
+)
 
 SCRIPT = AWS_TEST_DIR / "restore-prod-backup.sh"
 SCRATCH_COMPOSE = AWS_TEST_DIR / "compose.restore.yml"
-ACCOUNT = "111111111111"
-STUB_DOCKER = f"""#!/bin/sh
-echo "$*" >> "$LOG"
-sdir=""
-for a; do case $a in *:/s) sdir=${{a%:/s}} ;; esac; done
-tables() {{ printf '%s' "${{1:-api_keys|0\\ntranscription_jobs|2\\nusers|3\\n}}"; }}
-case "$*" in
-  *"sts get-caller-identity"*) echo {ACCOUNT} ;;
-  *"s3 ls"*)
-    echo "2026-12-01 03:31:00 5 prod/20261201T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:31:00 5 prod/20261202T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:30:00 5 prod/20261202T030000Z/db.dump"
-    echo "2026-12-03 03:30:00 5 prod/20261203T030000Z/db.dump" ;;
-  *"s3 cp"*)
-    for last; do :; done
-    case ${{last##*/}} in
-      db.dump) echo PGDMP > "$sdir/db.dump"; [ -z "${{STUB_CORRUPT:-}}" ] || echo tampered >> "$sdir/db.dump" ;;
-      tables.txt) tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > "$sdir/tables.txt" ;;
-      files.tar.gz) echo old-archive > "$sdir/files.tar.gz" ;;  # only in backups taken before vtt-storage-capacity
-      SHA256SUMS)
-        (cd "$sdir"
-         echo PGDMP > db.dump; tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > tables.txt
-         if [ -n "${{STUB_OLD_FORMAT:-}}" ]; then echo old-archive > files.tar.gz; sha256sum db.dump files.tar.gz tables.txt
-         else sha256sum db.dump tables.txt; fi > SHA256SUMS
-         rm -f db.dump tables.txt files.tar.gz) ;;
-    esac ;;
-  *pg_restore*) [ -z "${{STUB_RESTORE_FAIL:-}}" ] || exit 1 ;;
-  *psql*) tables "${{STUB_RESTORED:-${{STUB_TABLES:-}}}}" | sed 's/\\\\n/\\n/g' ;;
-esac
-exit 0
-"""
+ACCOUNT = BACKUP_ACCOUNT
+STUB_DOCKER = stub_backup_docker()
 
 
 class Box:
@@ -65,17 +44,14 @@ class Box:
         self.log.write_text("")
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
-        return subprocess.run(
-            [str(self.dir / "restore-prod-backup.sh"), *args], capture_output=True, text=True, env=full_env, check=False
-        )
+        return run_with_stub_bin(self.dir / "restore-prod-backup.sh", args, self.bin, self.log, **env)
 
     @property
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines()
 
     def downloads(self) -> list[str]:
-        return [m.group(0) for c in self.calls if "s3 cp" in c if (m := re.search(r"s3://\S+", c))]
+        return s3_downloads(self.calls)
 
 
 @pytest.fixture
