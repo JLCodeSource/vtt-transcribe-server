@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, write_executable
 
 SCRIPT = AWS_TEST_DIR / "monitor.sh"
 
@@ -39,9 +39,7 @@ class Box:
         self.stub("aws", f'echo "$@" >> "{self.calls}"')
 
     def stub(self, name: str, body: str) -> None:
-        path = self.bin / name
-        path.write_text(f"#!/bin/sh\n{body}\n")
-        path.chmod(0o755)
+        write_executable(self.bin / name, f"#!/bin/sh\n{body}\n")
 
     def set_disk(self, percent: int) -> None:
         self.root_percent = percent

@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR, HARDENING_FILES
+from tests import AWS_TEST_DIR, HARDENING_FILES, write_executable
 
 
 class Deploy:
@@ -33,8 +33,7 @@ class Deploy:
 
     def fake(self, path: Path, behaviour: str = "") -> None:
         """Write an executable that records "<name> <args>" as one log entry, then does `behaviour` (shell)."""
-        path.write_text(f'#!/bin/sh\nprintf \'%s\\0\' "{path.name} $*" >> "{self.log}"\n{behaviour}')
-        path.chmod(0o755)
+        write_executable(path, f'#!/bin/sh\nprintf \'%s\\0\' "{path.name} $*" >> "{self.log}"\n{behaviour}')
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
         self.fake(self.deploy_dir / "audit.sh", f"cat <<'EOF'\n{self.audit_output}EOF\nexit {self.audit_status}\n")

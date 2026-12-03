@@ -26,6 +26,17 @@ def _version() -> str:
     return __version__
 
 
+def _version_line() -> str:
+    """The version, plus the build SHAs /health reports when the image build set them."""
+    from vtt_server.routes.health import build_info
+
+    build = build_info()
+    shas = [
+        f"{label} {build[key]}" for label, key in (("server", "server_sha"), ("core", "core_sha")) if build[key] != "unknown"
+    ]
+    return f"vtt-server {_version()}" + (f" ({', '.join(shas)})" if shas else "")
+
+
 def default_data_dir() -> Path:
     """Where the database, uploaded audio and models live unless told otherwise (XDG data home)."""
     base = os.environ.get("XDG_DATA_HOME") or str(Path.home() / ".local" / "share")
@@ -147,7 +158,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="Run the VTT Transcribe server (API and web UI).",
         epilog="Run `vtt-server init` once to create a .env with fresh secrets.",
     )
-    parser.add_argument("--version", action="version", version=f"%(prog)s {_version()}")
+    parser.add_argument("--version", action="version", version=_version_line())
     sub = parser.add_subparsers(dest="command")
 
     init = sub.add_parser("init", help="write a .env with freshly generated SECRET_KEY and ENCRYPTION_KEY")
