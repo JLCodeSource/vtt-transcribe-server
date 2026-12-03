@@ -63,3 +63,24 @@ async def list_jobs() -> dict[str, Any]:
 async def job_status(job_id: str) -> dict[str, Any]:
     """Status of one job: queued, processing, completed, failed or cancelled, with its step and progress."""
     return dict((await _api("GET", f"/api/jobs/{job_id}")).json())
+
+
+# Stubs for the next tests (replaced in the feat commit).
+@mcp.tool
+async def get_transcript(job_id: str, format: str = "txt", language: str | None = None) -> dict[str, Any]:  # noqa: A002, ARG001
+    return {}
+
+
+@mcp.tool
+async def list_versions(job_id: str) -> dict[str, Any]:  # noqa: ARG001
+    return {}
+
+
+@mcp.tool
+async def translate_job(job_id: str, target_language: str) -> dict[str, Any]:  # noqa: ARG001
+    return {}
+
+
+@mcp.tool
+async def diarize_job(job_id: str, num_speakers: int | None = None) -> dict[str, Any]:  # noqa: ARG001
+    return {}

@@ -1,6 +1,8 @@
 """The MCP server: every tool goes through the real HTTP API (in-process) as the user whose personal token it holds."""
 
+from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
@@ -9,9 +11,10 @@ from fastmcp import Client
 from fastmcp.exceptions import ToolError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from vtt_transcribe import speakers
 
 from tests.test_api.conftest import PASSWORD
-from vtt_server import mcp_server
+from vtt_server import mcp_server, versions
 from vtt_server.app import app
 from vtt_server.models import User
 from vtt_server.routes.transcription import jobs
@@ -105,3 +108,82 @@ async def test_no_tool_takes_a_token_or_password_argument() -> None:
     assert {t.name for t in tools} >= {"list_jobs", "job_status"}
     for tool in tools:
         assert not {"token", "api_token", "password", "api_key"} & set(tool.input_schema.get("properties", {})), tool.name
+
+
+TRANSCRIPT = "[00:00:00 - 00:00:05] SPEAKER_00: Hello there\n[00:00:05 - 00:00:12] SPEAKER_01: Hi, how are you"
+SPANISH = "[00:00:00 - 00:00:05] Hola\n[00:00:05 - 00:00:12] Hola, como estas"
+TWO = [(0, 5, "SPEAKER_00"), (5, 12, "SPEAKER_01")]
+
+
+def add_transcribed_job(job_id: str, user_id: int) -> None:
+    add_job(job_id, user_id, diarize=True, engine="openai")
+    versions.set_original(jobs[job_id], speakers.parse_transcript(TRANSCRIPT))
+    versions.add_diarization(jobs[job_id], [], None, labels=["SPEAKER_00", "SPEAKER_01"])
+
+
+async def test_get_transcript_in_a_chosen_format(alice: str) -> None:  # noqa: ARG001
+    add_transcribed_job("mine", ALICE)
+    assert "Hello there" in (await call("get_transcript", job_id="mine"))["content"]
+    srt = await call("get_transcript", job_id="mine", format="srt")
+    assert srt["format"] == "srt"
+    assert "-->" in srt["content"]
+
+
+async def test_get_transcript_refuses_other_users_unfinished_and_unknown_formats(alice: str) -> None:  # noqa: ARG001
+    add_transcribed_job("bobs", BOB)
+    add_job("running", ALICE, status="processing")
+    add_transcribed_job("mine", ALICE)
+    with pytest.raises(ToolError, match="404"):
+        await call("get_transcript", job_id="bobs")
+    with pytest.raises(ToolError, match="Job not completed"):
+        await call("get_transcript", job_id="running")
+    with pytest.raises(ToolError):
+        await call("get_transcript", job_id="mine", format="docx")
+
+
+async def test_list_versions_shows_the_original_and_diarizations(alice: str) -> None:  # noqa: ARG001
+    add_transcribed_job("mine", ALICE)
+    listed = await call("list_versions", job_id="mine")
+    assert listed["original"]["segments"] == 2
+    assert len(listed["diarizations"]) == 1
+    add_transcribed_job("bobs", BOB)
+    with pytest.raises(ToolError, match="404"):
+        await call("list_versions", job_id="bobs")
+
+
+async def test_translate_job_adds_a_language_version(alice: str) -> None:  # noqa: ARG001
+    add_transcribed_job("mine", ALICE)
+    with (
+        patch("vtt_server.routes.transcription.resolve_openai_key", AsyncMock(return_value="k")),
+        patch("vtt_server.routes.transcription.AudioTranslator") as translator,
+    ):
+        translator.return_value.translate_transcript.return_value = SPANISH
+        result = await call("translate_job", job_id="mine", target_language="Spanish")
+    assert result["existing"] is False
+    assert [t["language"] for t in (await call("list_versions", job_id="mine"))["translations"]] == ["Spanish"]
+    assert "Hola" in (await call("get_transcript", job_id="mine", language="Spanish"))["content"]
+
+
+async def test_diarize_job_adds_a_diarization(alice: str, tmp_path: Path) -> None:  # noqa: ARG001
+    add_transcribed_job("mine", ALICE)
+    (tmp_path / "in.mp3").write_bytes(b"x")
+    jobs["mine"]["audio_path"] = str(tmp_path / "in.mp3")
+    with patch("vtt_server.routes.transcription.run_diarizer", return_value=TWO):
+        result = await call("diarize_job", job_id="mine", num_speakers=2)
+    assert result["new_diarization"]
+    assert len((await call("list_versions", job_id="mine"))["diarizations"]) == 2
+
+
+async def test_translating_and_diarizing_someone_elses_job_is_refused(alice: str) -> None:  # noqa: ARG001
+    add_transcribed_job("bobs", BOB)
+    with pytest.raises(ToolError, match="404"):
+        await call("translate_job", job_id="bobs", target_language="Spanish")
+    with pytest.raises(ToolError, match="404"):
+        await call("diarize_job", job_id="bobs")
+
+
+@pytest.mark.parametrize("job_id", ["../../auth/me", "mine/speakers", "mine?all=true", "a b"])
+async def test_a_job_id_cannot_steer_the_request_to_another_route(alice: str, job_id: str) -> None:  # noqa: ARG001
+    add_transcribed_job("mine", ALICE)
+    with pytest.raises(ToolError, match="404"):
+        await call("job_status", job_id=job_id)
