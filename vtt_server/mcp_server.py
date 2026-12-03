@@ -182,6 +182,17 @@ async def _checked_target(url: str) -> tuple[httpx.URL, str]:
     return parsed, addresses[0]
 
 
+def _pinned_request(client: httpx.AsyncClient, target: httpx.URL, address: str) -> httpx.Request:
+    """A GET for ``target`` that connects to ``address`` (the one that was checked) but still says who it is asking for."""
+    is_name = target.host != address
+    return client.build_request(
+        "GET",
+        target.copy_with(host=address),
+        headers={"Host": target.netloc.decode()},
+        extensions={"sni_hostname": target.host} if is_name else {},
+    )
+
+
 async def _download(url: str, limit: int) -> tuple[str, BinaryIO]:
     """Fetch ``url`` into a temporary file (at most ``limit`` bytes); returns the name its path ends in and the file."""
     spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY_BYTES)  # noqa: SIM115 (closed by the caller)
@@ -189,13 +200,7 @@ async def _download(url: str, limit: int) -> tuple[str, BinaryIO]:
         async with fetch_client() as client:
             for _ in range(MAX_REDIRECTS + 1):
                 target, address = await _checked_target(url)
-                is_name = target.host != address
-                request = client.build_request(
-                    "GET",
-                    target.copy_with(host=address),  # connect to the address that was checked, not to a second lookup
-                    headers={"Host": target.netloc.decode()},
-                    extensions={"sni_hostname": target.host} if is_name else {},
-                )
+                request = _pinned_request(client, target, address)
                 response = await client.send(request, stream=True)
                 try:
                     if response.is_redirect and (location := response.headers.get("location")):
