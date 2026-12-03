@@ -7,6 +7,7 @@ import { installFetchMock, noProviders, ok } from './helpers/fetchMock';
 const fetchMock = installFetchMock();
 
 const visit = (hash: string) => window.history.replaceState({}, '', `/${hash}`);
+const urls = () => fetchMock.mock.calls.map((c) => c[0] as string);
 
 describe('OAuth redirect: a token with no email in the fragment', () => {
   beforeEach(() => {
@@ -38,5 +39,43 @@ describe('OAuth redirect: a token with no email in the fragment', () => {
     expect(alert.textContent).toMatch(/OAuth login failed/);
     expect(window.location.hash).toBe('');
     expect(localStorage.getItem('access_token')).toBeNull();
+  });
+});
+
+describe('Start-up with a stored token', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+    localStorage.setItem('access_token', 'stored-token');
+    localStorage.setItem('email', 'erin@example.com');
+  });
+
+  it('shows a loading state, not the upload page, until the account state is known', async () => {
+    let releaseMe: (v: unknown) => void = () => {};
+    const mePending = new Promise((resolve) => (releaseMe = resolve));
+    let meCalls = 0;
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url === '/auth/me') {
+        meCalls += 1;
+        if (meCalls === 1) return ok({ email: 'erin@example.com' }); // the session restore
+        return mePending; // the account state, still pending
+      }
+      return ok({ engines: [], diarizers: [], max_speakers: 2 });
+    });
+    render(App);
+    await waitFor(() => expect(meCalls).toBe(2));
+    expect(screen.getByRole('status').textContent).toMatch(/loading/i);
+    expect(screen.queryByText(/Drop your video or audio files here/i)).toBeNull();
+    expect(urls()).not.toContain('/api/engines');
+    releaseMe(
+      ok({
+        email: 'erin@example.com',
+        is_superuser: false,
+        must_change_password: false,
+        approval: 'pending',
+      })
+    );
+    await screen.findByText(/approv/i);
+    expect(urls()).not.toContain('/api/engines');
   });
 });
