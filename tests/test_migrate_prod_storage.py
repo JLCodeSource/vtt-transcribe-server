@@ -192,3 +192,14 @@ def test_deploy_ships_the_migration_script_and_makes_it_executable() -> None:
     assert stack_files
     assert "migrate-prod-storage.sh" in stack_files.group(1).split()
     assert re.search(r"chmod \+x .*migrate-prod-storage\.sh", deploy)
+
+
+def test_it_holds_the_update_lock_so_the_timer_cannot_apply_production_meanwhile(stack: Stack) -> None:
+    """update.sh runs update-prod.sh every 5 minutes under .update.lock: the migration must hold the same lock."""
+    write_executable(stack.bin / "flock", '#!/bin/sh\necho "flock $*" >> "$LOG"\n')
+
+    result = stack.run()
+
+    assert result.returncode == 0, result.stderr
+    assert (stack.dir / ".update.lock").exists()
+    assert stack.calls[0] == "flock -w 600 9"  # before anything else happens
