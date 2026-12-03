@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
-from vtt_server import mailer
+from vtt_server import email_verification, mailer
 from vtt_server.access import RateLimiter
 from vtt_server.auth import (
     active_admin_emails,
@@ -228,6 +228,11 @@ async def get_or_create_oauth_user(
     if not identity.email:
         return None
     existing = await get_user_by_email(db, identity.email)
+    if existing and identity.email_trusted and email_verification.is_unclaimed(existing):
+        # The provider vouches for this address and nobody has proved it by password: the real owner takes over
+        await db.delete(existing)
+        await db.flush()
+        existing = None
     if existing:
         # Only a legacy row from this provider, and only on an email the provider verified, may be claimed
         legacy = existing.oauth_provider == provider and existing.oauth_subject is None

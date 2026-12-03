@@ -108,10 +108,17 @@ async def register(user_data: UserCreate, background: BackgroundTasks, db: Async
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
     email = normalize_email(user_data.email)
-    if await get_user_by_email(db, email):
+    existing = await get_user_by_email(db, email)
+    if existing is not None and not email_verification.is_unclaimed(existing):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered")
     if await is_blocked(db, email):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BLOCKED_DETAIL)
+    if existing is not None:
+        # Nobody has proved this address is theirs, so the latest sign-up wins; the old password and link die with it.
+        resend_limiter.check(email)
+        resend_limiter.hit(email)
+        await db.delete(existing)
+        await db.flush()
 
     hashed_password = get_password_hash(user_data.password)
     new_user = User(

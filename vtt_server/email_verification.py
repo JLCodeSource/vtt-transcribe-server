@@ -68,3 +68,11 @@ async def confirm_token(db: AsyncSession, token: str) -> User | None:
     user.verification_expires_at = None
     await db.commit()
     return user
+
+
+def is_unclaimed(user: User) -> bool:
+    """Whether ``user`` is a password sign-up whose address nobody has proved: it holds the address but never signed in.
+
+    Such an account blocks nobody. (It cannot have been used: sign-in needs a verified address.)
+    """
+    return not user.email_verified and user.oauth_provider is None
