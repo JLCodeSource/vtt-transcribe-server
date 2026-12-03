@@ -69,7 +69,7 @@ def test_a_complete_box_run_passes_and_the_sentinel_is_not_shown(tmp_path: Path)
     assert "PASS sshd: ok" in result.stdout
     assert "END box" not in result.stdout
     assert "FAIL" not in result.stdout
-    assert "5 passed, 0 failed" in result.stdout
+    assert "7 passed, 0 failed" in result.stdout
     assert result.returncode == 0
 
 
