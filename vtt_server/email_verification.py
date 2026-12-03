@@ -17,6 +17,7 @@ from vtt_server import mailer
 from vtt_server.models import User
 
 DEFAULT_LINK_HOURS = 24
+DEFAULT_ACCOUNT_DAYS = 7
 CHECK_YOUR_EMAIL = "Check your email: confirm your address with the link we sent before signing in."
 BAD_LINK = "This link is not valid or has expired. Ask for a new one."
 
@@ -80,4 +81,19 @@ def is_unclaimed(user: User) -> bool:
 
 async def purge_unverified(db: AsyncSession) -> int:
     """Delete unverified password accounts older than ``VTT_UNVERIFIED_ACCOUNT_DAYS`` (default 7; 0 keeps them); the count."""
-    return 0
+    try:
+        days = float(os.getenv("VTT_UNVERIFIED_ACCOUNT_DAYS") or DEFAULT_ACCOUNT_DAYS)
+    except ValueError:
+        days = DEFAULT_ACCOUNT_DAYS
+    if days <= 0:
+        return 0
+    stale = select(User).where(
+        User.email_verified.is_(False),
+        User.oauth_provider.is_(None),
+        User.created_at < datetime.now(UTC) - timedelta(days=days),
+    )
+    accounts = list((await db.execute(stale)).scalars())
+    for account in accounts:
+        await db.delete(account)
+    await db.commit()
+    return len(accounts)
