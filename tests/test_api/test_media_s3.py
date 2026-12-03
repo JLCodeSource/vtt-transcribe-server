@@ -19,6 +19,7 @@ from tests import TEST_SECRET_KEY
 from tests.conftest import MEDIA_BUCKET as BUCKET
 from tests.conftest import OpenDb
 from tests.test_api.test_queue import PASSWORD, login, submit
+from tests.test_duration import fake_ffmpeg
 from vtt_server import jobqueue, media, retention
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
@@ -218,9 +219,7 @@ def test_a_refused_non_media_upload_leaves_nothing_in_the_bucket_or_the_cache(
 ) -> None:
     bin_dir = tmp_path / "fake"
     bin_dir.mkdir()
-    script = bin_dir / "ffmpeg"
-    script.write_text("#!/bin/sh\necho 'a.mp3: Invalid data found when processing input' >&2\nexit 1\n")
-    script.chmod(0o755)
+    fake_ffmpeg(bin_dir, "echo 'a.mp3: Invalid data found when processing input' >&2; exit 1")
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
 
     refused = client.post(

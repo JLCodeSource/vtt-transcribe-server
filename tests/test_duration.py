@@ -61,25 +61,36 @@ def test_probe_is_none_when_ffmpeg_is_not_installed(tmp_path: Path) -> None:
     assert duration.probe(tmp_path / "a.mp3") is None
 
 
-MP3 = "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0, bitrate: 128 kb/s\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
-MP4_SILENT = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0[0x1](und): Video: h264, 64x64"
+MP3 = (
+    "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0, bitrate: 128 kb/s"
+    "\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
+)
+MP4_SILENT = (
+    "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0[0x1](und): Video: h264, 64x64"
+)
 MP4_WITH_SOUND = MP4_SILENT + "\n  Stream #0:1[0x2](und): Audio: aac, 44100 Hz"
 NOT_MEDIA = "a.mp3: Invalid data found when processing input"
 
 
 @pytest.mark.parametrize(
-    ("output", "is_media", "has_audio"),
-    [(MP3, True, True), (MP4_WITH_SOUND, True, True), (MP4_SILENT, True, False), (NOT_MEDIA, False, False), ("", False, False)],
+    ("output", "expected"),
+    [  # expected: (is_media, has_audio)
+        (MP3, (True, True)),
+        (MP4_WITH_SOUND, (True, True)),
+        (MP4_SILENT, (True, False)),
+        (NOT_MEDIA, (False, False)),
+        ("", (False, False)),
+    ],
 )
 def test_probe_tells_media_from_other_files_and_whether_it_has_sound(
-    bin_dir: Path, tmp_path: Path, output: str, is_media: bool, has_audio: bool
+    bin_dir: Path, tmp_path: Path, output: str, expected: tuple[bool, bool]
 ) -> None:
     fake_ffmpeg(bin_dir, f"cat >&2 <<'EOF'\n{output}\nEOF\nexit 1")
 
     info = duration.probe(tmp_path / "a.mp3")
 
     assert info is not None
-    assert (info.is_media, info.has_audio) == (is_media, has_audio)
+    assert (info.is_media, info.has_audio) == expected
 
 
 def test_the_local_limit_defaults_to_ten_minutes(monkeypatch: pytest.MonkeyPatch) -> None:

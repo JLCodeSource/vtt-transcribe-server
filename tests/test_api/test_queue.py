@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
+from tests.test_duration import fake_ffmpeg
 from vtt_server import duration, jobqueue, mailer, retention, versions
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
@@ -789,7 +790,9 @@ def test_the_limit_is_configurable(client: TestClient, db: Any, monkeypatch: pyt
     assert post_job(client, alice, engine="local").status_code == 413
 
 
-def test_zero_turns_the_limit_off_but_the_upload_is_still_probed_once(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_zero_turns_the_limit_off_but_the_upload_is_still_probed_once(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "0")
     probed = probe_says(monkeypatch, 99999)
 
@@ -797,7 +800,9 @@ def test_zero_turns_the_limit_off_but_the_upload_is_still_probed_once(client: Te
     assert len(probed) == 1  # the media check still needs the probe, so it is made once
 
 
-def test_the_openai_engine_is_probed_once_but_not_length_limited(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_openai_engine_is_probed_once_but_not_length_limited(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
     probed = probe_says(monkeypatch, 99999)
 
@@ -840,7 +845,9 @@ def test_an_unknown_length_is_let_through_and_a_hung_probe_is_refused(
 # ---- uploads must be audio or video: one ffmpeg probe per upload (bead vtt-security-upload-media-sniff) ----
 
 MP3_OUTPUT = "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
-SILENT_VIDEO_OUTPUT = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Video: h264, 64x64"
+SILENT_VIDEO_OUTPUT = (
+    "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Video: h264, 64x64"
+)
 NOT_MEDIA_OUTPUT = "a.mp3: Invalid data found when processing input"
 
 
@@ -849,9 +856,7 @@ def fake_probe_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: s
     bin_dir = tmp_path / "fake"
     bin_dir.mkdir()
     calls = bin_dir / "calls"
-    script = bin_dir / "ffmpeg"
-    script.write_text(f"#!/bin/sh\necho call >> {calls}\ncat >&2 <<'EOF'\n{output}\nEOF\nexit 1\n")
-    script.chmod(0o755)
+    fake_ffmpeg(bin_dir, f"echo call >> {calls}\ncat >&2 <<'EOF'\n{output}\nEOF\nexit 1")
     monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
     return calls
 

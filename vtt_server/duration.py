@@ -1,8 +1,9 @@
 """The upload probe: is it media, does it have audio, how long (the length feeds the local-engine cap).
 
 The probe is ``ffmpeg -i <file>`` with no output: ffmpeg prints the container's duration and lists its streams and exits
-at once, without decoding. One call tells the length, whether the file is media at all, and whether it has audio. (The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers
-in core releases newer than the one it pins.) It runs as an argument list, never through a shell, and is killed
+at once, without decoding. One call tells the length, whether the file is media at all, and whether it has audio.
+(The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers in core
+releases newer than the one it pins.) It runs as an argument list, never through a shell, and is killed
 after :data:`PROBE_TIMEOUT_SECONDS`.
 """
 

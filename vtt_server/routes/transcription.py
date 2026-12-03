@@ -327,7 +327,9 @@ async def _probe_upload(path: Path) -> duration.MediaInfo | None:
     try:
         return await asyncio.to_thread(duration.probe, path)
     except duration.ProbeTimeoutError:
-        raise HTTPException(status_code=422, detail="Could not read the length of the audio in time. Try another file.") from None
+        raise HTTPException(
+            status_code=422, detail="Could not read the length of the audio in time. Try another file."
+        ) from None
 
 
 def _check_media(info: duration.MediaInfo | None) -> None:
