@@ -233,7 +233,7 @@ The email is the login name; there are no usernames. Emails are trimmed and lowe
 case. On upgrading from 0.3, start-up folds the stored emails and refuses to start if two accounts' emails differ only in
 case, naming them so an administrator can resolve them (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
-Uploads are limited to 100 MB. Environment settings (all optional):
+Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MAX_BODY_SIZE` (see below). Environment settings (all optional):
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -248,6 +248,7 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 | `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart |
 | `VTT_STATIC_DIR` | unset | folder with the built web app to serve at `/`. Unset: the copy packaged in the wheel (if present); empty: no web UI, API only |
 | `MAX_UPLOAD_SIZE` | `4294967296` (4 GiB) | largest accepted upload in bytes. Uploads are streamed to disk and refused as soon as they pass the limit; the web app reads the limit from the server. Behind your own reverse proxy, raise its body limit too (nginx: `client_max_body_size`; the bundled frontend nginx has none) |
+| `VTT_MAX_BODY_SIZE` | `1048576` (1 MiB) | largest accepted body, in bytes, for every `POST`, `PUT` and `PATCH` that is not a file upload (JSON and form routes, including a pasted transcript to translate). Over it the request is refused with `413` before it is parsed, chunked bodies with no `Content-Length` included. Upload routes (any route with a file field) use `MAX_UPLOAD_SIZE` instead and are found automatically |
 | `VTT_SERVER_DATA_DIR` | `~/.local/share/vtt-transcribe-server` | `vtt-server` only: parent of the SQLite database, `jobs/` and `models/` (same as `--data-dir`) |
 | `DATABASE_URL` | SQLite file (`vtt-server`: in the data dir) | `postgresql://user:pass@host/db` for PostgreSQL |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | `vtt-server` listen address (`--host` / `--port`) |
