@@ -134,6 +134,9 @@ class PersonalAccessToken(Base):
         return f"<PersonalAccessToken(id={self.id}, user_id={self.user_id}, prefix={self.prefix})>"
 
 
+MAX_FILENAME_LENGTH = 255  # uploads with longer names are refused (PostgreSQL enforces the width, SQLite does not)
+
+
 class TranscriptionJob(Base):
     """Transcription job history and results."""
 
@@ -142,7 +145,7 @@ class TranscriptionJob(Base):
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     job_id: Mapped[str] = mapped_column(String(100), unique=True, index=True, nullable=False)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
-    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    filename: Mapped[str] = mapped_column(String(MAX_FILENAME_LENGTH), nullable=False)
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="pending"
     )  # pending (queued), processing, completed, failed, cancelled
