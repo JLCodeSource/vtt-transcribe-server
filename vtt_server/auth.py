@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.personal_tokens import TOKEN_PREFIX, user_for_token
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -153,6 +154,11 @@ async def user_from_token(token: str | None, db: AsyncSession) -> User:
 
     if SECRET_KEY is None:
         raise credentials_exception
+
+    if token.startswith(TOKEN_PREFIX):  # a personal API token, not a JWT
+        if (user := await user_for_token(db, token)) is None:
+            raise credentials_exception
+        return user
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])

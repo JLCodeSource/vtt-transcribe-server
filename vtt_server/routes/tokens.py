@@ -11,7 +11,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import personal_tokens
-from vtt_server.auth import get_current_active_user
+from vtt_server.auth import get_current_active_user, oauth2_scheme
 from vtt_server.database import get_db
 from vtt_server.models import PersonalAccessToken, User
 
@@ -46,9 +46,14 @@ class TokenCreated(TokenView):
 async def create_token(
     body: TokenCreate,
     user: User = Depends(get_current_active_user),
+    bearer: str | None = Depends(oauth2_scheme),
     db: AsyncSession = Depends(get_db),
 ) -> TokenCreated:
-    """Make a token. Copy it now: it cannot be shown again."""
+    """Make a token. Copy it now: it cannot be shown again. Needs a signed-in session, not another token."""
+    if bearer and bearer.startswith(personal_tokens.TOKEN_PREFIX):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="Sign in to make a token: a token cannot make tokens"
+        )
     token = personal_tokens.new_token()
     row = PersonalAccessToken(
         user_id=user.id,

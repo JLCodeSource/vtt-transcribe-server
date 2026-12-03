@@ -55,6 +55,7 @@ class User(Base):
     jobs: Mapped[list["TranscriptionJob"]] = relationship(
         "TranscriptionJob", back_populates="user", cascade="all, delete-orphan"
     )
+    personal_tokens: Mapped[list["PersonalAccessToken"]] = relationship(cascade="all, delete-orphan")
 
     def __repr__(self) -> str:
         return f"<User(id={self.id}, email={self.email})>"
