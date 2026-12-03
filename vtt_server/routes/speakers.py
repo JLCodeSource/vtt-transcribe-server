@@ -15,7 +15,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from vtt_transcribe import speakers
 
-from vtt_server import versions
+from vtt_server import media, versions
 from vtt_server.access import owned_job
 from vtt_server.engines import EngineUnavailableError
 from vtt_server.routes import transcription as tx
@@ -90,9 +90,16 @@ def _job(job_id: str) -> dict[str, Any]:
 
 
 def _stored_audio(job: dict[str, Any]) -> str:
-    audio = job.get("audio_path")
-    if not audio or not Path(audio).exists():
-        raise HTTPException(status_code=404, detail="Stored audio is no longer available")
+    """The job's audio as a local file (fetched back from the media store's bucket when it keeps one); 404 if gone."""
+    gone = HTTPException(status_code=404, detail="Stored audio is no longer available")
+    if not job.get("audio_path"):
+        raise gone
+    try:
+        audio = media.current().local_path(job)
+    except FileNotFoundError:
+        raise gone from None
+    if not audio.exists():
+        raise gone
     return str(audio)
 
 

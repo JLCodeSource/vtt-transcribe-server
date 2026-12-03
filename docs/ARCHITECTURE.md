@@ -52,7 +52,8 @@ The `-local` server images carry the local transcription model; the plain ones u
 
 ## The AWS box at runtime
 
-One t3.small (2 GB RAM, 2 GB swap) in eu-west-2 runs two Docker Compose projects behind one Caddy. Everything here is
+One t3.small (2 GB RAM, 2 GB swap) in eu-west-2 runs two Docker Compose projects behind one Caddy. No user data lives on
+its root disk: production's uploads are in the S3 media bucket and its database on its own EBS volume. Everything here is
 in `deploy/aws-test/` and applied by OpenTofu (`tofu/`) and `deploy.sh`, never by hand.
 
 ```mermaid
@@ -70,19 +71,25 @@ flowchart TB
         mailpit["Mailpit (loopback only)"]
       end
       subgraph prodProj["compose project vtt-prod (real data)"]
-        prodSrv["server :X.Y.Z-local<br/>1100 MB, base model"]
+        prodSrv["server :X.Y.Z-local<br/>1100 MB, base model<br/>cache only in vtt-prod_jobs"]
         pg[("PostgreSQL 16.9")]
       end
       timers["systemd timers<br/>update every 5 min (one at a time)<br/>backup nightly 03:30 UTC<br/>monitor every 5 min"]
+      guard["IMDS guard (DOCKER-USER)<br/>only the prod server reaches the role"]
     end
+    ebs[("EBS gp3 data volume, encrypted<br/>/srv/vtt-pgdata: PostgreSQL's data")]
+    s3m[("S3 media bucket<br/>versioned, noncurrent kept 7 days<br/>box role: get/put/delete users/*")]
     sg --> caddy
     caddy -->|edge.vtt-transcribe.co.uk| edgeSrv
     caddy -->|"vtt-transcribe.co.uk (www redirects)"| prodSrv
     edgeSrv --> mailpit
     prodSrv --> pg
+    pg --- ebs
+    prodSrv -->|"uploads (instance role)"| s3m
+    guard -.- prodSrv
 
     s3b[("S3 backups bucket<br/>versioned, 30-day expiry<br/>box role: put/get/list, no delete")]
-    dlm["DLM: daily EBS snapshots, 7 kept"]
+    dlm["DLM: daily EBS snapshots, 7 kept<br/>root and data volumes"]
     cw["CloudWatch metrics and alarms<br/>disk, heartbeat, update, backup age"]
     sns["SNS email alerts"]
     budget["AWS Budget: USD 25/month"]
@@ -94,9 +101,10 @@ flowchart TB
     sns2["SNS email alerts"]
   end
 
-  timers -->|pg_dump + files| s3b
+  timers -->|"pg_dump (no media)"| s3b
   timers -->|metrics| cw
   dlm -.-> ec2
+  dlm -.-> ebs
   cw --> sns
   budget --> sns
   r53 -->|alarms| sns2

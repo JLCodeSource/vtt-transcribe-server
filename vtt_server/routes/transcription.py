@@ -21,7 +21,7 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import mailer, retention, versions
+from vtt_server import mailer, media, retention, versions
 from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -35,6 +35,7 @@ from vtt_server.engines import (
 )
 from vtt_server.errors import friendly_error
 from vtt_server.jobqueue import (
+    ACTIVE,
     JobCancelled,
     attach_progress,
     checkpoint,
@@ -130,42 +131,53 @@ MAX_SPEAKERS = 12
 SUPPORTED_EXTENSIONS = {".mp3", ".mp4", ".wav", ".m4a", ".ogg", ".mpeg", ".mpga", ".webm"}
 
 
-def _data_root() -> Path:
-    """The folder holding one sub-folder per job (``VTT_DATA_DIR``)."""
-    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
-
-
 def _job_dir(job_id: str) -> Path:
     """Directory holding a job's uploaded audio (kept so speaker sample clips and re-diarization work)."""
-    return _data_root() / job_id
+    return media.data_root() / job_id
+
+
+def _input_path(job_id: str, extension: str) -> Path:
+    """Where a job's upload is written (``<job folder>/input<ext>``), with its folder created."""
+    directory = _job_dir(job_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"input{extension.lower()}"
 
 
 def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
-    directory = _job_dir(job_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{Path(filename).suffix.lower()}"
+    path = _input_path(job_id, Path(filename).suffix)
     path.write_bytes(content)
     jobs[job_id]["audio_path"] = str(path)
     return path
 
 
-def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
-    """The job's audio: save the upload when given (direct calls), else use what the queue stored at submission."""
-    return _save_audio(job["job_id"], content, filename) if content is not None else Path(job["audio_path"])
+async def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
+    """The job's audio as a local file: save the upload when given (direct calls), else what the queue stored at
+    submission (fetched back into the cache when the media store keeps it elsewhere)."""
+    if content is not None:
+        path = _save_audio(job["job_id"], content, filename)
+        await asyncio.to_thread(media.current().commit, job)
+        return path
+    return await asyncio.to_thread(media.current().local_path, job)
 
 
 def purge_job(job_id: str) -> None:
-    """Forget a job in memory and delete its stored audio and files."""
+    """Delete a job's stored audio (local folder, or S3 objects and cache), then forget it in memory.
+
+    The media goes first: if the store cannot be reached the error propagates and the job is still there to retry.
+    """
+    owner = (jobs.get(job_id) or {}).get("user_id")
+    media.current().delete_job({"job_id": job_id, "user_id": owner})
     jobs.pop(job_id, None)
-    shutil.rmtree(_job_dir(job_id), ignore_errors=True)
 
 
 def purge_user_jobs(user_id: int) -> None:
-    """Forget all of a user's jobs in memory and on disk (account deletion). Running jobs are told to stop."""
+    """Forget all of a user's jobs in memory and in the media store (account deletion), including stored files no
+    job points at. Running jobs are told to stop."""
     for job_id, job in list(jobs.items()):
         if job.get("user_id") == user_id:
             job["cancel_requested"] = True
             purge_job(job_id)
+    media.current().delete_user(user_id)
 
 
 async def remove_job(job_id: str) -> None:
@@ -204,23 +216,12 @@ def _orphan_grace() -> timedelta:
     return timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))
 
 
-def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
-    root = _data_root()
-    if not root.is_dir():
-        return []
-    removed = []
-    for entry in sorted(root.iterdir()):
-        if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
-            shutil.rmtree(entry, ignore_errors=True)
-            removed.append(entry.name)
-    return removed
-
-
 async def sweep_orphans(now: Any = None) -> list[str]:
-    """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
+    """Delete stored audio no job points at (a crash between saving the audio and the row), once older than the grace,
+    and trim the cache of jobs that are not queued or running (S3 mode). Returns the orphaned job ids.
 
-    A folder is an orphan only if it is in neither the database nor memory; if the database cannot be read, nothing
-    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    Audio is an orphan only if its job is in neither the database nor memory; if the database cannot be read, nothing
+    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps uploads still in progress safe.
     """
     now = now or retention.utcnow()
     cutoff = (now - _orphan_grace()).timestamp()
@@ -230,7 +231,11 @@ async def sweep_orphans(now: Any = None) -> list[str]:
         # Memory alone is not enough: after a boot with the database down it is empty while the audio is real.
         logger.warning("Orphan sweep skipped: the job store could not be read", exc_info=True)
         return []
-    return await asyncio.to_thread(_remove_orphans, cutoff, known)
+    media_store = media.current()
+    removed = await asyncio.to_thread(media_store.sweep_orphans, cutoff, known)
+    active = {job_id for job_id, job in jobs.items() if job.get("status") in ACTIVE}
+    await asyncio.to_thread(media_store.trim_cache, cutoff, active)
+    return removed
 
 
 def _check_engine(engine: str, api_key: str | None) -> None:
@@ -315,22 +320,22 @@ async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
-    file_ext = _supported_extension(file.filename)
-    directory = _job_dir(job["job_id"])
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{file_ext}"
+    path = _input_path(job["job_id"], _supported_extension(file.filename))
+    directory = path.parent
     cap = storage_cap()
     used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        job["audio_path"] = str(path)
+        await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
+        job.pop("audio_path", None)
         shutil.rmtree(directory, ignore_errors=True)
         if isinstance(exc, _OverQuota):
             raise _over_quota(used, cap or 0) from None
         raise
-    job["audio_path"] = str(path)
     return size
 
 
@@ -352,7 +357,7 @@ async def _enqueue(job: dict[str, Any], size: int) -> dict[str, str]:
         await store.save(job)
     except BaseException:
         jobs.pop(job_id, None)
-        await asyncio.to_thread(shutil.rmtree, _job_dir(job_id), ignore_errors=True)
+        await asyncio.to_thread(media.current().delete_job, job)  # S3: the upload is already in the bucket
         raise
     queue.ensure_running()
     return {"job_id": job_id, "status": "pending", "message": "Job queued"}
@@ -442,7 +447,7 @@ class RetentionBody(BaseModel):
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
     """Cancel a waiting job immediately, or ask a running one to stop at its next checkpoint."""
-    if job.get("status") not in {"pending", "processing"}:
+    if job.get("status") not in ACTIVE:
         raise HTTPException(status_code=409, detail=f"Job already {job.get('status')}")
     queue.cancel(job)
     await store.save(job)
@@ -646,6 +651,11 @@ async def _finish(job: dict[str, Any], status: str, error: str | None = None) ->
     job.pop("cancel_requested", None)
     retention.apply_expiry(job)
     await persist(job["job_id"])
+    if job.get("audio_path"):
+        try:
+            await asyncio.to_thread(media.current().release, job)  # S3: drop the cached copy; local: nothing
+        except Exception:
+            logger.warning("Could not drop the cached audio", extra={"job_id": job["job_id"]}, exc_info=True)
     if status != "cancelled":
         mailer.notify_job_finished(job)
 
@@ -662,7 +672,7 @@ async def _process_diarization(
         job["status"] = "processing"
         set_step(job, "diarizing", "Identifying speakers")
         _emit_progress(job_id, "Starting diarization", "diarization")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         _emit_progress(job_id, "Processing audio for speaker segments", "diarization")
         turns = await asyncio.to_thread(run_diarizer, audio_path, num_speakers, _step_cb(job, "diarizing"))
@@ -708,7 +718,7 @@ async def _process_transcription(
         job["status"] = "processing"
         set_step(job, "detecting", "Starting transcription")
         _emit_progress(job_id, "Starting transcription", "info")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         if engine == "openai" and not api_key:
             api_key = await resolve_openai_key(job.get("user_id"), None)  # profile key when the request carried none
@@ -991,3 +1001,11 @@ async def download_transcript(
         media_type=_MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="transcript.{format}"'},
     )
+
+
+def stored_bytes(user_id: int) -> int:
+    """Bytes of audio stored for the user's jobs, as the media store reports them (S3: the bucket, not the cache).
+
+    Blocking (one bucket listing in S3 mode): call it from a thread in async code.
+    """
+    return media.current().bytes_of([job for job in jobs.values() if job.get("user_id") == user_id])
