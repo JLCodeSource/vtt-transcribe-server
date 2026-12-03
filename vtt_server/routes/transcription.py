@@ -35,6 +35,7 @@ from vtt_server.engines import (
 )
 from vtt_server.errors import friendly_error
 from vtt_server.jobqueue import (
+    ACTIVE,
     JobCancelled,
     attach_progress,
     checkpoint,
@@ -232,7 +233,7 @@ async def sweep_orphans(now: Any = None) -> list[str]:
         return []
     media_store = media.current()
     removed = await asyncio.to_thread(media_store.sweep_orphans, cutoff, known)
-    active = {job_id for job_id, job in jobs.items() if job.get("status") in {"pending", "processing"}}
+    active = {job_id for job_id, job in jobs.items() if job.get("status") in ACTIVE}
     await asyncio.to_thread(media_store.trim_cache, cutoff, active)
     return removed
 
@@ -446,7 +447,7 @@ class RetentionBody(BaseModel):
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
     """Cancel a waiting job immediately, or ask a running one to stop at its next checkpoint."""
-    if job.get("status") not in {"pending", "processing"}:
+    if job.get("status") not in ACTIVE:
         raise HTTPException(status_code=409, detail=f"Job already {job.get('status')}")
     queue.cancel(job)
     await store.save(job)
