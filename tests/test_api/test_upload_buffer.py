@@ -2,6 +2,7 @@
 that would pass it is refused with a 413 that says how much is free. Capacity refills as jobs finish and outputs go."""
 
 import asyncio
+from collections.abc import Iterator
 from datetime import timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests.conftest import MEDIA_BUCKET
 from tests.test_api.conftest import PASSWORD, add_job
 from tests.test_api.test_tiers import put_in_tier
-from vtt_server import access, retention
+from vtt_server import access, jobqueue, retention
 from vtt_server.app import app
 from vtt_server.routes import transcription as tx
 
@@ -28,7 +29,7 @@ def client(
     three_users: async_sessionmaker[AsyncSession],  # noqa: ARG001
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-) -> TestClient:
+) -> Iterator[TestClient]:
     """The app over either media store, with no platform storage cap and a 10-byte buffer (uploads below are 5 bytes)."""
     monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path / "data"))
     monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
@@ -39,7 +40,8 @@ def client(
         monkeypatch.setenv("VTT_MEDIA_BUCKET", MEDIA_BUCKET)
     else:
         monkeypatch.delenv("VTT_MEDIA_STORE", raising=False)
-    return TestClient(app)
+    with patch.object(jobqueue.JobQueue, "ensure_running"):  # queued jobs stay queued: no worker runs them
+        yield TestClient(app)
 
 
 def bearer(client: TestClient, name: str = "alice") -> dict[str, str]:
