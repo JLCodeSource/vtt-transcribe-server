@@ -689,9 +689,8 @@ def test_the_laptop_audit_checks_the_redirect_for_the_apex_www_and_edge() -> Non
 
     default = re.search(r"AUDIT_REDIRECT_HOSTS:-([^}]+)\}", audit)
     assert default
-    hosts = default.group(1).split()
-    assert "vtt-transcribe.co.uk" in hosts
-    assert "www.vtt-transcribe.co.uk" in hosts
+    # the first entry is the edge host variable; the others are the literal production hostnames
+    assert default.group(1).split()[1:] == ["vtt-transcribe.co.uk", "www.vtt-transcribe.co.uk"]
     assert re.search(r'check_http_redirect "\$\w+"', audit)
 
 
