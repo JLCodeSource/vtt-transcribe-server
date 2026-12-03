@@ -244,10 +244,20 @@ def _check_engine(engine: str, api_key: str | None) -> None:
         raise HTTPException(status_code=422 if "api_key" in str(exc) else 400, detail=str(exc)) from exc
 
 
+MAX_FILENAME_LENGTH = 255  # the width of TranscriptionJob.filename
+
+
 def _require_filename(file: UploadFile) -> None:
+    """Refuse (422) an upload with no file name, or one too long for the database column (PostgreSQL would 500)."""
     if not file.filename:
         logger.warning("Job creation failed: missing filename")
         raise HTTPException(status_code=422, detail="File must have a filename")
+    if len(file.filename) > MAX_FILENAME_LENGTH:
+        logger.warning("Job creation failed: filename too long", extra={"length": len(file.filename)})
+        raise HTTPException(
+            status_code=422,
+            detail=f"The file name is {len(file.filename)} characters long; the limit is {MAX_FILENAME_LENGTH}. Rename the file.",
+        )
 
 
 def validate_num_speakers(num_speakers: int | None) -> None:
