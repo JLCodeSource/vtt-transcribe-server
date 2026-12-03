@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { retentionLabel, sizeLabel } from '../format';
+  import { retentionLabel, sizeLabel, usedOfLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
@@ -241,9 +241,7 @@
       <section class="section">
         <h3>Storage</h3>
         <p>
-          Using {sizeLabel(profile.storage.used_bytes)}{profile.storage.cap_bytes === null
-            ? ''
-            : ` of ${sizeLabel(profile.storage.cap_bytes)}`}
+          Using {usedOfLabel(profile.storage.used_bytes, profile.storage.cap_bytes)}
         </p>
         {#if profile.storage.cap_bytes !== null}
           <p class="help">
@@ -255,9 +253,10 @@
       <section class="section">
         <h3>Upload buffer</h3>
         <p>
-          Using {sizeLabel(profile.buffer.used_bytes)}{profile.buffer.free_bytes === null
+          Using {usedOfLabel(profile.buffer.used_bytes, profile.buffer.cap_bytes)}{profile.buffer
+            .free_bytes === null
             ? ''
-            : ` of ${sizeLabel(profile.buffer.cap_bytes ?? 0)}, ${sizeLabel(profile.buffer.free_bytes)} free`}
+            : `, ${sizeLabel(profile.buffer.free_bytes)} free`}
         </p>
         <p class="help">
           Recordings that are queued or processing and the results you keep count against it. Space
