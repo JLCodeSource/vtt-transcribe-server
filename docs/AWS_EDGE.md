@@ -23,6 +23,7 @@ Everything is in `deploy/aws-test/`:
 | `prune-images.sh` | Run last by `update.sh`, inside its lock: removes every Docker image nothing uses, keeping the pins and the previous production release (see "Image clean-up"). |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
+| `recover-prod.sh` | The recovery: a named backup restored into the live production stack behind an explicit confirmation (see "Recovering production"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
@@ -612,12 +613,46 @@ exits 1. It never uses the `vtt-prod` project or its volumes. `KEEP=1 ./restore-
 look at (`docker compose -p vtt-restore -f compose.restore.yml exec db psql -U vtt vtt`); the next run removes it. Disk: the
 downloads need as much space as the backup.
 
-**A real recovery** (production lost): `tofu apply` and `deploy.sh` rebuild the box and mount a data volume (restore its latest
-snapshot first if only the box was lost: it is usually newer than the nightly dump). With an empty volume,
-`KEEP=1 ./restore-prod-backup.sh` leaves the verified `db.dump` in `restore-work/`; start production's database on the new
-volume, restore the dump into it with `pg_restore --clean --if-exists --no-owner -U vtt -d vtt`, and start production. The
-audio needs nothing: it is in the media bucket. Rehearse the first half with the drill; the second half touches production,
-so do it by hand.
+### Recovering production
+
+The drill never touches production. `recover-prod.sh` does: it restores a named backup into the **live** production
+stack. Use it when the live database is lost or wrong (a bad migration, a deleted account's data you must bring back, a
+rebuilt box with an empty data volume). On the box, from `~/vtt-edge`:
+
+```bash
+./recover-prod.sh 20261202T030000Z          # asks you to type vtt-transcribe.co.uk before it does anything
+./recover-prod.sh 20261202T030000Z --yes    # no prompt: the backup id is still required
+```
+
+- **It refuses without confirmation.** The backup id must be a full id (`latest` is not accepted: a recovery is always
+  a choice; list them with the `s3 ls` command under "Backups and restore"). Without `--yes` you must type the
+  production domain; anything else (or no terminal) exits 1 with nothing changed, not even a download.
+- **Order:** it downloads the backup and verifies its checksums and that the core tables are in it, all while production
+  keeps running; then makes sure PostgreSQL is up, **stops the server**, runs `pg_restore --clean --if-exists --no-owner
+  --single-transaction` into the live `vtt` database, compares every table's row count with `tables.txt`, starts db and
+  server (`up -d --wait`) and health-checks the server (`/health` from inside its container, retried). It prints
+  `RECOVERY OK prod/<id>`, or `RECOVERY FAILED while <step>` and exits 1. Downtime is the length of the restore.
+- **If it fails before the stop** (bad id, no such backup, checksum, missing tables) production was not touched. **If it
+  fails after the stop** the server stays **stopped** and the message says so, with the command to start it. The restore
+  is one transaction, so a failed `pg_restore` leaves the database unchanged and you can start the server again;
+  after a failed row-count check or health check the database holds the backup's data, so fix the cause and re-run.
+- **Take a backup first** if the live database is still readable (`sudo systemctl start vtt-edge-backup.service`): the
+  recovery overwrites it. A table that exists live but not in the backup (a later release) is left alone, not dropped.
+- **Lost box:** `tofu apply` and `deploy.sh` rebuild it and mount a data volume (restore that volume's latest EBS snapshot
+  first if only the box was lost: it is usually newer than the nightly dump); once production has been applied once
+  (`update-prod.sh` writes `.release.env`), run `recover-prod.sh` into the new, empty database.
+
+**What a backup does not cover, and so a recovery does not restore:**
+
+| Not in a backup | Where it lives instead |
+| --- | --- |
+| Uploaded audio and files (`VTT_MEDIA_STORE=s3`) | The versioned media bucket (`tofu/media.tf`), outside the backup on purpose: it is deleted with its job. A recovered database points at whatever the bucket holds now: a job deleted since the backup has no audio, an upload made since has audio but no row. |
+| `files.tar.gz` in backups from before the storage move | Verified, never unpacked: those paths are not where uploads live now. The script says so. |
+| The models cache and the jobs cache volumes | Rebuilt by the server (`jobs` is only a processing cache). |
+| Secrets (`.env`: the JWT, session and encryption keys, the database password) | Not backed up. Without the same `PROD_ENCRYPTION_KEY` anything encrypted with it cannot be read; keep `.env` safely elsewhere. |
+| Caddy certificates, the host, Docker images, the OpenTofu state | Re-created by `deploy.sh` and `tofu apply`; the state has its own bucket. |
+
+The script is covered by `tests/test_recover_prod.py` (stubbed docker and aws, like the drill).
 
 ## Security audit
 
