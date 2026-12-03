@@ -62,9 +62,16 @@ def normalize(mode: str | None, days: int | None) -> dict[str, Any]:
 
 
 def resolve(
-    requested_mode: str | None, requested_days: int | None, user_mode: str | None, user_days: int | None
+    requested_mode: str | None,
+    requested_days: int | None,
+    user_mode: str | None,
+    user_days: int | None,
+    *,
+    tier: tuple[str | None, int | None] | None = None,
+    override: tuple[str | None, int | None] | None = None,
 ) -> dict[str, Any]:
     """Item choice, else the user's default, else the platform default."""
+    del tier, override  # stub: the next commit uses them
     if requested_mode:
         return normalize(requested_mode, requested_days)
     if user_mode:

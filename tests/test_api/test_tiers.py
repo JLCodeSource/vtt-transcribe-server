@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
+from vtt_server import retention
 from vtt_server.app import app
 from vtt_server.models import Tier, User
 from vtt_server.routes import transcription as tx
@@ -105,3 +106,54 @@ def test_changing_the_tier_changes_the_next_upload(client: TestClient, maker: as
     assert upload(client, alice).status_code == 413
     put_in_tier(maker, "alice", "large", storage_bytes=1000)
     assert upload(client, alice).status_code == 200
+
+
+# ---- retention: the job's choice, the user's default, the tier, the platform; an administrator's override beats all ----
+
+
+def test_resolve_falls_back_from_the_users_default_to_the_tier_to_the_platform(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_DEFAULT_RETENTION_DAYS", "30")
+    keep = ("keep", None)
+    assert retention.resolve(None, None, None, None) == {"mode": "hold", "days": 30}
+    assert retention.resolve(None, None, None, None, tier=keep) == {"mode": "keep", "days": None}
+    assert retention.resolve(None, None, "hold", 3, tier=keep) == {"mode": "hold", "days": 3}  # the user's own default
+    assert retention.resolve("delete", None, "hold", 3, tier=keep) == {"mode": "delete", "days": None}  # the job's choice
+    assert retention.resolve(None, None, None, None, tier=("hold", 90)) == {"mode": "hold", "days": 90}
+
+
+def test_an_override_beats_the_job_the_user_and_the_tier() -> None:
+    override = ("hold", 2)
+    assert retention.resolve("keep", None, "keep", None, tier=("keep", None), override=override) == {"mode": "hold", "days": 2}
+
+
+def test_a_new_job_follows_the_tier_unless_the_user_or_the_job_chooses(
+    client: TestClient, maker: async_sessionmaker[AsyncSession]
+) -> None:
+    put_in_tier(maker, "alice", "extended", retention_mode="hold", retention_days=90)
+    alice = bearer(client, "alice")
+
+    def submitted(**data: str) -> dict[str, Any]:
+        with patch("vtt_server.engines.local_engine_available", return_value=True):
+            r = client.post(
+                "/api/transcribe", headers=alice, files={"file": ("a.mp3", b"audio", "audio/mpeg")},
+                data={"engine": "local", **data},
+            )  # fmt: skip
+        assert r.status_code == 200, r.text
+        return client.get(f"/api/jobs/{r.json()['job_id']}", headers=alice).json()  # type: ignore[no-any-return]
+
+    assert (submitted()["retention_mode"], submitted()["retention_days"]) == ("hold", 90)
+    assert submitted(retention_mode="keep")["retention_mode"] == "keep"
+    client.patch("/api/profile", headers=alice, json={"retention_mode": "hold", "retention_days": 5})
+    assert submitted()["retention_days"] == 5
+    profile = client.get("/api/profile", headers=alice).json()
+    assert profile["effective_retention"] == {"mode": "hold", "days": 5}
+    assert profile["tier_retention"] == {"mode": "hold", "days": 90}
+
+
+def test_profile_shows_the_tier_retention_when_the_user_has_no_default_of_their_own(
+    client: TestClient, maker: async_sessionmaker[AsyncSession]
+) -> None:
+    put_in_tier(maker, "alice", "extended", retention_mode="keep")
+    profile = client.get("/api/profile", headers=bearer(client, "alice")).json()
+    assert profile["effective_retention"] == {"mode": "keep", "days": None}
+    assert profile["tier_retention"] == {"mode": "keep", "days": None}
