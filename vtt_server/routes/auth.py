@@ -84,6 +84,11 @@ class PasswordChange(BaseModel):
     new_password: str
 
 
+async def _announce_request(background: BackgroundTasks, db: AsyncSession, user: User) -> None:
+    """After the response: tell a password sign-up its request waits, and tell the administrators about it."""
+    background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
+
+
 @router.post(
     "/register",
     response_model=UserResponse,
@@ -118,7 +123,7 @@ async def register(user_data: UserCreate, background: BackgroundTasks, db: Async
     if token is not None:
         background.add_task(mailer.send_verification, new_user.email, token)
     else:
-        background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
+        await _announce_request(background, db, new_user)
 
     return new_user
 
@@ -161,7 +166,7 @@ async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncS
     if user is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=email_verification.BAD_LINK)
     if user.approval == APPROVAL_PENDING:
-        background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
+        await _announce_request(background, db, user)
     return user
 
 
