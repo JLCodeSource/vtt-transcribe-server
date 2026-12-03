@@ -66,16 +66,21 @@ async def _api(method: str, path: str, **kwargs: Any) -> httpx.Response:
     return response
 
 
+async def _json(method: str, path: str, **kwargs: Any) -> dict[str, Any]:
+    """Like ``_api``, for the many calls whose answer is a JSON object."""
+    return dict((await _api(method, path, **kwargs)).json())
+
+
 @mcp.tool
 async def list_jobs() -> dict[str, Any]:
     """List your transcription jobs, newest first, with status, progress and queue position."""
-    return dict((await _api("GET", "/api/jobs")).json())
+    return await _json("GET", "/api/jobs")
 
 
 @mcp.tool
 async def job_status(job_id: str) -> dict[str, Any]:
     """Status of one job: queued, processing, completed, failed or cancelled, with its step and progress."""
-    return dict((await _api("GET", _job_path(job_id))).json())
+    return await _json("GET", _job_path(job_id))
 
 
 @mcp.tool
@@ -99,7 +104,7 @@ async def get_transcript(
 @mcp.tool
 async def list_versions(job_id: str) -> dict[str, Any]:
     """List what a job holds: the original transcript, each translation, and each diarization (and which is active)."""
-    return dict((await _api("GET", _job_path(job_id, "/versions"))).json())
+    return await _json("GET", _job_path(job_id, "/versions"))
 
 
 @mcp.tool
@@ -110,7 +115,7 @@ async def translate_job(job_id: str, target_language: str, replace: bool = False
     user's vtt profile.
     """
     body = {"target_language": target_language, "replace": replace}
-    return dict((await _api("POST", _job_path(job_id, "/translate"), json=body)).json())
+    return await _json("POST", _job_path(job_id, "/translate"), json=body)
 
 
 @mcp.tool
@@ -119,4 +124,4 @@ async def diarize_job(job_id: str, num_speakers: int | None = None) -> dict[str,
 
     Give ``num_speakers`` when the number of speakers is known (1 to 8); otherwise it is detected.
     """
-    return dict((await _api("POST", _job_path(job_id, "/rediarize"), json={"num_speakers": num_speakers})).json())
+    return await _json("POST", _job_path(job_id, "/rediarize"), json={"num_speakers": num_speakers})
