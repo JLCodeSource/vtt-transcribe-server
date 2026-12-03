@@ -93,15 +93,15 @@ def test_local_store_keeps_files_in_the_job_folder_and_deletes_them(local_store:
 
 
 @pytest.mark.parametrize("store_name", ["local_store", "s3_store"])
-def test_bytes_of_counts_what_is_stored_for_the_given_jobs(store_name: str, request: pytest.FixtureRequest) -> None:
-    """What the 1 GB upload buffer will count: the bytes really stored, the same answer from either store."""
+def test_sizes_of_counts_what_is_stored_for_the_given_jobs(store_name: str, request: pytest.FixtureRequest) -> None:
+    """What usage counts: the bytes really stored, the same answer from either store."""
     store = request.getfixturevalue(store_name)
     mine = [upload(store, "a", user_id=7, payload=b"x" * 1000), upload(store, "b", user_id=7, payload=b"y" * 234)]
     upload(store, "theirs", user_id=8, payload=b"z" * 5000)
     if store_name == "s3_store":
         shutil.rmtree(store.cache)  # S3 counts the bucket, not whatever happens to be cached
-    assert store.bytes_of(mine) == 1234
-    assert store.bytes_of([]) == 0
+    assert store.sizes_of(mine) == {"a": 1000, "b": 234}
+    assert store.sizes_of([]) == {}
 
 
 def test_s3_orphan_sweep_deletes_objects_no_job_points_at_once_past_the_cutoff(s3: Any, s3_store: media.S3MediaStore) -> None:

@@ -9,14 +9,15 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, add_job
 from vtt_server import retention
 from vtt_server.app import app
 from vtt_server.routes import transcription as tx
 
 
 @pytest.fixture
-def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa: ARG001
+def client(three_users: async_sessionmaker[AsyncSession], tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:  # noqa: ARG001
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
     return TestClient(app)
 
 
@@ -78,7 +79,7 @@ def test_the_default_tier_cannot_be_deleted(client: TestClient) -> None:
 
 def test_assigning_a_tier_shows_on_the_user_with_retention_and_usage(client: TestClient) -> None:
     admin = bearer(client, "admin")
-    tx.jobs["mine"] = {"job_id": "mine", "user_id": 2, "status": "completed", "file_size": 700}
+    add_job("mine", 2, size=700)
     client.post(
         "/admin/tiers",
         headers=admin,

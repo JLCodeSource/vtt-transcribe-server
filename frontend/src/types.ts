@@ -70,6 +70,8 @@ export interface Profile {
   openai_key_hint: string | null;
   /** stored audio of this user and the server's per-user cap (null = no cap) */
   storage: { used_bytes: number; cap_bytes: number | null };
+  /** the rolling upload buffer: queued and processing recordings plus kept results (cap null = no limit) */
+  buffer: { used_bytes: number; cap_bytes: number | null; free_bytes: number | null };
 }
 
 export interface TranscriptSegment {
