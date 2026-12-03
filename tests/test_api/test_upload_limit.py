@@ -16,6 +16,8 @@ from vtt_server import routes as routes_package
 
 pytestmark = pytest.mark.usefixtures("fake_auth")
 
+# Three times the 1 KiB limit the ``parser_calls`` fixture sets, well past the form overhead the middleware allows.
+BIG_FILE = {"file": ("big.mp3", b"x" * (3 * 1024 * 1024), "audio/mpeg")}
 UPLOAD_PATHS = ["/api/transcribe", "/api/diarize", "/api/detect-language"]
 
 
@@ -37,9 +39,8 @@ def parser_calls(monkeypatch: pytest.MonkeyPatch) -> list[int]:
 @pytest.mark.parametrize("path", UPLOAD_PATHS)
 def test_declared_oversize_body_is_refused_before_parsing(path: str, parser_calls: list[int]) -> None:
     client = TestClient(importlib.import_module("vtt_server.app").app)
-    files = {"file": ("big.mp3", b"x" * (3 * 1024 * 1024), "audio/mpeg")}
 
-    response = client.post(path, files=files, data={"api_key": "k"})
+    response = client.post(path, files=BIG_FILE, data={"api_key": "k"})
 
     assert response.status_code == 413
     assert parser_calls == []
@@ -82,9 +83,8 @@ def test_the_walk_finds_the_known_upload_routes() -> None:
 def test_every_upload_route_in_the_app_is_size_limited() -> None:
     """A new ``UploadFile`` route must not need anyone to remember a list: each one refuses an oversize body."""
     client = TestClient(importlib.import_module("vtt_server.app").app)
-    big = {"file": ("big.mp3", b"x" * (3 * 1024 * 1024), "audio/mpeg")}
 
-    unprotected = [r.path for r in _upload_routes() if client.post(r.path, files=big).status_code != 413]
+    unprotected = [r.path for r in _upload_routes() if client.post(r.path, files=BIG_FILE).status_code != 413]
 
     assert unprotected == []
 
@@ -100,9 +100,7 @@ def test_an_upload_route_added_later_is_size_limited() -> None:
     added = app.router.routes[-1]
     app.openapi_schema = None
     try:
-        response = TestClient(app).post(
-            "/api/_dummy-upload", files={"file": ("big.mp3", b"x" * (3 * 1024 * 1024), "audio/mpeg")}
-        )
+        response = TestClient(app).post("/api/_dummy-upload", files=BIG_FILE)
     finally:
         app.router.routes.remove(added)
         app.openapi_schema = None
