@@ -61,25 +61,60 @@ def normalize(mode: str | None, days: int | None) -> dict[str, Any]:
     return {"mode": "hold", "days": days}
 
 
+Setting = tuple[str | None, int | None]  # (mode, days) as stored: both None when unset
+
+
+def _valid(setting: Setting | None) -> dict[str, Any] | None:
+    """The policy a stored setting means, or ``None`` when it is unset or invalid (so the next level applies)."""
+    if setting is None or not setting[0]:
+        return None
+    try:
+        return normalize(*setting)
+    except RetentionError:
+        return None
+
+
 def resolve(
     requested_mode: str | None,
     requested_days: int | None,
     user_mode: str | None,
     user_days: int | None,
     *,
-    tier: tuple[str | None, int | None] | None = None,
-    override: tuple[str | None, int | None] | None = None,
+    tier: Setting | None = None,
+    override: Setting | None = None,
 ) -> dict[str, Any]:
-    """Item choice, else the user's default, else the platform default."""
-    del tier, override  # stub: the next commit uses them
+    """The policy in force. Highest first: the administrator's ``override``, the item's own choice, the user's profile
+    default, the user's ``tier``, then the platform default.
+
+    An invalid stored setting is skipped; an invalid item choice raises :class:`RetentionError`.
+    """
+    if (forced := _valid(override)) is not None:
+        return forced
     if requested_mode:
         return normalize(requested_mode, requested_days)
-    if user_mode:
-        try:
-            return normalize(user_mode, user_days)
-        except RetentionError:
-            pass
-    return platform_policy()
+    return _valid((user_mode, user_days)) or _valid(tier) or platform_policy()
+
+
+def resolve_for(user: Any, requested_mode: str | None = None, requested_days: int | None = None) -> dict[str, Any]:
+    """:func:`resolve` with the settings read off a :class:`~vtt_server.models.User` (and its tier)."""
+    return resolve(
+        requested_mode,
+        requested_days,
+        user.retention_mode,
+        user.retention_days,
+        tier=_tier_setting(user),
+        override=(user.override_retention_mode, user.override_retention_days),
+    )
+
+
+def tier_policy(user: Any) -> dict[str, Any]:
+    """What the user's tier gives them: its retention, or the platform default when the tier sets none."""
+    return resolve(None, None, None, None, tier=_tier_setting(user))
+
+
+def _tier_setting(user: Any) -> Setting | None:
+    tier = user.tier
+    return None if tier is None else (tier.retention_mode, tier.retention_days)
 
 
 def parse_ts(value: Any) -> datetime | None:

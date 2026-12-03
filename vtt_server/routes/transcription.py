@@ -268,7 +268,7 @@ async def list_engines() -> dict[str, Any]:
 
 def _retention_for(user: User, mode: str | None, days: int | None) -> dict[str, Any]:
     try:
-        return retention.resolve(mode, days, user.retention_mode, user.retention_days)
+        return retention.resolve_for(user, mode, days)
     except retention.RetentionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

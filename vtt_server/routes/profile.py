@@ -74,13 +74,14 @@ def _hint(key: APIKey | None) -> str | None:
 
 async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
     key = await _openai_key(db, user)
-    effective = retention.resolve(None, None, user.retention_mode, user.retention_days)
+    effective = retention.resolve_for(user)
     return {
         "email": user.email,
         "oauth_provider": user.oauth_provider,
         "retention_mode": user.retention_mode or "default",
         "retention_days": user.retention_days,
         "effective_retention": effective,
+        "tier_retention": retention.tier_policy(user),
         "platform_retention": retention.platform_policy(),
         "notify_job_ready": bool(user.notify_job_ready),
         "email_enabled": mailer.email_configured(),
