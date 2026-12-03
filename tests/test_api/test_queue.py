@@ -63,22 +63,23 @@ def db(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]:
 def test_worker_runs_jobs_one_at_a_time_in_submission_order(clean_jobs: dict[str, dict[str, Any]]) -> None:
     events: list[str] = []
 
+    all_done = asyncio.Event()
+
     async def fake_run(job: dict[str, Any]) -> None:
         events.append(f"start {job['job_id']}")
         job["status"] = "processing"
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)  # yield: a second concurrent job would start here
         job["status"] = "completed"
         events.append(f"end {job['job_id']}")
+        if all(j["status"] == "completed" for j in clean_jobs.values()):
+            all_done.set()
 
     async def scenario() -> None:
         for name in ("a", "b", "c"):
             clean_jobs[name] = make_job(name)
         with patch.object(tx, "run_job", fake_run):
             jobqueue.queue.ensure_running()
-            for _ in range(200):
-                if all(j["status"] == "completed" for j in clean_jobs.values()):
-                    break
-                await asyncio.sleep(0.01)
+            await asyncio.wait_for(all_done.wait(), timeout=10)  # a deadline, not a delay: returns when the last job ends
         await jobqueue.queue.stop()
 
     asyncio.run(scenario())
@@ -560,7 +561,7 @@ def test_email_is_skipped_without_smtp_and_never_fails(monkeypatch: pytest.Monke
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert mailer.email_configured() is False
     assert mailer.send_email_sync("a@example.com", "Hi", "text", "<p>html</p>") is False
-    mailer.notify_welcome("a@example.com")  # no error, nothing sent
+    asyncio.run(mailer.send_request_received("a@example.com", "password", ["admin@example.com"]))  # no error, nothing sent
     mailer.notify_job_finished({"job_id": "j", "user_id": 1})
 
 

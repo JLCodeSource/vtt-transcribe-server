@@ -246,18 +246,18 @@ def test_last_administrator_cannot_delete_themselves(client: TestClient) -> None
     assert r.status_code == 400
 
 
-def test_registration_sends_a_welcome_email_when_smtp_is_configured(
+def test_registration_sends_the_waiting_email_when_smtp_is_configured(
     client: TestClient, monkeypatch: pytest.MonkeyPatch, smtp: list[Any]
 ) -> None:
     monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "0")
     r = client.post("/auth/register", json={"email": "carol@example.com", "password": PASSWORD})
     assert r.status_code == 201
-    # TestClient drops its loop after the request; run the pending welcome send the way the server would
-    subject, text, body = mailer.welcome_message()
+    # TestClient drops its loop after the request; run the pending send the way the server would
+    subject, text, _body = mailer.waiting_message()
     assert text.startswith("Hello,\n")  # no login name to greet by
-    asyncio.run(mailer.send_email("carol@example.com", subject, text, body))
+    asyncio.run(mailer.send_request_received("carol@example.com", "password", []))
     assert smtp[-1]["To"] == "carol@example.com"
-    assert smtp[-1]["Subject"] == "Welcome to VTT Transcribe"
+    assert smtp[-1]["Subject"] == subject
 
 
 def test_registration_works_without_smtp(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

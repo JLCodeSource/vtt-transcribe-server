@@ -19,6 +19,14 @@ def client():
     return TestClient(app)
 
 
+def _drain(queue: asyncio.Queue) -> list[dict]:
+    """Everything currently in a job's progress queue."""
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    return events
+
+
 @pytest.fixture
 def sample_audio_file():
     """Create sample audio file bytes for testing."""
@@ -235,7 +243,7 @@ class TestAPITranscriptionCoverage:
             assert "job_id" in job_data
             assert job_data["status"] == "pending"
 
-    def test_diarize_async_exception_handling(self) -> None:
+    def test_diarize_async_exception_handling(self, inline_queue) -> None:
         """Test exception handling in _process_diarization (lines 126-138)."""
         from fastapi.testclient import TestClient
 
@@ -251,10 +259,7 @@ class TestAPITranscriptionCoverage:
 
         job_id = response.json()["job_id"]
 
-        # Let async processing happen (it will complete successfully with placeholder)
-        import time
-
-        time.sleep(0.3)
+        # inline_queue ran the job to its end before the request returned
 
         # Verify job completed (covers the try/finally path)
         status_response = client.get(f"/api/jobs/{job_id}")
@@ -705,7 +710,7 @@ class TestProgressEventsInTranscription:
     """Tests for progress event emission during transcription."""
 
     @patch("vtt_server.routes.transcription.VideoTranscriber")
-    def test_progress_events_emitted_during_transcription(self, mock_transcriber, client):
+    def test_progress_events_emitted_during_transcription(self, mock_transcriber, client, inline_queue):
         """Progress events should be emitted during transcription processing."""
         from vtt_server.routes.transcription import jobs
 
@@ -724,23 +729,14 @@ class TestProgressEventsInTranscription:
         assert job_id in jobs
         assert "progress_updates" in jobs[job_id]
 
-        # Give background task time to emit events
-        import time
-
-        time.sleep(0.2)
-
+        # inline_queue ran the job to its end, so every event is already queued
         # Check if progress events were emitted
         queue = jobs[job_id]["progress_updates"]
         # Queue should be an asyncio.Queue
         assert isinstance(queue, asyncio.Queue)
 
         # Drain queue and verify events were emitted
-        events = []
-        while not queue.empty():
-            try:
-                events.append(queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+        events = _drain(queue)
 
         # Assert that at least one progress event was emitted
         assert len(events) >= 1, f"Expected at least 1 progress event, got {len(events)}"
@@ -751,7 +747,7 @@ class TestProgressEventsInTranscription:
             assert "timestamp" in event, f"Event missing 'timestamp' field: {event}"
 
     @patch("vtt_server.routes.transcription.VideoTranscriber")
-    def test_progress_events_for_language_detection(self, mock_transcriber, client):
+    def test_progress_events_for_language_detection(self, mock_transcriber, client, inline_queue):
         """Progress events should include language detection."""
         from vtt_server.routes.transcription import jobs
 
@@ -766,22 +762,13 @@ class TestProgressEventsInTranscription:
         )
         job_id = response.json()["job_id"]
 
-        # Give background task time to process
-        import time
-
-        time.sleep(0.3)
-
+        # inline_queue ran the job to its end, so every event is already queued
         # Check for language detection in progress
         assert job_id in jobs, "Job not found"
         assert "progress_updates" in jobs[job_id], "Progress queue not found"
 
         queue = jobs[job_id]["progress_updates"]
-        events = []
-        while not queue.empty():
-            try:
-                events.append(queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+        events = _drain(queue)
 
         # Assert language-related events were emitted
         language_events = [e for e in events if e.get("type") == "language"]
@@ -791,7 +778,7 @@ class TestProgressEventsInTranscription:
 
     @patch("vtt_server.routes.transcription.VideoTranscriber")
     @patch("vtt_server.routes.transcription.AudioTranslator")
-    def test_progress_events_for_translation(self, mock_translator, mock_transcriber, client):
+    def test_progress_events_for_translation(self, mock_translator, mock_transcriber, client, inline_queue):
         """Progress events should include translation progress."""
         from vtt_server.routes.transcription import jobs
 
@@ -809,24 +796,13 @@ class TestProgressEventsInTranscription:
         )
         job_id = response.json()["job_id"]
 
-        # Give background task time to process
-        import time
-
-        time.sleep(0.3)
-
+        # inline_queue ran the job to its end, so every event is already queued
         # Check for translation events in progress
-        if job_id in jobs and "progress_updates" in jobs[job_id]:
-            queue = jobs[job_id]["progress_updates"]
-            events = []
-            while not queue.empty():
-                try:
-                    events.append(queue.get_nowait())
-                except asyncio.QueueEmpty:
-                    break
+        queue = jobs[job_id]["progress_updates"]
+        events = _drain(queue)
 
-            # May have translation-related events
-            # Events are emitted asynchronously
-            _ = [e for e in events if e.get("type") == "translation"]
+        translation_events = [e for e in events if e.get("type") == "translation"]
+        assert any("Spanish" in e["message"] for e in translation_events), events
 
     def test_diarization_job_has_progress_queue(self, client):
         """Diarization jobs should have progress_updates queue."""

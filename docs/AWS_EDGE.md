@@ -80,7 +80,8 @@ config or the state. Don't print or copy that file.
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
-4. Run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH).
+4. `deploy.sh` has already run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH); with DNS and
+   certificates in, re-run it by hand if you deployed with `DEPLOY_SKIP_AUDIT=1`.
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
    Caddy's certificates are real, so Full (strict) works. Set `proxied = true` in `main.tf` and apply. Beware that
    the server then sees Cloudflare's addresses, not the visitor's, unless Caddy is told to trust Cloudflare's ranges
@@ -625,8 +626,31 @@ deploy/aws-test/audit.sh <ip> [path-to-ssh-key]
 ```
 
 Read-only; prints `PASS`/`FAIL` per check and exits 1 if any fails. Run it from your allow-listed address (then the
-port scan sees 22 as well as 80/443) and re-run it after every `deploy.sh`, `tofu apply` or change of
-the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py`.
+port scan sees 22 as well as 80/443) and re-run it after every `tofu apply` or change of the stack. The parsing is in
+`audit-lib.sh`, covered by `tests/test_aws_audit.py`.
+
+**`deploy.sh` runs the audit itself** (`vtt-edge-audit-in-smoke`), against the same host and key, after `update.sh`. The
+audit's output is printed as usual; if any check fails, `deploy.sh` exits 1 and its last lines repeat the `FAIL` lines. The
+stack is already deployed by then: fix the cause and re-run `deploy.sh` or `audit.sh`. Run it from the allow-listed
+address (from elsewhere `ssh` and the box checks cannot connect).
+
+A box that is correct but not finished fails some checks on purpose, and the audit is not weakened for it:
+
+- `prod-smtp` until `PROD_SMTP_HOST` is set in `.env`; `user-data-off-root` until production's database is on the data
+  volume (and `--cleanup` is done); `prod-images` if the release tag is not a `<version>-local` yet.
+- `banner` and `http-redirect` until DNS points at the box and Caddy has its certificate (they read the public name).
+
+For those runs set `DEPLOY_SKIP_AUDIT=1 deploy/aws-test/deploy.sh <ip>`: the audit is **not run**, `deploy.sh` prints a
+`WARNING` that the box is unchecked and the command to run it by hand, and exits 0. Only the exact value `1` skips (`0`,
+empty and `yes` do not). Run `audit.sh` yourself as soon as the box is configured: `maintenance` mode on or off passes
+either way, so it never needs the opt-out.
+
+The audit also fails when the box half cannot run to the end, so a deploy never passes on a box it did not check:
+`FAIL box: could not run the box checks (ssh exit N)` when ssh fails (connection refused, authentication, or the remote
+shell exits non-zero), and `FAIL box: the box checks stopped early (no 'END box' line)` when it exits 0 but
+`audit-box.sh` never reached its final `END box` line. `tests/test_audit_ssh.py` covers both with a stubbed `ssh`.
+
+The edge smoke test (`vtt-p5x`) does not exist yet. When it does, it must call `audit.sh` and fail when any check fails.
 
 | Check | Passes when |
 | --- | --- |

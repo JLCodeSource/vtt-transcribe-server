@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from vtt_transcribe import speakers
 
 from vtt_server import versions
-from vtt_server.routes.transcription import _process_transcription, jobs
+from vtt_server.routes.transcription import _process_transcription, jobs, purge_job
 
 TRANSCRIPT = (
     "[00:00:00 - 00:00:05] SPEAKER_00: Hello there\n"
@@ -210,8 +210,6 @@ class TestPipeline:
         assert jobs["p1"]["diarizations"][0]["labels"] == ["SPEAKER_00"]
         assert jobs["p1"]["diarizations"][0]["turns"] == [[0, 10, "SPEAKER_00"]]  # the raw turns are kept
         assert jobs["p1"]["result"] == "[00:00:00 - 00:00:10] Speaker 1: hello"
-        from vtt_server.routes.transcription import purge_job
-
         purge_job("p1")
 
     def test_diarization_failure_marks_job_failed(self):
@@ -305,7 +303,7 @@ class TestEngineSeam:
         r = client.post("/api/transcribe", files={"file": ("t.mp3", io.BytesIO(b"x"), "audio/mpeg")})
         assert r.status_code == 422
 
-    def test_diarize_only_stores_turns_as_speakers(self, client):
+    def test_diarize_only_stores_turns_as_speakers(self, client, inline_queue):
         with patch("vtt_server.routes.transcription.run_diarizer", return_value=[(0, 3, "SPEAKER_00"), (3, 9, "SPEAKER_01")]):
             r = client.post("/api/diarize", files={"file": ("t.mp3", io.BytesIO(b"x"), "audio/mpeg")})
             job_id = r.json()["job_id"]
