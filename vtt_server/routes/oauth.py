@@ -48,8 +48,17 @@ def validate_frontend_url(url: str) -> bool:
 if not validate_frontend_url(FRONTEND_URL):
     logger.warning("FRONTEND_URL '%s' is not a valid URL format", FRONTEND_URL)
 
+PROVIDERS = ("google", "github", "microsoft")
+
+
+def _has_credentials(provider: str) -> bool:
+    """Whether both ``<PROVIDER>_CLIENT_ID`` and ``<PROVIDER>_CLIENT_SECRET`` are set."""
+    prefix = provider.upper()
+    return bool(os.getenv(f"{prefix}_CLIENT_ID") and os.getenv(f"{prefix}_CLIENT_SECRET"))
+
+
 # Google OAuth
-if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
+if _has_credentials("google"):
     oauth.register(
         name="google",
         client_id=os.getenv("GOOGLE_CLIENT_ID"),
@@ -59,7 +68,7 @@ if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
     )
 
 # GitHub OAuth
-if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
+if _has_credentials("github"):
     oauth.register(
         name="github",
         client_id=os.getenv("GITHUB_CLIENT_ID"),
@@ -72,7 +81,7 @@ if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
     )
 
 # Microsoft OAuth
-if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
+if _has_credentials("microsoft"):
     oauth.register(
         name="microsoft",
         client_id=os.getenv("MICROSOFT_CLIENT_ID"),
@@ -85,19 +94,12 @@ if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
 @router.get("/providers")
 async def get_providers() -> dict[str, list[str]]:
     """Get list of enabled OAuth providers (only those with both CLIENT_ID and CLIENT_SECRET)."""
-    providers = []
-    if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
-        providers.append("google")
-    if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
-        providers.append("github")
-    if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
-        providers.append("microsoft")
-    return {"providers": providers}
+    return {"providers": [name for name in PROVIDERS if _has_credentials(name)]}
 
 
 def _configured_client(provider: str) -> Any:
     """The authlib client for ``provider``; 400 for an unknown provider, 503 when it has no credentials."""
-    if provider not in ["google", "github", "microsoft"]:
+    if provider not in PROVIDERS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid provider")
     client = oauth.create_client(provider)
     if not client:
