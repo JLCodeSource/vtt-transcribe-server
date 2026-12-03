@@ -160,6 +160,15 @@ def _pyproject_version() -> str:
     return tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 
 
+def test_pyproject_lists_the_static_ffmpeg_package_directly():
+    """The Dockerfile links imageio-ffmpeg's binary as `ffmpeg`; core must not be the only source of it."""
+    import tomllib
+
+    dependencies = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
+    assert any(d.replace("_", "-").lower().startswith("imageio-ffmpeg") for d in dependencies)
+    assert "imageio_ffmpeg/binaries/ffmpeg-" in (ROOT / "Dockerfile").read_text()
+
+
 def test_health_reports_the_server_version_and_the_core_version():
     from fastapi.testclient import TestClient
 
