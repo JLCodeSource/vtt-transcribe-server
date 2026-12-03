@@ -561,7 +561,7 @@ def test_email_is_skipped_without_smtp_and_never_fails(monkeypatch: pytest.Monke
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert mailer.email_configured() is False
     assert mailer.send_email_sync("a@example.com", "Hi", "text", "<p>html</p>") is False
-    mailer.notify_welcome("a@example.com")  # no error, nothing sent
+    asyncio.run(mailer.send_request_received("a@example.com", "password", ["admin@example.com"]))  # no error, nothing sent
     mailer.notify_job_finished({"job_id": "j", "user_id": 1})
 
 

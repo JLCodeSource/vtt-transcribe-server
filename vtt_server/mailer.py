@@ -144,18 +144,6 @@ def _add_link(text: str, body: str, label: str, path: str = "") -> tuple[str, st
     return f"{text}\n\n{label}: {link}", f'{body}<p><a href="{html.escape(link)}">{html.escape(label)}</a></p>'
 
 
-def welcome_message() -> tuple[str, str, str]:
-    """(subject, plain text, html)."""
-    text, body = _add_link(
-        "Hello,\n\nYour VTT Transcribe account has been created.",
-        "<p>Hello,</p><p>Your VTT Transcribe account has been created.</p>",
-        "Sign in",
-    )
-    text += "\n\nIf this was not you, you can ignore this message."
-    body += "<p>If this was not you, you can ignore this message.</p>"
-    return "Welcome to VTT Transcribe", text, body
-
-
 def waiting_message() -> tuple[str, str, str]:
     """(subject, plain text, html) telling someone who just signed up that an administrator must approve them."""
     text = (
@@ -213,15 +201,6 @@ def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
         text += f"\n\nIt will be deleted on {job['expires_at'][:10]}."
         body += f"<p>It will be deleted on {html.escape(job['expires_at'][:10])}.</p>"
     return subject, text, body
-
-
-def notify_welcome(email: str) -> None:
-    """Fire-and-forget welcome email."""
-    if not email_configured():
-        logger.info("Welcome email skipped: SMTP is not configured")
-        return
-    subject, text, body = welcome_message()
-    _spawn(send_email(email, subject, text, body))
 
 
 async def send_request_received(email: str, provider: str, admin_emails: list[str]) -> None:
