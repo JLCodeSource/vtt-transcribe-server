@@ -283,3 +283,8 @@ def test_a_blocked_email_cannot_sign_up_again_through_another_subject_or_a_passw
 
 def test_the_blocked_message_is_readable() -> None:
     assert "registration_blocked" in oauth_routes.ERROR_MESSAGES
+
+
+def test_a_new_oauth_request_emails_the_administrators(client: TestClient, smtp: list[Any]) -> None:
+    callback(client, "google", google("g-9", "new@example.com"))
+    assert ("admin@example.com", "New VTT Transcribe account request") in [(m["To"], m["Subject"]) for m in smtp]

@@ -91,3 +91,17 @@ def test_only_pending_accounts_can_be_rejected_or_blocked(client: TestClient) ->
     assert client.post("/admin/requests/2/reject", headers=admin).status_code == 404
     assert client.post("/admin/requests/2/block", headers=admin).status_code == 404
     assert client.post("/auth/token", data={"username": "alice@example.com", "password": PASSWORD}).status_code == 200
+
+
+def test_a_new_request_emails_every_active_administrator(client: TestClient, smtp: list[Any]) -> None:
+    admin = bearer(client, "admin@example.com")
+    assert client.post("/admin/users/3/make-admin", headers=admin).status_code == 200  # bob
+    request_account(client, "carol@example.com")
+    notices = [m for m in smtp if m["Subject"] == "New VTT Transcribe account request"]
+    assert sorted(to(m) for m in notices) == ["admin@example.com", "bob@example.com"]
+    assert "carol@example.com" in notices[0].get_body(("plain",)).get_content()
+
+
+def test_the_person_signing_up_is_told_their_request_is_waiting(client: TestClient, smtp: list[Any]) -> None:
+    request_account(client, "carol@example.com")
+    assert [m["Subject"] for m in smtp if to(m) == "carol@example.com"] == ["Your VTT Transcribe account request is waiting"]
