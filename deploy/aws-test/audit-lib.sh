@@ -235,3 +235,7 @@ check_maintenance() {
   fi
   verdict maintenance "$problem" "switch not applied:" "$wanted ($meaning)"
 }
+
+# stubs (vtt-storage-capacity)
+check_user_data_off_root() { cat >/dev/null; }
+check_imds_guard() { cat >/dev/null; }
