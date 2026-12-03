@@ -57,13 +57,13 @@ def upload(client: TestClient, headers: dict[str, str], body: bytes = b"audio") 
         )
 
 
-def stored_files(client: TestClient) -> int:
+def stored_files() -> int:
     """How many files the media store holds (the upload folder, or the bucket's objects)."""
     from vtt_server import media
 
     store = media.current()
     if isinstance(store, media.S3MediaStore):
-        return len(list(store._keys("users/")))  # noqa: SLF001
+        return len(list(store._keys("users/")))
     return len(list(store.root.glob("*/input.*")))
 
 
@@ -100,7 +100,7 @@ def test_the_smaller_of_the_tier_and_the_platform_wins(monkeypatch: pytest.Monke
 def test_an_upload_that_fills_the_buffer_exactly_passes_and_one_byte_more_is_refused(client: TestClient) -> None:
     alice = bearer(client)
     assert upload(client, alice, b"x" * 11).status_code == 413  # one byte over
-    assert stored_files(client) == 0  # and nothing was kept
+    assert stored_files() == 0  # and nothing was kept
     assert upload(client, alice, b"x" * 10).status_code == 200  # exactly the buffer
 
 
@@ -114,7 +114,7 @@ def test_the_refusal_says_how_much_is_free_and_when_it_refills(client: TestClien
     assert "refill" in detail
     assert "finish" in detail
     assert "expire" in detail
-    assert stored_files(client) == 1
+    assert stored_files() == 1
 
 
 def test_the_buffer_is_per_user(client: TestClient) -> None:
