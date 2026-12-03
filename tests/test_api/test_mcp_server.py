@@ -361,3 +361,54 @@ async def test_a_download_over_the_upload_limit_is_refused(monkeypatch: pytest.M
 async def test_a_failed_download_is_reported(remote: list[httpx.Request]) -> None:  # noqa: ARG001
     with pytest.raises(ToolError, match="404"):
         await call("submit_recording", url="https://media.example/missing.mp3")
+
+
+# ---- how the token arrives, and how the server is started ----
+
+
+def test_over_stdio_the_token_comes_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mcp_server, "_http_authorization", lambda: None)
+    monkeypatch.setenv("VTT_API_TOKEN", "vtt_pat_from_env")
+    assert mcp_server._token() == "vtt_pat_from_env"
+
+
+def test_over_http_the_token_is_the_callers_own_bearer_header(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(mcp_server, "_http_authorization", lambda: "Bearer vtt_pat_from_header")
+    monkeypatch.setenv("VTT_API_TOKEN", "vtt_pat_from_env")
+    assert mcp_server._token() == "vtt_pat_from_header"
+
+
+@pytest.mark.parametrize("header", ["", "Basic abc", "Bearer ", "vtt_pat_no_scheme"])
+def test_over_http_a_missing_header_never_falls_back_to_the_servers_own_token(
+    monkeypatch: pytest.MonkeyPatch, header: str
+) -> None:
+    monkeypatch.setattr(mcp_server, "_http_authorization", lambda: header)
+    monkeypatch.setenv("VTT_API_TOKEN", "vtt_pat_servers_own")
+    with pytest.raises(ToolError, match="Authorization: Bearer"):
+        mcp_server._token()
+
+
+def test_main_runs_over_stdio_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    monkeypatch.setattr(mcp_server.mcp, "run", lambda *a, **k: calls.append((a, k)))
+    mcp_server.main([])
+    assert calls == [((), {"transport": "stdio"})]
+
+
+def test_main_serves_http_on_loopback_at_mcp_unless_told_otherwise(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
+    monkeypatch.setattr(mcp_server.mcp, "run", lambda *a, **k: calls.append((a, k)))
+    mcp_server.main(["--transport", "http"])
+    mcp_server.main(["--transport", "http", "--host", "0.0.0.0", "--port", "9000"])  # noqa: S104
+    assert calls == [
+        ((), {"transport": "http", "host": "127.0.0.1", "port": 8765, "path": "/mcp"}),
+        ((), {"transport": "http", "host": "0.0.0.0", "port": 9000, "path": "/mcp"}),  # noqa: S104
+    ]
+
+
+def test_the_package_installs_a_vtt_mcp_command() -> None:
+    import tomllib
+
+    pyproject = Path(__file__).parents[2] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts["vtt-mcp"] == "vtt_server.mcp_server:main"

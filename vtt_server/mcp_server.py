@@ -272,3 +272,11 @@ async def submit_recording(
     finally:
         if not isinstance(content, bytes):
             content.close()
+
+
+def _http_authorization() -> str | None:
+    return None
+
+
+def main(argv: list[str] | None = None) -> None:  # noqa: ARG001  stub: the next feat commit parses the arguments
+    return None
