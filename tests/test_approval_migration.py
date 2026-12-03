@@ -8,10 +8,10 @@ from collections.abc import Iterator
 from typing import Any
 
 import pytest
-from sqlalchemy import inspect, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.migration_db import BACKENDS, insert_old_account, scratch_engine
+from tests.migration_db import BACKENDS, insert_old_account, scratch_engine, user_columns
 from vtt_server import database
 
 
@@ -30,14 +30,10 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
         yield made
 
 
-def _user_columns(sync_conn: Any) -> set[str]:
-    return {c["name"] for c in inspect(sync_conn).get_columns("users")}
-
-
 def _state(engine: AsyncEngine) -> tuple[set[str], list[tuple[Any, ...]]]:
     async def read() -> tuple[set[str], list[tuple[Any, ...]]]:
         async with engine.connect() as conn:
-            columns = await conn.run_sync(_user_columns)
+            columns = await conn.run_sync(user_columns)
             if "approval" not in columns:
                 return columns, []
             result = await conn.execute(text("SELECT email, approval FROM users ORDER BY id"))

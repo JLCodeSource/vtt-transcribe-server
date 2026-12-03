@@ -9,9 +9,10 @@ import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
-from sqlalchemy import text
+from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool, StaticPool
 
@@ -59,3 +60,8 @@ async def insert_old_account(conn: AsyncConnection, email: str, *, admin: bool =
         ),
         {"email": email, "username": username or email, "admin": admin},
     )
+
+
+def user_columns(sync_conn: Any) -> set[str]:
+    """The names of the columns ``users`` has now (use through ``conn.run_sync``)."""
+    return {c["name"] for c in inspect(sync_conn).get_columns("users")}
