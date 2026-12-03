@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import * as api from '../api';
+import { ok } from './helpers/fetchMock';
 
 type Fetch = ReturnType<typeof vi.fn>;
 const fetchMock = (): Fetch => globalThis.fetch as unknown as Fetch;
@@ -105,7 +106,7 @@ describe('api.ts errors from requests with no response body', () => {
 
 describe('api.ts account calls use the token they are given, not the stored one', () => {
   it('sends the explicit token even when none is stored', async () => {
-    fetchMock().mockResolvedValue(reply(200, { email: 'a@example.com' }));
+    fetchMock().mockResolvedValue(ok({ email: 'a@example.com' }));
     await api.fetchMe('explicit');
     const [url, init] = fetchMock().mock.calls[0] as [string, RequestInit];
     expect(url).toBe('/auth/me');
@@ -113,7 +114,7 @@ describe('api.ts account calls use the token they are given, not the stored one'
   });
 
   it('adminListUsers sends a trimmed search and the paging, and omits a blank search', async () => {
-    fetchMock().mockResolvedValue(reply(200, { users: [], total: 0 }));
+    fetchMock().mockResolvedValue(ok({ users: [], total: 0 }));
     await api.adminListUsers('t', '  bob ', 10, 20);
     await api.adminListUsers('t', '   ');
     expect(fetchMock().mock.calls[0][0]).toBe('/admin/users?limit=10&offset=20&q=bob');
@@ -122,7 +123,7 @@ describe('api.ts account calls use the token they are given, not the stored one'
 });
 
 describe('api.ts request shapes', () => {
-  beforeEach(() => fetchMock().mockResolvedValue(reply(200, {})));
+  beforeEach(() => fetchMock().mockResolvedValue(ok({})));
   const last = () => fetchMock().mock.calls.at(-1) as [string, RequestInit];
 
   it.each([

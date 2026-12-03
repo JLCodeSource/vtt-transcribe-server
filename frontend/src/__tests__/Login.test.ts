@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import Login from '../components/Login.svelte';
 
-import { installFetchMock } from './helpers/fetchMock';
+import { installFetchMock, noProviders } from './helpers/fetchMock';
 
 // Mock fetch globally
 const fetchMock = installFetchMock();
@@ -11,10 +11,7 @@ describe('Login', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Mock OAuth providers fetch that happens on mount
-    fetchMock.mockResolvedValue({
-      ok: false,
-      json: async () => ({ providers: [] }),
-    });
+    fetchMock.mockResolvedValue(noProviders);
   });
 
   it('renders login form', () => {
