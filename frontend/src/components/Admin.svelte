@@ -9,7 +9,7 @@
     adminSetRetention,
     adminSetTier,
   } from '../api';
-  import { parseRetentionAnswer, sizeLabel } from '../format';
+  import { parseRetentionAnswer, sizeLabel, errorText } from '../format';
   import type { AdminUser } from '../types';
 
   interface Props {
@@ -34,7 +34,7 @@
       users = page.users;
       total = page.total;
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not load users.';
+      error = errorText(e, 'Could not load users.');
     } finally {
       loading = false;
     }
@@ -46,7 +46,7 @@
       await fn();
       await load();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed.';
+      error = errorText(e, 'Action failed.');
     }
   }
 
@@ -80,7 +80,7 @@
       temp = { email: u.email, password: r.temporary_password };
       await load();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed.';
+      error = errorText(e, 'Action failed.');
     }
   }
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { adminDecideRequest, adminListRequests } from '../api';
+  import { errorText } from '../format';
   import type { RegistrationRequest } from '../types';
 
   interface Props {
@@ -24,7 +25,7 @@
       requests = list.requests;
       count = list.count;
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not load the requests.';
+      error = errorText(e, 'Could not load the requests.');
     } finally {
       loading = false;
     }
@@ -44,7 +45,7 @@
       onchange?.();
       await load();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed.';
+      error = errorText(e, 'Action failed.');
     }
   }
 

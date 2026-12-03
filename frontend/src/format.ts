@@ -23,3 +23,7 @@ export const parseRetentionAnswer = (
   const mode = match[1].toLowerCase().split(/\s/)[0];
   return { mode, days: match[2] ? Number(match[2]) : null };
 };
+
+/** The message of a caught error, or `fallback` when it is not an Error. */
+export const errorText = (e: unknown, fallback: string): string =>
+  e instanceof Error ? e.message : fallback;
