@@ -76,7 +76,7 @@ def test_small_json_body_is_not_refused(client: TestClient) -> None:
 def test_the_limit_is_configurable_from_the_environment(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VTT_MAX_BODY_SIZE", str(4 * 1024 * 1024))
     allowed = client.post("/auth/register", content=big_json(), headers=JSON_HEADERS)
-    monkeypatch.setenv("VTT_MAX_BODY_SIZE", "64")
+    monkeypatch.setenv("VTT_MAX_BODY_SIZE", "16")
     refused = client.post("/auth/register", json={"email": "someone@example.com"})
 
     assert allowed.status_code != 413
