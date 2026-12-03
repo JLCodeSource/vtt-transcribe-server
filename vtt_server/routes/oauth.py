@@ -204,6 +204,21 @@ async def _user_by_subject(db: AsyncSession, provider: str, subject: str) -> Use
     return result.scalar_one_or_none()
 
 
+async def _link_legacy_account(db: AsyncSession, existing: User, identity: OAuthIdentity, provider: str) -> User | None:
+    """Bind ``identity`` to the account holding its email, if that is a legacy row from this provider.
+
+    Only a legacy row (no subject yet), and only on an email the provider verified, may be claimed; None otherwise.
+    """
+    legacy = existing.oauth_provider == provider and existing.oauth_subject is None
+    if not (legacy and identity.email_trusted):
+        logger.warning("Refused OAuth login via %s for %s: subject does not match", provider, identity.email)
+        return None
+    existing.oauth_subject = identity.subject
+    await db.commit()
+    await db.refresh(existing)
+    return existing
+
+
 async def get_or_create_oauth_user(
     db: AsyncSession,
     identity: OAuthIdentity,
@@ -234,15 +249,7 @@ async def get_or_create_oauth_user(
         await db.flush()
         existing = None
     if existing:
-        # Only a legacy row from this provider, and only on an email the provider verified, may be claimed
-        legacy = existing.oauth_provider == provider and existing.oauth_subject is None
-        if not (legacy and identity.email_trusted):
-            logger.warning("Refused OAuth login via %s for %s: subject does not match", provider, identity.email)
-            return None
-        existing.oauth_subject = identity.subject
-        await db.commit()
-        await db.refresh(existing)
-        return existing
+        return await _link_legacy_account(db, existing, identity, provider)
 
     if not identity.email_trusted:
         logger.warning("Refused a new OAuth account via %s: the provider did not verify the email", provider)
