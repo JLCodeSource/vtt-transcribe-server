@@ -237,3 +237,17 @@ def test_a_microsoft_account_already_bound_to_its_subject_still_signs_in(
 ) -> None:
     make_oauth_user(three_users, "alice", "microsoft", f"{TENANT}:{OBJECT}")
     assert "#token=" in callback(client, "microsoft", microsoft(TENANT, OBJECT, "anything@example.com"))
+
+
+def test_a_new_oauth_account_waits_for_approval(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    location = callback(client, "google", google("g-9", "new@example.com"))
+    assert "#token=" in location  # signed in, so the UI can say it is waiting
+    assert users(three_users)["new"].approval == "pending"
+
+
+def test_linking_a_legacy_oauth_account_keeps_it_approved(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "google", None)
+    callback(client, "google", google("g-1", "alice@example.com"))
+    assert users(three_users)["alice"].approval == "approved"
