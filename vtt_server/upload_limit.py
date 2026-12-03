@@ -1,12 +1,26 @@
 """Refuse oversize upload bodies before Starlette's multipart parser spools them to a temp file on disk."""
 
 import json
+import os
 import re
 from collections.abc import Callable
 from typing import Any
 
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+# Every other POST, PUT and PATCH body (JSON, forms) may carry at most this many bytes unless VTT_MAX_BODY_SIZE says otherwise.
+DEFAULT_MAX_BODY = 1024 * 1024
+
+
+def max_body_size() -> int:
+    """The cap for non-upload bodies: ``VTT_MAX_BODY_SIZE`` bytes, or 1 MiB when unset, not a number or not positive."""
+    try:
+        value = int(os.environ.get("VTT_MAX_BODY_SIZE") or DEFAULT_MAX_BODY)
+    except ValueError:
+        return DEFAULT_MAX_BODY
+    return value if value > 0 else DEFAULT_MAX_BODY
+
 
 # Room for the form fields and multipart framing around the file itself.
 FORM_OVERHEAD = 1024 * 1024
@@ -45,9 +59,10 @@ class UploadSizeLimit:
     or that lies about its length, is cut off as soon as the bytes received pass the limit.
     """
 
-    def __init__(self, app: ASGIApp, limit: Callable[[], int]) -> None:
+    def __init__(self, app: ASGIApp, limit: Callable[[], int], body_limit: Callable[[], int] = max_body_size) -> None:
         self.app = app
         self.limit = limit
+        self.body_limit = body_limit
         self._schema: dict[str, Any] | None = None
         self._patterns: list[re.Pattern[str]] = []
 
@@ -58,12 +73,16 @@ class UploadSizeLimit:
         return any(pattern.match(scope["path"]) for pattern in self._patterns)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["method"] != "POST" or not self._is_upload(scope):
+        if scope["type"] != "http" or scope["method"] not in {"POST", "PUT", "PATCH"}:
             await self.app(scope, receive, send)
             return
-        limit = self.limit()
-        refusal = JSONResponse({"detail": f"File too large. Maximum size: {limit} bytes"}, status_code=413)
-        ceiling = limit + FORM_OVERHEAD
+        if scope["method"] == "POST" and self._is_upload(scope):
+            limit = self.limit()
+            refusal = JSONResponse({"detail": f"File too large. Maximum size: {limit} bytes"}, status_code=413)
+            ceiling = limit + FORM_OVERHEAD
+        else:
+            ceiling = self.body_limit()
+            refusal = JSONResponse({"detail": f"Request body too large. Maximum size: {ceiling} bytes"}, status_code=413)
         if _declared_length(scope) > ceiling:
             await refusal(scope, receive, send)
             return
