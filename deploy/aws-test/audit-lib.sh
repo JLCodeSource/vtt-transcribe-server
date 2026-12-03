@@ -57,10 +57,10 @@ check_http_redirect() {
   host=${1:+ for $1}
   headers=$(cat)
   code=$(printf '%s\n' "$headers" | awk 'NR == 1 { print $2 }')
-  verdict http-redirect "$(
-    { { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://'; } ||
-      echo " status ${code:-none}, not a redirect to https"
-  )" "plain http is not redirected to https$host:" "plain http$host only redirects to https"
+  redirects=no
+  { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://' && redirects=yes
+  verdict http-redirect "$([ "$redirects" = yes ] || echo " status ${code:-none}, not a redirect to https")" \
+    "plain http is not redirected to https$host:" "plain http$host only redirects to https"
 }
 
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
