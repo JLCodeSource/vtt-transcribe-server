@@ -1,4 +1,5 @@
 import { test as base, expect } from '@playwright/test';
+import { e2eProfile } from './profile';
 
 /**
  * Extended test fixture that provides authenticated session
@@ -29,11 +30,7 @@ export const test = base.extend({
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          email: 'test@example.com', oauth_provider: null, retention_mode: 'default', retention_days: null,
-          effective_retention: { mode: 'hold', days: 7 }, platform_retention: { mode: 'hold', days: 7 }, notify_job_ready: true,
-          email_enabled: false, default_options: {}, has_openai_key: false, openai_key_hint: null,
-        }),
+        body: JSON.stringify(e2eProfile),
       });
     });
 
