@@ -10,13 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
+from vtt_server.app import app
+from vtt_server.database import get_db  # at import time: other tests reload the module, the routes keep this one
 
 
 @pytest.fixture
 def client(memory_db: OpenDb) -> Iterator[TestClient]:
     """A test client on an empty in-memory database (never the developer's own vtt_transcribe.db)."""
-    from vtt_server.app import app
-    from vtt_server.database import get_db
 
     async def no_rows(_db: AsyncSession) -> None:
         return None
