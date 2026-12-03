@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sizeLabel } from '../format';
+  import { retentionLabel, sizeLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
@@ -184,6 +184,22 @@
           <button type="button" class="primary" onclick={saveOptions}>Save defaults</button>
         </div>
         {@render feedback('defaults')}
+      </section>
+
+      <section class="section">
+        <h3>Your plan</h3>
+        <p>
+          <strong>{profile.tier}</strong>
+        </p>
+        <p class="help">
+          Your plan keeps results {profile.tier_retention.mode === 'hold'
+            ? 'for '
+            : ''}{retentionLabel(profile.tier_retention)}.
+          {#if profile.effective_retention.mode !== profile.tier_retention.mode || profile.effective_retention.days !== profile.tier_retention.days}
+            In force now: {retentionLabel(profile.effective_retention)} (from your own setting or one
+            an administrator made).
+          {/if}
+        </p>
       </section>
 
       <section class="section">
