@@ -13,7 +13,7 @@ from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, retention
-from vtt_server.access import storage_cap, storage_used
+from vtt_server.access import policy_or_422, storage_cap, storage_used
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
@@ -129,10 +129,7 @@ async def update_profile(
         if body.retention_mode == "default":
             user.retention_mode, user.retention_days = None, None
         else:
-            try:
-                policy = retention.normalize(body.retention_mode, body.retention_days)
-            except retention.RetentionError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            policy = policy_or_422(body.retention_mode, body.retention_days)
             user.retention_mode, user.retention_days = policy["mode"], policy["days"]
     if body.notify_job_ready is not None:
         user.notify_job_ready = body.notify_job_ready

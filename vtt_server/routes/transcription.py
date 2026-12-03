@@ -22,7 +22,15 @@ from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import duration, mailer, media, retention, versions
-from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
+from vtt_server.access import (
+    check_capacity,
+    limit_job_submission,
+    owned_job,
+    policy_or_422,
+    public_view,
+    storage_cap,
+    storage_used,
+)
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -485,10 +493,7 @@ async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]
 @router.put("/jobs/{job_id}/retention")
 async def set_job_retention(body: RetentionBody, job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
     """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated."""
-    try:
-        policy = retention.normalize(body.mode, body.days)
-    except retention.RetentionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    policy = policy_or_422(body.mode, body.days)
     job.update(retention_mode=policy["mode"], retention_days=policy["days"])
     retention.apply_expiry(job)
     await store.save(job)

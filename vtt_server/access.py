@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 
+from vtt_server import retention
 from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
 from vtt_server.models import User
 
@@ -33,6 +34,14 @@ def storage_cap(user: User) -> int | None:
     stored = user.tier.storage_bytes if user.tier is not None else None
     cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0) if stored is None else stored
     return cap if cap > 0 else None
+
+
+def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
+    """A validated retention policy (see :func:`vtt_server.retention.normalize`); an invalid one is a 422."""
+    try:
+        return retention.normalize(mode, days)
+    except retention.RetentionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 def storage_used(user_id: int | None) -> int:
