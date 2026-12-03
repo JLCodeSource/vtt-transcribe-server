@@ -69,38 +69,33 @@
 
   onMount(() => run('page', async () => load(await fetchProfile()), ''));
 
+  const save = async (patch: Parameters<typeof updateProfile>[0]) =>
+    load(await updateProfile(patch));
+
   const saveRetention = () =>
     run(
       'retention',
-      async () =>
-        load(
-          await updateProfile({
-            retention_mode: mode,
-            retention_days: mode === 'hold' ? Number(days) : null,
-          })
-        ),
+      () =>
+        save({
+          retention_mode: mode,
+          retention_days: mode === 'hold' ? Number(days) : null,
+        }),
       'Retention saved'
     );
   const saveNotify = () =>
-    run(
-      'email',
-      async () => load(await updateProfile({ notify_job_ready: notify })),
-      'Email preference saved'
-    );
+    run('email', () => save({ notify_job_ready: notify }), 'Email preference saved');
   const saveOptions = () =>
     run(
       'defaults',
-      async () =>
-        load(
-          await updateProfile({
-            default_options: {
-              ...(engine ? { engine } : {}),
-              diarize,
-              ...(diarize && speakers !== 'auto' ? { num_speakers: Number(speakers) } : {}),
-              ...(translateTo.trim() ? { translate_to: translateTo.trim() } : {}),
-            },
-          })
-        ),
+      () =>
+        save({
+          default_options: {
+            ...(engine ? { engine } : {}),
+            diarize,
+            ...(diarize && speakers !== 'auto' ? { num_speakers: Number(speakers) } : {}),
+            ...(translateTo.trim() ? { translate_to: translateTo.trim() } : {}),
+          },
+        }),
       'Defaults saved'
     );
   const saveKey = () =>
