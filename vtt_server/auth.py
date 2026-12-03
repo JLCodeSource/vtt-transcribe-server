@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
-from vtt_server.models import User
+from vtt_server.models import APPROVAL_PENDING, User
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -183,10 +183,15 @@ async def get_current_user_allow_reset(current_user: User = Depends(get_current_
     return current_user
 
 
+WAITING_FOR_APPROVAL = "Your account is waiting for an administrator's approval."
+
+
 def _require_usable(user: User) -> User:
-    """The user, if their account is active and they are not waiting to change a password (else 400 / 403)."""
+    """The user, if their account is active and approved and not waiting to change a password (else 400 / 403)."""
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
+    if user.approval == APPROVAL_PENDING and not user.is_superuser:
+        raise HTTPException(status_code=403, detail=WAITING_FOR_APPROVAL)
     if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
     return user

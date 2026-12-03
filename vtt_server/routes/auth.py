@@ -20,7 +20,7 @@ from vtt_server.auth import (
     verify_password,
 )
 from vtt_server.database import get_db
-from vtt_server.models import User
+from vtt_server.models import APPROVAL_PENDING, User
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -57,6 +57,7 @@ class UserResponse(BaseModel):
     is_active: bool
     is_superuser: bool
     must_change_password: bool = False
+    approval: str
 
 
 class Token(BaseModel):
@@ -94,6 +95,7 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
         hashed_password=hashed_password,
         is_active=True,
         is_superuser=False,
+        approval=APPROVAL_PENDING,
     )
 
     db.add(new_user)
