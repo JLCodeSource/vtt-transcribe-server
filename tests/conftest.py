@@ -8,8 +8,8 @@ from pathlib import Path
 
 import pytest
 from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import StaticPool
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool, StaticPool
 
 from tests import TEST_SECRET_KEY
 
@@ -147,30 +147,52 @@ def fake_auth():
 OpenDb = Callable[[Callable[[AsyncSession], Awaitable[None]]], async_sessionmaker[AsyncSession]]
 
 
+POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
+"""An empty scratch PostgreSQL database (``postgresql+asyncpg://user:password@host/db``): its tables are dropped freely."""
+
+
+def scratch_engine() -> AsyncEngine:
+    """A fresh engine on the test database: the scratch PostgreSQL when one is named, else private in-memory SQLite."""
+    if POSTGRES_URL:
+        return create_async_engine(POSTGRES_URL, poolclass=NullPool)  # each asyncio.run is its own event loop
+    return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+
 @pytest.fixture
 def memory_db() -> Iterator[OpenDb]:
-    """Opens an in-memory database with the schema created and ``seed(session)`` run; every engine is disposed afterwards."""
+    """Opens a test database with the schema created and ``seed(session)`` run; every engine is disposed afterwards.
+
+    The database is in-memory SQLite, or the scratch PostgreSQL named by ``VTT_TEST_POSTGRES_URL``, emptied before and
+    after each test.
+    """
     from vtt_server.models import User  # imported late: the environment above must be set first
 
+    metadata = User.metadata  # the models' own Base: other tests reload vtt_server.database
     engines = []
 
     def open_db(seed: Callable[[AsyncSession], Awaitable[None]]) -> async_sessionmaker[AsyncSession]:
-        engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+        engine = scratch_engine()
         engines.append(engine)
         maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
         async def create_and_seed() -> None:
             async with engine.begin() as conn:
-                await conn.run_sync(User.metadata.create_all)  # the models' own Base: other tests reload vtt_server.database
+                await conn.run_sync(metadata.drop_all)  # a scratch PostgreSQL may hold a crashed run's tables
+                await conn.run_sync(metadata.create_all)
             async with maker() as session:
                 await seed(session)
 
         asyncio.run(create_and_seed())
         return maker
 
+    async def drop_and_dispose(engine: AsyncEngine) -> None:
+        async with engine.begin() as conn:
+            await conn.run_sync(metadata.drop_all)
+        await engine.dispose()
+
     yield open_db
     for engine in engines:
-        asyncio.run(engine.dispose())
+        asyncio.run(drop_and_dispose(engine))
 
 
 @pytest.fixture
