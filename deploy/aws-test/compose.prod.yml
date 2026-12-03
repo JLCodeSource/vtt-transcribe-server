@@ -3,9 +3,9 @@
 #
 # - The image tag comes from VTT_SERVER_TAG, set in ONE versioned place (prod-release.env) and applied by
 #   update-prod.sh: upgrade = change that tag, rollback = revert the change.
-# - Secrets, the database password and the real SMTP settings are PROD_* variables in the box's .env (make-env.sh
-#   generates the secrets there and leaves the SMTP ones for the operator). There is no env_file: edge's secrets and its
-#   Mailpit settings must never reach this container.
+# - Secrets, the database password, the real SMTP settings and the optional Google/GitHub sign-in settings are PROD_*
+#   variables in the box's .env (make-env.sh generates the secrets there and leaves the SMTP and sign-in ones for the
+#   operator). There is no env_file: edge's secrets and its Mailpit settings must never reach this container.
 # - Nothing publishes a host port. Caddy (in the edge project) reaches the server over the "prod" network it shares
 #   with it, and the server trusts X-Forwarded-For from Caddy's fixed address there and nobody else.
 # - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
