@@ -5,8 +5,6 @@ import stat
 import subprocess
 from pathlib import Path
 
-import pytest
-
 from tests import AWS_TEST_DIR
 
 AUDIT = AWS_TEST_DIR / "audit.sh"
@@ -15,7 +13,10 @@ AUDIT = AWS_TEST_DIR / "audit.sh"
 STUBS = {
     "nc": "exit 1\n",  # no port answers: the scan finds nothing open
     "git": '[ "$3" = check-ignore ] && exit 0\nexit 1\n',  # .env is ignored; `git grep` finds no secret
-    "curl": 'case "$*" in *-sI*) printf "HTTP/1.1 301 Moved\\nLocation: https://edge.example/\\n";; *) echo "test data only";; esac\n',
+    "curl": (
+        'case "$*" in *-sI*) printf "HTTP/1.1 301 Moved\\nLocation: https://edge.example/\\n";;'
+        ' *) echo "test data only";; esac\n'
+    ),
     # The box half: drain the script on stdin like `sh -s` would, print $STUB_SSH_OUT, exit with $STUB_SSH_EXIT.
     "ssh": 'cat >/dev/null\n[ -n "$STUB_SSH_OUT" ] && printf "%s\\n" "$STUB_SSH_OUT"\nexit "${STUB_SSH_EXIT:-0}"\n',
 }
