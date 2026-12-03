@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import Column, MetaData, Table, inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.migration_db import BACKENDS, scratch_engine
+from tests.migration_db import BACKENDS, insert_old_account, scratch_engine
 from vtt_server import database
 from vtt_server.models import User
 
@@ -41,13 +41,7 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
                 await conn.run_sync(User.metadata.drop_all)  # SQLite cannot drop a column that has a foreign key
                 await conn.run_sync(_old_users_table().create)
                 for email in ("admin@example.com", "alice@example.com"):
-                    await conn.execute(
-                        text(
-                            "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
-                            "must_change_password, notify_job_ready) VALUES (:email, :email, 'x', true, false, false, true)"
-                        ),
-                        {"email": email},
-                    )
+                    await insert_old_account(conn, email)
 
         asyncio.run(make_old())
         yield made

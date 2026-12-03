@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from tests.migration_db import BACKENDS, scratch_engine
+from tests.migration_db import BACKENDS, insert_old_account, scratch_engine
 from vtt_server import database
 from vtt_server.models import User
 
@@ -36,14 +36,7 @@ def seed(engine: AsyncEngine, accounts: list[tuple[int, str, str]]) -> None:
     async def write() -> None:
         async with engine.begin() as conn:
             for user_id, email, username in accounts:
-                await conn.execute(
-                    text(
-                        "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
-                        "must_change_password, notify_job_ready) VALUES (:email, :username, 'x', true, false, "
-                        "false, true)"
-                    ),
-                    {"email": email, "username": username},
-                )
+                await insert_old_account(conn, email, username=username)
                 await conn.execute(
                     text(
                         "INSERT INTO transcription_jobs (job_id, user_id, filename, status, with_diarization) "
