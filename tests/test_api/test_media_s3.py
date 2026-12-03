@@ -19,6 +19,7 @@ from tests import TEST_SECRET_KEY
 from tests.conftest import MEDIA_BUCKET as BUCKET
 from tests.conftest import OpenDb
 from tests.test_api.test_queue import PASSWORD, login, submit
+from tests.test_duration import fake_ffmpeg
 from vtt_server import jobqueue, media, retention
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
@@ -211,3 +212,24 @@ def test_stored_bytes_counts_the_users_audio_in_the_bucket(client: TestClient) -
     run_to_completion(first)  # its cache is released: the count must come from the bucket
     assert tx.stored_bytes(owner) == 2 * len(b"audio")
     assert tx.stored_bytes(owner + 1) == 0
+
+
+def test_a_refused_non_media_upload_leaves_nothing_in_the_bucket_or_the_cache(
+    client: TestClient, s3: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bin_dir = tmp_path / "fake"
+    bin_dir.mkdir()
+    fake_ffmpeg(bin_dir, "echo 'a.mp3: Invalid data found when processing input' >&2; exit 1")
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+
+    refused = client.post(
+        "/api/transcribe",
+        headers=login(client, "alice"),
+        files={"file": ("a.mp3", b"not audio", "audio/mpeg")},
+        data={"engine": "local"},
+    )
+
+    assert refused.status_code == 422
+    assert objects(s3) == {}
+    assert not list((tmp_path / "cache").rglob("input.*"))
+    assert tx.jobs == {}
