@@ -14,6 +14,10 @@ def blocks(kind: str) -> dict[str, str]:
     return dict(re.findall(rf'resource "{kind}" "(\w+)" \{{(.*?)\n\}}', TF, flags=re.DOTALL))
 
 
+def alarm(name: str) -> str:
+    return blocks("aws_cloudwatch_metric_alarm")[name]
+
+
 def attr(body: str, name: str) -> str:
     found = re.search(rf"^\s*{name}\s*=\s*(.+?)\s*$", body, flags=re.MULTILINE)
     assert found, f"{name} missing in {body[:60]!r}"
@@ -63,7 +67,7 @@ def test_production_is_monitored_by_default_now_that_it_is_live() -> None:
 
 @pytest.mark.parametrize("name", ["uptime_edge", "uptime_production"])
 def test_an_uptime_alarm_fires_when_the_health_check_reports_down_and_emails_on_recovery(name: str) -> None:
-    body = blocks("aws_cloudwatch_metric_alarm")[name]
+    body = alarm(name)
 
     assert attr(body, "namespace") == "AWS/Route53"
     assert attr(body, "metric_name") == "HealthCheckStatus"
@@ -78,6 +82,7 @@ def test_an_uptime_alarm_fires_when_the_health_check_reports_down_and_emails_on_
     ("name", "metric", "operator", "threshold"),
     [
         ("disk", "DiskUsedPercent", "GreaterThanOrEqualToThreshold", "80"),
+        ("data_volume", "DataVolumeUsedPercent", "GreaterThanOrEqualToThreshold", "80"),
         ("backup", "BackupAgeHours", "GreaterThanThreshold", "26"),
         ("update", "UpdateFailed", "GreaterThanOrEqualToThreshold", "1"),
     ],
@@ -85,7 +90,7 @@ def test_an_uptime_alarm_fires_when_the_health_check_reports_down_and_emails_on_
 def test_each_on_box_metric_has_an_alarm_on_the_documented_threshold(
     name: str, metric: str, operator: str, threshold: str
 ) -> None:
-    body = blocks("aws_cloudwatch_metric_alarm")[name]
+    body = alarm(name)
 
     assert attr(body, "namespace") == "VTT/Box"
     assert attr(body, "metric_name") == metric
@@ -94,8 +99,25 @@ def test_each_on_box_metric_has_an_alarm_on_the_documented_threshold(
     assert re.search(r"alarm_actions\s*=\s*\[aws_sns_topic\.alerts\.arn\]", body)
 
 
+def test_the_data_volume_alarm_is_named_and_emails_like_the_root_disk_alarm() -> None:
+    root, data = alarm("disk"), alarm("data_volume")
+
+    assert attr(data, "alarm_name") == "vtt-box-data-volume-high"
+    assert attr(data, "alarm_actions") == attr(root, "alarm_actions")
+    assert attr(data, "ok_actions") == attr(root, "ok_actions"), "it emails when it clears, too"
+    for setting in ("statistic", "period", "evaluation_periods"):
+        assert attr(data, setting) == attr(root, setting)
+
+
+def test_a_missing_data_volume_metric_does_not_alarm_because_monitor_sh_omits_it_until_the_volume_is_mounted() -> None:
+    """monitor.sh publishes nothing for the data volume before the migration; the alarm must not fire for good."""
+    body = alarm("data_volume")
+
+    assert attr(body, "treat_missing_data") == "notBreaching"
+
+
 def test_a_missing_heartbeat_alarms_because_the_box_or_its_timer_is_dead() -> None:
-    body = blocks("aws_cloudwatch_metric_alarm")["heartbeat"]
+    body = alarm("heartbeat")
 
     assert attr(body, "metric_name") == "Heartbeat"
     assert attr(body, "treat_missing_data") == "breaching"

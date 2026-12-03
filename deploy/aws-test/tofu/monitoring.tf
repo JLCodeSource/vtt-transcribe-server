@@ -121,6 +121,23 @@ resource "aws_cloudwatch_metric_alarm" "disk" {
   ok_actions          = [aws_sns_topic.alerts.arn]
 }
 
+# monitor.sh publishes nothing for this metric until the volume is mounted (before the migration), so missing data must not
+# alarm; a silent box is the heartbeat alarm's job.
+resource "aws_cloudwatch_metric_alarm" "data_volume" {
+  alarm_name          = "vtt-box-data-volume-high"
+  alarm_description   = "PostgreSQL's data volume (/srv/vtt-pgdata) is 80% full or more"
+  namespace           = "VTT/Box"
+  metric_name         = "DataVolumeUsedPercent"
+  statistic           = "Maximum"
+  period              = 300
+  evaluation_periods  = 1
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  threshold           = 80
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 resource "aws_cloudwatch_metric_alarm" "backup" {
   alarm_name          = "vtt-box-backup-stale"
   alarm_description   = "The last successful backup is more than 26 hours old, the last run failed, or no backup has ever succeeded"
