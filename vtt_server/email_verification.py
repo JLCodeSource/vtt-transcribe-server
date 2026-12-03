@@ -17,6 +17,7 @@ from vtt_server import mailer
 from vtt_server.models import User
 
 DEFAULT_LINK_HOURS = 24
+CHECK_YOUR_EMAIL = "Check your email: confirm your address with the link we sent before signing in."
 
 
 def verification_required() -> bool:

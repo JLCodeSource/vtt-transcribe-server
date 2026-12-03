@@ -135,6 +135,8 @@ async def login(
     account_limiter.reset(email)
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+    if not user.email_verified:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=email_verification.CHECK_YOUR_EMAIL)
 
     return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
 
