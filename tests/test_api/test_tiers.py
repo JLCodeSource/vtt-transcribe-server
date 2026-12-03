@@ -11,11 +11,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, add_job
 from vtt_server import retention
 from vtt_server.app import app
 from vtt_server.models import Tier, User
-from vtt_server.routes import transcription as tx
 
 
 @pytest.fixture
@@ -65,7 +64,7 @@ def upload(client: TestClient, headers: dict[str, str]) -> Any:
 
 def test_profile_shows_the_tier_and_its_allowance(client: TestClient, maker: async_sessionmaker[AsyncSession]) -> None:
     alice = bearer(client, "alice")
-    tx.jobs["mine"] = {"job_id": "mine", "user_id": 2, "status": "completed", "file_size": 700}
+    add_job("mine", 2, size=700)
     put_in_tier(maker, "alice", "extended", storage_bytes=5000)
     profile = client.get("/api/profile", headers=alice).json()
     assert profile["tier"] == "extended"

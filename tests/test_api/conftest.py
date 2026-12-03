@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import OpenDb
-from vtt_server import mailer
+from vtt_server import mailer, media
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
@@ -72,3 +72,23 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     monkeypatch.setattr(mailer, "transport_factory", StubSMTP)
     monkeypatch.setenv("SMTP_HOST", "smtp.test")
     return sent
+
+
+def put_audio(job: dict[str, Any], size: int) -> None:
+    """Store ``size`` bytes of audio for the job in whichever media store is configured (local folder or fake bucket)."""
+    store = media.current()
+    if isinstance(store, media.S3MediaStore):
+        store.client.put_object(Bucket=store.bucket, Key=store.key({**job, "audio_path": "input.mp3"}), Body=b"a" * size)
+    else:
+        folder = store.job_dir(job["job_id"])
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "input.mp3").write_bytes(b"a" * size)
+
+
+def add_job(job_id: str, user_id: int, status: str = "completed", size: int | None = None, **extra: Any) -> dict[str, Any]:
+    """A job in the table, with ``size`` bytes of stored audio when given (``file_size`` is deliberately not set)."""
+    job = {"job_id": job_id, "user_id": user_id, "status": status, **extra}
+    jobs[job_id] = job
+    if size is not None:
+        put_audio(job, size)
+    return job

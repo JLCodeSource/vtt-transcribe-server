@@ -45,6 +45,20 @@ describe('the plan on the profile page', () => {
     expect(screen.getByText(/Using 1.0 MB of 5.0 MB/)).toBeTruthy();
   });
 
+  it('shows how much of the upload buffer is used and free', async () => {
+    const mb = 1024 * 1024;
+    await show({ buffer: { used_bytes: 300 * mb, cap_bytes: 1024 * mb, free_bytes: 724 * mb } });
+    expect(screen.getByText('Upload buffer')).toBeTruthy();
+    expect(screen.getByText(/Using 300.0 MB of 1024.0 MB, 724.0 MB free/)).toBeTruthy();
+    expect(screen.getByText(/Space frees up as jobs finish/)).toBeTruthy();
+  });
+
+  it('shows only what is used when the upload buffer has no limit', async () => {
+    await show({ buffer: { used_bytes: 2 * 1024 * 1024, cap_bytes: null, free_bytes: null } });
+    expect(screen.getByText('Using 2.0 MB')).toBeTruthy();
+    expect(screen.queryByText(/MB free/)).toBeNull();
+  });
+
   it('says how long results are kept when the plan holds them for days', async () => {
     await show({ tier_retention: { mode: 'hold', days: 90 } });
     expect(screen.getByText(/Your plan keeps results for 90 days/)).toBeTruthy();

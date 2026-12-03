@@ -6,6 +6,10 @@ export const sizeLabel = (bytes: number): string =>
     ? `${Math.max(1, Math.round(bytes / 1024))} KB`
     : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 
+/** "3.0 MB of 10.0 MB", or just "3.0 MB" when there is no limit (cap null). */
+export const usedOfLabel = (used: number, cap: number | null): string =>
+  cap === null ? sizeLabel(used) : `${sizeLabel(used)} of ${sizeLabel(cap)}`;
+
 /** A retention policy as a short phrase: "7 days", "until you delete them", "after you download them". */
 export const retentionLabel = (policy: RetentionPolicy): string =>
   policy.mode === 'hold'

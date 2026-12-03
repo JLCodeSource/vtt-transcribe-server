@@ -47,10 +47,11 @@ class LocalMediaStore:
     def delete_job(self, job: dict[str, Any]) -> None:
         shutil.rmtree(self.job_dir(job["job_id"]), ignore_errors=True)
 
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
-        """Bytes in the given jobs' folders."""
-        folders = (self.job_dir(job["job_id"]) for job in jobs)
-        return sum(f.stat().st_size for folder in folders if folder.is_dir() for f in folder.rglob("*") if f.is_file())
+    def sizes_of(self, jobs: Iterable[dict[str, Any]]) -> dict[str, int]:
+        """Bytes in each given job's folder, by job id."""
+        return {
+            job["job_id"]: sum(f.stat().st_size for f in self.job_dir(job["job_id"]).rglob("*") if f.is_file()) for job in jobs
+        }
 
     def release(self, job: dict[str, Any]) -> None:
         """Nothing to do: the job folder is the store, not a cache."""
@@ -134,17 +135,18 @@ class S3MediaStore:
     def delete_user(self, user_id: int) -> None:
         self._delete_keys(self._keys(owner_prefix(user_id)))
 
-    def bytes_of(self, jobs: Iterable[dict[str, Any]]) -> int:
-        """Bytes in the bucket for the given jobs: one listing per owner, not one per job."""
+    def sizes_of(self, jobs: Iterable[dict[str, Any]]) -> dict[str, int]:
+        """Bytes in the bucket for each given job, by job id: one listing per owner, not one per job."""
         wanted: dict[Any, set[str]] = {}
         for job in jobs:
             wanted.setdefault(job.get("user_id"), set()).add(job["job_id"])
-        return sum(
-            obj["Size"]
-            for owner, ids in wanted.items()
-            for obj in self._objects(f"{owner_prefix(owner)}jobs/")
-            if job_id_of(obj["Key"]) in ids
-        )
+        sizes = {job_id: 0 for ids in wanted.values() for job_id in ids}
+        for owner, ids in wanted.items():
+            for obj in self._objects(f"{owner_prefix(owner)}jobs/"):
+                job_id = job_id_of(obj["Key"])
+                if job_id in ids:
+                    sizes[job_id] += obj["Size"]
+        return sizes
 
     def release(self, job: dict[str, Any]) -> None:
         """Drop the job's cached copy (the bucket keeps the original)."""

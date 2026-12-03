@@ -21,15 +21,15 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import duration, mailer, media, retention, versions
+from vtt_server import duration, mailer, media, retention, usage, versions
 from vtt_server.access import (
+    buffer_cap,
     check_capacity,
     limit_job_submission,
     owned_job,
     policy_or_422,
     public_view,
     storage_cap,
-    storage_used,
 )
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -341,10 +341,22 @@ def _over_quota(used: int, cap: int) -> HTTPException:
     )
 
 
+def _over_buffer(used: int, cap: int) -> HTTPException:
+    free = max(0, cap - used)
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Upload buffer full: {_size_label(free)} free of {_size_label(cap)} ({free} of {cap} bytes). "
+            "It holds your queued and processing recordings and your retained results; capacity refills as jobs finish "
+            "and as results expire or are deleted."
+        ),
+    )
+
+
 async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = None) -> int:
     """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes a limit.
 
-    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap).
+    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap and upload buffer).
     """
     size = 0
     with path.open("wb") as out:
@@ -400,6 +412,24 @@ def _check_local_length(info: duration.MediaInfo | None) -> None:
         )
 
 
+async def _upload_room(user: User) -> tuple[int | None, Callable[[], HTTPException] | None]:
+    """How many more bytes the user may upload, and the refusal to give when it runs out.
+
+    The tighter of what is left under the storage cap and under the upload buffer applies; ``(None, None)`` when the
+    user has neither limit (nothing is measured then).
+    """
+    cap, buffer = storage_cap(user), buffer_cap(user)
+    if cap is None and buffer is None:
+        return None, None
+    used = await usage.of_user(user.id)
+    rooms: list[tuple[int, Callable[[], HTTPException]]] = []
+    if cap is not None:
+        rooms.append((max(0, cap - used.audio), lambda: _over_quota(used.audio, cap)))
+    if buffer is not None:
+        rooms.append((max(0, buffer - used.buffered), lambda: _over_buffer(used.buffered, buffer)))
+    return min(rooms, key=lambda room: room[0])
+
+
 async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
@@ -407,10 +437,9 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     """
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
-    cap = storage_cap(user)
-    used = storage_used(job.get("user_id")) if cap is not None else 0
+    left, refusal = await _upload_room(user)
     try:
-        size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
+        size = await _copy_upload(file, path, left)
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
         info = await _probe_upload(path)  # the only ffmpeg call: the media check and the length check share it
@@ -422,8 +451,8 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     except BaseException as exc:
         job.pop("audio_path", None)
         shutil.rmtree(directory, ignore_errors=True)
-        if isinstance(exc, _OverQuota):
-            raise _over_quota(used, cap or 0) from None
+        if isinstance(exc, _OverQuota) and refusal is not None:
+            raise refusal() from None
         raise
     return size
 
@@ -1088,11 +1117,3 @@ async def download_transcript(
         media_type=_MEDIA_TYPES[format],
         headers={"Content-Disposition": f'attachment; filename="transcript.{format}"'},
     )
-
-
-def stored_bytes(user_id: int) -> int:
-    """Bytes of audio stored for the user's jobs, as the media store reports them (S3: the bucket, not the cache).
-
-    Blocking (one bucket listing in S3 mode): call it from a thread in async code.
-    """
-    return media.current().bytes_of([job for job in jobs.values() if job.get("user_id") == user_id])

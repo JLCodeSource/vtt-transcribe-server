@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { retentionLabel, sizeLabel } from '../format';
+  import { retentionLabel, sizeLabel, usedOfLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
@@ -241,15 +241,27 @@
       <section class="section">
         <h3>Storage</h3>
         <p>
-          Using {sizeLabel(profile.storage.used_bytes)}{profile.storage.cap_bytes === null
-            ? ''
-            : ` of ${sizeLabel(profile.storage.cap_bytes)}`}
+          Using {usedOfLabel(profile.storage.used_bytes, profile.storage.cap_bytes)}
         </p>
         {#if profile.storage.cap_bytes !== null}
           <p class="help">
             New uploads are refused once you reach the limit. Delete finished jobs to free space.
           </p>
         {/if}
+      </section>
+
+      <section class="section">
+        <h3>Upload buffer</h3>
+        <p>
+          Using {usedOfLabel(profile.buffer.used_bytes, profile.buffer.cap_bytes)}{profile.buffer
+            .free_bytes === null
+            ? ''
+            : `, ${sizeLabel(profile.buffer.free_bytes)} free`}
+        </p>
+        <p class="help">
+          Recordings that are queued or processing and the results you keep count against it. Space
+          frees up as jobs finish and as results expire or are deleted.
+        </p>
       </section>
 
       <section class="section">

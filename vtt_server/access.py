@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from vtt_server import retention
 from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
+from vtt_server.jobqueue import ACTIVE
 from vtt_server.models import User
 
 
@@ -36,25 +37,23 @@ def storage_cap(user: User) -> int | None:
     return cap if cap > 0 else None
 
 
+def buffer_cap(user: User) -> int | None:
+    """The user's rolling upload buffer in bytes: ``VTT_UPLOAD_BUFFER_BYTES`` (default 1 GiB) or their tier's
+    ``buffer_bytes`` when set, whichever is smaller. ``None`` means no limit: the platform setting is 0 and the tier sets none.
+
+    The buffer holds recordings that are queued or processing plus retained outputs (see :mod:`vtt_server.usage`).
+    """
+    tier = user.tier.buffer_bytes if user.tier is not None else None
+    limits = [limit for limit in (_int_env("VTT_UPLOAD_BUFFER_BYTES", 1024**3), tier) if limit and limit > 0]
+    return min(limits) if limits else None
+
+
 def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
     """A validated retention policy (see :func:`vtt_server.retention.normalize`); an invalid one is a 422."""
     try:
         return retention.normalize(mode, days)
     except retention.RetentionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-
-
-def storage_used_by_user() -> dict[int | None, int]:
-    """Bytes of audio held on disk, for every user at once (one pass over the jobs)."""
-    used: dict[int | None, int] = defaultdict(int)
-    for job in _jobs().values():
-        used[job.get("user_id")] += int(job.get("file_size") or 0)
-    return used
-
-
-def storage_used(user_id: int | None) -> int:
-    """Bytes of audio the user's jobs currently hold on disk."""
-    return sum(int(j.get("file_size") or 0) for j in _jobs().values() if j.get("user_id") == user_id)
 
 
 # Internals that are bulky, secret or not JSON-serialisable; speaker data has its own endpoints.
@@ -102,7 +101,7 @@ def check_capacity(user: User) -> None:
     total = _int_env("VTT_MAX_ACTIVE_JOBS", 50)
     if not per_user and not total:
         return
-    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in {"pending", "processing"}]
+    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in ACTIVE]
     if per_user and sum(1 for j in active if j.get("user_id") == user.id) >= per_user:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

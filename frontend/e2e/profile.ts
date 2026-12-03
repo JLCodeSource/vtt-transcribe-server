@@ -16,4 +16,5 @@ export const e2eProfile: Profile = {
   has_openai_key: false,
   openai_key_hint: null,
   storage: { used_bytes: 0, cap_bytes: null },
+  buffer: { used_bytes: 0, cap_bytes: null, free_bytes: null },
 };
