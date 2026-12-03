@@ -1,60 +1,39 @@
 """Start-up gives databases made before account approval an ``approval`` column, with every existing account approved.
 
-Runs on SQLite always, and on PostgreSQL too when ``VTT_TEST_POSTGRES_URL`` names an empty scratch database
-(``postgresql+asyncpg://user:password@host/db``): the tables are created and dropped again.
+Runs on SQLite always, and on PostgreSQL too when ``VTT_TEST_POSTGRES_URL`` is set (see ``tests/migration_db.py``).
 """
 
 import asyncio
-import os
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import inspect, text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
-from sqlalchemy.pool import NullPool, StaticPool
+from sqlalchemy.ext.asyncio import AsyncEngine
 
+from tests.migration_db import BACKENDS, scratch_engine
 from vtt_server import database
-from vtt_server.models import User
-
-POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
-BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
 
 
 @pytest.fixture(params=BACKENDS)
 def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncEngine]:
     """A database shaped like one from before approvals: today's tables, minus ``users.approval``, holding two accounts."""
-    monkeypatch.setattr(database, "Base", SimpleNamespace(metadata=User.metadata))  # other tests reload the module
-    if request.param == "sqlite":
-        made = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    else:
-        made = create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own loop
+    with scratch_engine(request.param, monkeypatch) as made:
 
-    async def create() -> None:
-        async with made.begin() as conn:
-            await conn.run_sync(User.metadata.drop_all)
-            await conn.run_sync(User.metadata.create_all)
-            if "approval" in await conn.run_sync(_user_columns):
+        async def make_old() -> None:
+            async with made.begin() as conn:
                 await conn.execute(text("ALTER TABLE users DROP COLUMN approval"))
-            for email, admin in (("admin@example.com", True), ("alice@example.com", False)):
-                await conn.execute(
-                    text(
-                        "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
-                        "must_change_password, notify_job_ready) VALUES (:email, :email, 'x', true, :admin, false, true)"
-                    ),
-                    {"email": email, "admin": admin},
-                )
+                for email, admin in (("admin@example.com", True), ("alice@example.com", False)):
+                    await conn.execute(
+                        text(
+                            "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
+                            "must_change_password, notify_job_ready) VALUES (:email, :email, 'x', true, :admin, false, true)"
+                        ),
+                        {"email": email, "admin": admin},
+                    )
 
-    async def drop() -> None:
-        async with made.begin() as conn:
-            await conn.run_sync(User.metadata.drop_all)
-        await made.dispose()
-
-    asyncio.run(create())
-    monkeypatch.setattr(database, "engine", made)
-    yield made
-    asyncio.run(drop())
+        asyncio.run(make_old())
+        yield made
 
 
 def _user_columns(sync_conn: Any) -> set[str]:
