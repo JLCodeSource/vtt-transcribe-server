@@ -207,9 +207,7 @@
         <p class="help">
           Default for new jobs; you can change it for each file when you add it, and later on the
           job. Platform default:
-          {profile.platform_retention.mode === 'hold'
-            ? `${profile.platform_retention.days} days`
-            : profile.platform_retention.mode}.
+          {retentionLabel(profile.platform_retention)}.
         </p>
         <div class="form-grid">
           <label class="field">
