@@ -131,12 +131,11 @@ cd frontend && npm ci && npm run test        # frontend unit tests (Vitest)
 cd frontend && npm run test:e2e              # Playwright E2E (needs the backend running)
 ```
 
-No make/uv/node on the host? Use containers:
+No make/uv/node on the host? One command runs every check (format, lint, pytest with warnings as errors, svelte-check, ESLint,
+Prettier, Vitest) in containers, as your user, and names any step that failed:
 
 ```bash
-docker run --rm -v "$PWD":/w -w /w -e UV_PROJECT_ENVIRONMENT=/opt/venv python:3.12-slim bash -c \
-  'pip install -q uv && uv sync --frozen && /opt/venv/bin/pytest -q -p no:cacheprovider && /opt/venv/bin/ruff check .'
-docker run --rm -v "$PWD/frontend":/w -w /w node:22-slim bash -c 'npm ci && npm run test'
+scripts/check.sh
 ```
 
 ## CI
