@@ -6,6 +6,7 @@ a placeholder.
 """
 
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -182,3 +183,12 @@ def test_cleanup_removes_the_old_volumes_only_after_a_finished_migration(stack: 
 
     assert result.returncode == 0, result.stderr
     assert "volume rm vtt-prod_pgdata vtt-prod_data vtt-prod_uploads" in stack.calls
+
+
+def test_deploy_ships_the_migration_script_and_makes_it_executable() -> None:
+    deploy = (AWS_TEST_DIR / "deploy.sh").read_text()
+    stack_files = re.search(r'STACK_FILES="([^"]*)"', deploy)
+
+    assert stack_files
+    assert "migrate-prod-storage.sh" in stack_files.group(1).split()
+    assert re.search(r"chmod \+x .*migrate-prod-storage\.sh", deploy)

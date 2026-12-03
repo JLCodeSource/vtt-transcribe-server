@@ -78,16 +78,16 @@ def test_a_backup_dumps_the_database_in_custom_format_and_uploads_everything_to_
     prefixes = {u.rsplit("/", 1)[0] for u in uploads}
     assert len(prefixes) == 1
     assert re.fullmatch(rf"s3://vtt-backups-{ACCOUNT}/prod/\d{{8}}T\d{{6}}Z", prefixes.pop())
-    assert [u.rsplit("/", 1)[1] for u in uploads] == ["db.dump", "files.tar.gz", "tables.txt", "SHA256SUMS"]
+    assert [u.rsplit("/", 1)[1] for u in uploads] == ["db.dump", "tables.txt", "SHA256SUMS"]
 
 
-def test_the_files_archive_covers_the_data_jobs_and_uploads_volumes_read_only(box: Box) -> None:
+def test_no_volume_is_archived_because_production_keeps_no_user_files_on_the_box(box: Box) -> None:
+    """Job audio lives in the versioned media bucket and is deleted with its job: copying it into 30-day backups would
+    keep a deleted user's audio a month longer. The box's volumes hold only the model download and a cache."""
     box.run()
 
-    tar = next(c for c in box.calls if " tar " in c)
-    for volume in ("data", "jobs", "uploads"):
-        assert f"-v vtt-prod_{volume}:/src/{volume}:ro" in tar
-    assert "models" not in tar  # the model is a download, not data
+    assert not any(" tar " in c for c in box.calls)
+    assert not any("vtt-prod_" in c for c in box.calls)
 
 
 def test_every_container_runs_as_the_calling_user_and_the_aws_cli_image_is_pinned(box: Box) -> None:
