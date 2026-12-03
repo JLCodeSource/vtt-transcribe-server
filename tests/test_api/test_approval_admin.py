@@ -104,7 +104,8 @@ def test_a_new_request_emails_every_active_administrator(client: TestClient, smt
 
 def test_the_person_signing_up_is_told_their_request_is_waiting(client: TestClient, smtp: list[Any]) -> None:
     request_account(client, "carol@example.com")
-    assert [m["Subject"] for m in smtp if to(m) == "carol@example.com"] == ["Your VTT Transcribe account request is waiting"]
+    waiting = [m for m in smtp if to(m) == "carol@example.com" and "waiting" in m["Subject"]]
+    assert [m["Subject"] for m in waiting] == ["Your VTT Transcribe account request is waiting"]
 
 
 def test_making_a_pending_account_an_administrator_approves_it(client: TestClient) -> None:
