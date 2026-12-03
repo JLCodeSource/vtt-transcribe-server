@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sizeLabel } from '../format';
+  import { retentionLabel, sizeLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
@@ -187,13 +187,27 @@
       </section>
 
       <section class="section">
+        <h3>Your plan</h3>
+        <p>
+          <strong>{profile.tier}</strong>
+        </p>
+        <p class="help">
+          Your plan keeps results {profile.tier_retention.mode === 'hold'
+            ? 'for '
+            : ''}{retentionLabel(profile.tier_retention)}.
+          {#if profile.effective_retention.mode !== profile.tier_retention.mode || profile.effective_retention.days !== profile.tier_retention.days}
+            In force now: {retentionLabel(profile.effective_retention)} (from your own setting or one
+            an administrator made).
+          {/if}
+        </p>
+      </section>
+
+      <section class="section">
         <h3>Keep my results</h3>
         <p class="help">
           Default for new jobs; you can change it for each file when you add it, and later on the
           job. Platform default:
-          {profile.platform_retention.mode === 'hold'
-            ? `${profile.platform_retention.days} days`
-            : profile.platform_retention.mode}.
+          {retentionLabel(profile.platform_retention)}.
         </p>
         <div class="form-grid">
           <label class="field">

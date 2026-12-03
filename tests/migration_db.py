@@ -11,7 +11,8 @@ from contextlib import contextmanager
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 from sqlalchemy.pool import NullPool, StaticPool
 
 from vtt_server import database
@@ -34,6 +35,7 @@ def scratch_engine(backend: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[As
         async with made.begin() as conn:
             await conn.run_sync(User.metadata.drop_all)
             await conn.run_sync(User.metadata.create_all)
+            await conn.execute(text("INSERT INTO tiers (name) VALUES ('basic')"))  # users.tier_name refers to it
 
     async def drop() -> None:
         async with made.begin() as conn:
@@ -46,3 +48,14 @@ def scratch_engine(backend: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[As
         yield made
     finally:
         asyncio.run(drop())
+
+
+async def insert_old_account(conn: AsyncConnection, email: str, *, admin: bool = False, username: str | None = None) -> None:
+    """Insert an account the way a database from before a column existed holds one: only the columns every version has."""
+    await conn.execute(
+        text(
+            "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, must_change_password, "
+            "notify_job_ready) VALUES (:email, :username, 'x', true, :admin, false, true)"
+        ),
+        {"email": email, "username": username or email, "admin": admin},
+    )

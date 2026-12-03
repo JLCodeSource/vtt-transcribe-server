@@ -21,7 +21,7 @@ logger = logging.getLogger(__name__)
 OPTION_KEYS = ("engine", "diarize", "num_speakers", "translate_to", "diarize_only", "file_size")
 STATE_KEYS = (
     "result", "raw_transcript", "segments", "audio_path", "detected_language", "translated_to", "message",
-    "translations", "diarizations", "active_diarization", "dia_seq", "schema", "restarts",
+    "translations", "diarizations", "active_diarization", "dia_seq", "schema", "restarts", "chosen_retention",
 )  # fmt: skip
 # "speaker_names" (and per-segment speaker/translation) belong to the pre-versions layout: read for migration only.
 LEGACY_STATE_KEYS = ("speaker_names",)

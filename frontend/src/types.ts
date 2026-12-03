@@ -39,14 +39,24 @@ export interface JobList {
   running: string | null;
 }
 
+/** How long a finished job is kept: for `days` days (hold), until deleted (keep), or after download (delete). */
+export interface RetentionPolicy {
+  mode: RetentionMode;
+  days: number | null;
+}
+
 export interface Profile {
   email: string;
   oauth_provider: string | null;
   /** keep | delete | hold | default (platform default) */
   retention_mode: RetentionMode | 'default';
   retention_days: number | null;
-  effective_retention: { mode: RetentionMode; days: number | null };
-  platform_retention: { mode: RetentionMode; days: number | null };
+  effective_retention: RetentionPolicy;
+  /** name of the user's tier (plan) */
+  tier: string;
+  /** what the tier alone gives (the platform default when it sets none) */
+  tier_retention: RetentionPolicy;
+  platform_retention: RetentionPolicy;
   notify_job_ready: boolean;
   email_enabled: boolean;
   default_options: {
@@ -171,6 +181,14 @@ export interface AdminUser extends Me {
   oauth_provider: string | null;
   created_at: string;
   job_count: number;
+  tier: string;
+  storage_used_bytes: number;
+  /** bytes the tier allows; null = no limit */
+  storage_cap_bytes: number | null;
+  /** the policy new jobs get, with the override and the tier applied */
+  retention: RetentionPolicy;
+  /** set by an administrator; beats the user's own choices and the tier */
+  retention_override: RetentionPolicy | null;
 }
 
 export interface AdminUserList {

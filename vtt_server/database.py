@@ -117,6 +117,16 @@ def _fold_email_case(sync_conn: Any) -> None:
         sync_conn.execute(update, changed)
 
 
+def _seed_default_tier(sync_conn: Any) -> None:
+    """Make sure the default tier exists (all settings NULL: it follows the platform's environment settings)."""
+    from sqlalchemy import insert, select
+
+    from vtt_server.models import DEFAULT_TIER_NAME, Tier
+
+    if sync_conn.execute(select(Tier.id).where(Tier.name == DEFAULT_TIER_NAME)).first() is None:
+        sync_conn.execute(insert(Tier).values(name=DEFAULT_TIER_NAME))
+
+
 async def init_db() -> None:
     """Initialize database tables."""
     if not database_available or engine is None:
@@ -129,6 +139,7 @@ async def init_db() -> None:
         async with engine.begin() as conn:
             await conn.run_sync(Base.metadata.create_all)
             await conn.run_sync(_add_missing_columns)
+            await conn.run_sync(_seed_default_tier)
             await conn.run_sync(_fold_email_case)
     except ImportError:
         # Models not available, skip initialization

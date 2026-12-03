@@ -4,6 +4,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** tiers. Named plans (storage allowance, output retention, upload-buffer size) that administrators create and edit
+  (`/admin/tiers`), assign per user and can override per user for retention; the Admin page shows each user's tier,
+  usage and retention, and Profile shows the plan. `VTT_USER_STORAGE_QUOTA_BYTES` is now the default tier's allowance.
+  Retention order: administrator override, the job's choice, the user's default, the tier, the platform default.
+- **Upgrade:** start-up adds the `tiers` table with the default tier `basic` (all settings follow the platform) and puts
+  every account on it; nothing changes until an administrator edits a tier.
 - **New:** personal API tokens (`POST/GET/DELETE /api/tokens`): shown once, stored as a SHA-256 hash, revocable, and
   accepted as a bearer token on every route through the usual approval gate. A token cannot make tokens.
 - **New:** `vtt-mcp`, an MCP server (FastMCP, pinned) that exposes the API to MCP clients: submit a recording (url or

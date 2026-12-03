@@ -35,6 +35,12 @@ ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("POST", f"/admin/requests/{OTHER}/approve", None),
     ("POST", f"/admin/requests/{OTHER}/reject", None),
     ("POST", f"/admin/requests/{OTHER}/block", None),
+    ("PUT", f"/admin/users/{OTHER}/tier", {"tier": "basic"}),
+    ("PUT", f"/admin/users/{OTHER}/retention", {"mode": "default"}),
+    ("GET", "/admin/tiers", None),
+    ("POST", "/admin/tiers", {"name": "extra"}),
+    ("PATCH", "/admin/tiers/basic", {"storage_bytes": 1}),
+    ("DELETE", "/admin/tiers/basic", None),
 ]
 
 
@@ -66,7 +72,7 @@ def snapshot(maker: async_sessionmaker[AsyncSession]) -> list[tuple[Any, ...]]:
 
 
 def test_admin_route_table_covers_every_admin_route() -> None:
-    declared = {(m, p.replace(str(OTHER), "{user_id}")) for m, p, _ in ADMIN_ROUTES}
+    declared = {(m, p.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")) for m, p, _ in ADMIN_ROUTES}
     actual = {
         (method.upper(), path)
         for path, operations in app.openapi()["paths"].items()

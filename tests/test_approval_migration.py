@@ -11,7 +11,7 @@ import pytest
 from sqlalchemy import inspect, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from tests.migration_db import BACKENDS, scratch_engine
+from tests.migration_db import BACKENDS, insert_old_account, scratch_engine
 from vtt_server import database
 
 
@@ -24,13 +24,7 @@ def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> I
             async with made.begin() as conn:
                 await conn.execute(text("ALTER TABLE users DROP COLUMN approval"))
                 for email, admin in (("admin@example.com", True), ("alice@example.com", False)):
-                    await conn.execute(
-                        text(
-                            "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
-                            "must_change_password, notify_job_ready) VALUES (:email, :email, 'x', true, :admin, false, true)"
-                        ),
-                        {"email": email, "admin": admin},
-                    )
+                    await insert_old_account(conn, email, admin=admin)
 
         asyncio.run(make_old())
         yield made

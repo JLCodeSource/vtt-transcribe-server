@@ -22,7 +22,15 @@ from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
 from vtt_server import duration, mailer, media, retention, versions
-from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
+from vtt_server.access import (
+    check_capacity,
+    limit_job_submission,
+    owned_job,
+    policy_or_422,
+    public_view,
+    storage_cap,
+    storage_used,
+)
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -275,11 +283,36 @@ async def list_engines() -> dict[str, Any]:
     }
 
 
-def _retention_for(user: User, mode: str | None, days: int | None) -> dict[str, Any]:
+def _retention_fields(user: User, mode: str | None, days: int | None) -> dict[str, Any]:
+    """The retention entries of a new job: the policy in force, and what the submitter chose (``None`` if nothing)."""
     try:
-        return retention.resolve(mode, days, user.retention_mode, user.retention_days)
+        policy = retention.resolve_for(user, mode, days)
     except retention.RetentionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "retention_mode": policy["mode"],
+        "retention_days": policy["days"],
+        "chosen_retention": [mode, days] if mode else None,
+    }
+
+
+async def reapply_retention(user: User) -> None:
+    """Recompute the retention of all the user's jobs after their tier or override changed.
+
+    A job keeps the retention its owner chose (``chosen_retention``) unless an override beats it; any other job follows
+    the user's default, tier and platform. Jobs from before ``chosen_retention`` existed count as chosen as they stand.
+    """
+    for job in [j for j in jobs.values() if j.get("user_id") == user.id]:
+        if "chosen_retention" not in job:
+            job["chosen_retention"] = [job.get("retention_mode"), job.get("retention_days")]
+        mode, days = job["chosen_retention"] or (None, None)
+        try:
+            policy = retention.resolve_for(user, mode, days)
+        except retention.RetentionError:
+            continue
+        job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+        retention.apply_expiry(job)
+        await store.save(job)
 
 
 def _supported_extension(filename: str | None) -> str:
@@ -367,14 +400,14 @@ def _check_local_length(info: duration.MediaInfo | None) -> None:
         )
 
 
-async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
+async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
-    cap = storage_cap()
+    cap = storage_cap(user)
     used = storage_used(job.get("user_id")) if cap is not None else 0
     try:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
@@ -454,7 +487,7 @@ async def create_transcription_job(
     stored_key = await resolve_openai_key(user.id, api_key) if engine == "openai" else api_key
     _check_engine(engine, stored_key)
     validate_num_speakers(num_speakers)
-    policy = _retention_for(user, retention_mode, retention_days)
+    retention_fields = _retention_fields(user, retention_mode, retention_days)
 
     job: dict[str, Any] = {
         "job_id": str(uuid.uuid4()),
@@ -464,14 +497,13 @@ async def create_transcription_job(
         "diarize": diarize,
         "num_speakers": num_speakers if diarize else None,
         "translate_to": translate_to,
-        "retention_mode": policy["mode"],
-        "retention_days": policy["days"],
+        **retention_fields,
     }
     if api_key:  # a key typed into the request is kept (encrypted) only until this job ends
         from vtt_server.routes.api_keys import encrypt_key
 
         job["secret"] = encrypt_key(api_key)
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     logger.info("Transcription job queued", extra={"job_id": job["job_id"], "file_name": file.filename})
     return await _enqueue(job, size)
 
@@ -509,13 +541,17 @@ async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]
 
 
 @router.put("/jobs/{job_id}/retention")
-async def set_job_retention(body: RetentionBody, job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
-    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated."""
-    try:
-        policy = retention.normalize(body.mode, body.days)
-    except retention.RetentionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+async def set_job_retention(
+    body: RetentionBody, job: dict[str, Any] = Depends(owned_job), user: User = Depends(get_current_active_user)
+) -> dict[str, Any]:
+    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated.
+
+    Refused (409) while an administrator's retention override is set on the account: it decides for every job.
+    """
+    if user.override_retention_mode is not None:
+        raise HTTPException(status_code=409, detail="An administrator sets how long your jobs are kept")
+    policy = policy_or_422(body.mode, body.days)
+    job.update(retention_mode=policy["mode"], retention_days=policy["days"], chosen_retention=[body.mode, body.days])
     retention.apply_expiry(job)
     await store.save(job)
     return public_view(job)
@@ -630,17 +666,16 @@ async def create_diarization_job(
 
     check_capacity(user)
     validate_num_speakers(num_speakers)
-    policy = _retention_for(user, retention_mode, retention_days)
+    retention_fields = _retention_fields(user, retention_mode, retention_days)
     job: dict[str, Any] = {
         "job_id": str(uuid.uuid4()),
         "user_id": user.id,
         "filename": file.filename,
         "diarize_only": True,
         "num_speakers": num_speakers,
-        "retention_mode": policy["mode"],
-        "retention_days": policy["days"],
+        **retention_fields,
     }
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     result = await _enqueue(job, size)
     result["message"] = "Diarization job queued"
     return result
