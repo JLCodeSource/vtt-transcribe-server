@@ -1,5 +1,7 @@
 """The MCP server: every tool goes through the real HTTP API (in-process) as the user whose personal token it holds."""
 
+import asyncio
+import base64
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, patch
@@ -14,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from vtt_transcribe import speakers
 
 from tests.test_api.conftest import PASSWORD
-from vtt_server import mcp_server, versions
+from vtt_server import jobqueue, mcp_server, versions
 from vtt_server.app import app
 from vtt_server.models import User
 from vtt_server.routes.transcription import jobs
@@ -187,3 +189,80 @@ async def test_a_job_id_cannot_steer_the_request_to_another_route(alice: str, jo
     add_transcribed_job("mine", ALICE)
     with pytest.raises(ToolError, match="404"):
         await call("job_status", job_id=job_id)
+
+
+@pytest.fixture
+def submissions(alice: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: ARG001
+    """Submitted jobs are stored under tmp_path and stay queued (nothing transcribes), with a saved OpenAI key."""
+    monkeypatch.setenv("VTT_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(jobqueue.queue, "ensure_running", lambda: None)
+    monkeypatch.setattr("vtt_server.routes.transcription.resolve_openai_key", AsyncMock(return_value="k"))
+
+
+def audio(data: bytes = b"RIFF-not-really-audio") -> str:
+    return base64.b64encode(data).decode()
+
+
+@pytest.mark.usefixtures("submissions")
+async def test_submit_recording_by_upload_queues_a_job_for_the_token_owner() -> None:
+    queued = await call("submit_recording", content_base64=audio(), filename="standup.mp3", diarize=True, num_speakers=2)
+    assert queued["status"] == "pending"
+    job = jobs[queued["job_id"]]
+    assert (job["user_id"], job["filename"], job["diarize"], job["num_speakers"]) == (ALICE, "standup.mp3", True, 2)
+    assert await asyncio.to_thread(Path(job["audio_path"]).read_bytes) == b"RIFF-not-really-audio"
+    assert [j["job_id"] for j in (await call("list_jobs"))["jobs"]] == [queued["job_id"]]
+
+
+@pytest.mark.usefixtures("submissions")
+@pytest.mark.parametrize(
+    ("arguments", "message"),
+    [
+        ({}, "Give either url or content_base64"),
+        (
+            {"url": "https://example.com/a.mp3", "content_base64": "AAAA", "filename": "a.mp3"},
+            "Give either url or content_base64",
+        ),
+        ({"content_base64": "AAAA"}, "filename"),
+        ({"content_base64": "not base64!!", "filename": "a.mp3"}, "base64"),
+        ({"content_base64": "AAAA", "filename": "notes.txt"}, "Unsupported file type"),
+        ({"content_base64": "", "filename": "a.mp3"}, "empty"),
+    ],
+)
+async def test_submit_recording_rejects_bad_input(arguments: dict[str, Any], message: str) -> None:
+    with pytest.raises(ToolError, match=message):
+        await call("submit_recording", **arguments)
+    assert not jobs
+
+
+@pytest.mark.usefixtures("submissions")
+async def test_submit_recording_is_held_to_the_storage_quota(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "10")
+    with pytest.raises(ToolError, match="Storage limit reached"):
+        await call("submit_recording", content_base64=audio(b"x" * 50), filename="a.mp3")
+    assert not jobs
+
+
+@pytest.mark.usefixtures("submissions")
+async def test_submit_recording_is_held_to_the_job_rate_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    from vtt_server.access import job_user_limiter
+
+    monkeypatch.setenv("VTT_JOB_RATE_LIMIT", "1")
+    job_user_limiter.hits.clear()
+    await call("submit_recording", content_base64=audio(), filename="a.mp3")
+    with pytest.raises(ToolError, match="429"):
+        await call("submit_recording", content_base64=audio(), filename="b.mp3")
+    job_user_limiter.hits.clear()
+
+
+@pytest.mark.usefixtures("submissions")
+async def test_a_pending_user_cannot_submit(
+    api: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VTT_API_TOKEN", make_token("bob@example.com"))
+    async with api() as db:
+        (await db.execute(select(User).where(User.email == "bob@example.com"))).scalar_one().approval = "pending"
+        await db.commit()
+    with pytest.raises(ToolError, match="waiting for an administrator's approval"):
+        await call("submit_recording", content_base64=audio(), filename="a.mp3")
+    assert not jobs

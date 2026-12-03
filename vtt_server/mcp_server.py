@@ -125,3 +125,15 @@ async def diarize_job(job_id: str, num_speakers: int | None = None) -> dict[str,
     Give ``num_speakers`` when the number of speakers is known (1 to 8); otherwise it is detected.
     """
     return await _json("POST", _job_path(job_id, "/rediarize"), json={"num_speakers": num_speakers})
+
+
+# Stub for the next test (replaced in the feat commit).
+@mcp.tool
+async def submit_recording(
+    url: str | None = None,  # noqa: ARG001
+    content_base64: str | None = None,  # noqa: ARG001
+    filename: str | None = None,  # noqa: ARG001
+    diarize: bool = False,  # noqa: ARG001, FBT001, FBT002
+    num_speakers: int | None = None,  # noqa: ARG001
+) -> dict[str, Any]:
+    return {}
