@@ -51,3 +51,29 @@ def test_a_box_half_that_stops_early_fails_the_audit(tmp_path: Path) -> None:
     result = run_audit(tmp_path, ssh_out="PASS sshd: ok")
     assert "FAIL box: the box checks stopped early (no 'END box' line)" in result.stdout
     assert result.returncode == 1
+
+
+def test_a_remote_shell_that_exits_non_zero_fails_the_audit_even_after_some_passes(tmp_path: Path) -> None:
+    """Characterisation: output before a dying remote shell is shown, and the exit status still fails the audit."""
+    result = run_audit(tmp_path, ssh_out="PASS sshd: ok", ssh_exit=1)
+    assert "PASS sshd: ok" in result.stdout
+    assert "FAIL box: could not run the box checks (ssh exit 1)" in result.stdout
+    assert "no 'END box' line" not in result.stdout  # one FAIL for the cause, not two
+    assert result.returncode == 1
+
+
+def test_a_complete_box_run_passes_and_the_sentinel_is_not_shown(tmp_path: Path) -> None:
+    """Characterisation: the normal pass. The END line proves completeness but is not a check, so it is not counted."""
+    result = run_audit(tmp_path, ssh_out="PASS sshd: ok\nEND box")
+    assert "PASS sshd: ok" in result.stdout
+    assert "END box" not in result.stdout
+    assert "FAIL" not in result.stdout
+    assert "5 passed, 0 failed" in result.stdout
+    assert result.returncode == 0
+
+
+def test_a_failing_box_check_still_fails_the_audit_when_the_run_completes(tmp_path: Path) -> None:
+    """Characterisation: a real FAIL line from the box half (complete run) is counted and fails the audit."""
+    result = run_audit(tmp_path, ssh_out="FAIL sshd: password login on\nEND box")
+    assert "1 failed" in result.stdout
+    assert result.returncode == 1
