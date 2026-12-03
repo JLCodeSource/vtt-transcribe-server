@@ -7,7 +7,7 @@ from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer
+from vtt_server import email_verification, mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
     active_admin_emails,
@@ -60,6 +60,7 @@ class UserResponse(BaseModel):
     is_superuser: bool
     must_change_password: bool = False
     approval: str
+    email_verified: bool = True
 
 
 class Token(BaseModel):
@@ -101,11 +102,14 @@ async def register(user_data: UserCreate, background: BackgroundTasks, db: Async
         is_superuser=False,
         approval=APPROVAL_PENDING,
     )
+    token = email_verification.issue_link_token(new_user) if email_verification.verification_required() else None
 
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
     # After the response; each send is skipped when SMTP is not configured
+    if token is not None:
+        background.add_task(mailer.send_verification, new_user.email, token)
     background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
 
     return new_user
