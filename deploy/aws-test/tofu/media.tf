@@ -121,3 +121,36 @@ resource "aws_iam_role_policy" "media" {
 output "media_bucket" {
   value = aws_s3_bucket.media.bucket
 }
+
+# PostgreSQL's data directory lives on its own encrypted gp3 volume, not on the root disk. mount-data-volume.sh (run by
+# harden-host.sh: user_data on a new box, deploy.sh on the existing one) formats it once, labels it vtt-pgdata and mounts
+# it at /srv/vtt-pgdata; compose.prod.yml binds /srv/vtt-pgdata/pgdata, which exists only on the volume.
+# Cost (London, 2026): gp3 about USD 0.093 per GB-month, so 5 GB is about USD 0.46 a month; its daily snapshots (the
+# "vtt-backup" tag puts it in the DLM policy in backups.tf) are incremental and cost cents.
+variable "pg_volume_gb" {
+  description = "Size of the PostgreSQL data volume in GB (gp3 grows online: raise it and apply, then resize2fs on the box)"
+  type        = number
+  default     = 5
+}
+
+resource "aws_ebs_volume" "pgdata" {
+  availability_zone = aws_instance.vtt.availability_zone
+  type              = "gp3"
+  size              = var.pg_volume_gb
+  encrypted         = true # the account's default EBS key (AWS managed, free)
+  tags = {
+    Name         = "vtt-pgdata"
+    "vtt-backup" = "daily"
+  }
+
+  # Production's database: never let a stray `destroy` remove it.
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+resource "aws_volume_attachment" "pgdata" {
+  device_name = "/dev/sdf" # Nitro shows it as an NVMe disk: the box finds it by its label, never by this name
+  volume_id   = aws_ebs_volume.pgdata.id
+  instance_id = aws_instance.vtt.id
+}
