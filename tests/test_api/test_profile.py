@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
+from tests.test_api.conftest import add_job
 from vtt_server import mailer
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
@@ -77,9 +78,9 @@ def test_defaults(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_profile_shows_storage_used_and_the_cap(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     h = login(client)  # alice is user 2
-    tx.jobs["mine"] = {"job_id": "mine", "user_id": 2, "status": "completed", "file_size": 700}
-    tx.jobs["also"] = {"job_id": "also", "user_id": 2, "status": "pending", "file_size": 300}
-    tx.jobs["theirs"] = {"job_id": "theirs", "user_id": 1, "status": "completed", "file_size": 5000}
+    add_job("mine", 2, size=700)
+    add_job("also", 2, "pending", size=300)
+    add_job("theirs", 1, size=5000)
     monkeypatch.delenv("VTT_USER_STORAGE_QUOTA_BYTES", raising=False)
     assert client.get("/api/profile", headers=h).json()["storage"] == {"used_bytes": 1000, "cap_bytes": None}
     monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", "4096")

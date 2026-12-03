@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
+from tests.test_api.conftest import put_audio
 from tests.test_duration import fake_ffmpeg
 from vtt_server import duration, jobqueue, mailer, retention, versions
 from vtt_server.app import app
@@ -666,7 +667,8 @@ def test_storage_cap_refuses_a_submit_that_would_pass_it_and_allows_exactly_the_
 def test_storage_cap_message_names_usage_and_cap_in_mb(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     mib = 1024 * 1024
     monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", str(10 * mib))
-    tx.jobs["big"] = make_job("big", user_id=1, status="completed", file_size=10 * mib)
+    tx.jobs["big"] = make_job("big", user_id=1, status="completed")
+    put_audio(tx.jobs["big"], 10 * mib)
     with patch("vtt_server.engines.local_engine_available", return_value=True):
         refused = client.post(
             "/api/transcribe",
