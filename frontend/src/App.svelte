@@ -41,6 +41,7 @@
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
+  let accountKnown = $state(false); // /auth/me has answered, so pending and must-reset accounts are told apart
   let isPending = $state(false); // signed up, waiting for an administrator to approve the account
   let usersVersion = $state(0); // bumped when a request is decided, so the admin user list reloads
   let showPrivacy = $state(false); // the privacy notice, reachable before sign-up
@@ -157,9 +158,11 @@
   $effect(() => {
     const token = accessToken;
     if (!isAuthenticated || !token) return;
-    refreshMe(token).catch(() => {
-      /* a failure here must not lock anyone out; the server enforces the rules */
-    });
+    refreshMe(token)
+      .catch(() => {
+        /* a failure here must not lock anyone out; the server enforces the rules */
+      })
+      .finally(() => (accountKnown = true));
   });
 
   async function refreshMe(token: string) {
@@ -274,6 +277,7 @@
     isAdmin = false;
     mustChangePassword = false;
     isPending = false;
+    accountKnown = false;
     currentPage = 'home';
     clearStoredSession();
     currentJob = null;
@@ -394,6 +398,8 @@
       Privacy notice
     </button>
   </div>
+{:else if !accountKnown}
+  <div class="auth-wrapper" role="status">Loading…</div>
 {:else if isPending}
   <AwaitingApproval email={userEmail} oncheck={checkApproval} onlogout={handleLogout} />
 {:else if mustChangePassword}
