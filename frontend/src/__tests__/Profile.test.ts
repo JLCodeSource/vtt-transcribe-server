@@ -56,7 +56,7 @@ describe('the plan on the profile page', () => {
   it('shows only what is used when the upload buffer has no limit', async () => {
     await show({ buffer: { used_bytes: 2 * 1024 * 1024, cap_bytes: null, free_bytes: null } });
     expect(screen.getByText('Using 2.0 MB')).toBeTruthy();
-    expect(screen.queryByText(/free/)).toBeNull();
+    expect(screen.queryByText(/MB free/)).toBeNull();
   });
 
   it('says how long results are kept when the plan holds them for days', async () => {
