@@ -54,16 +54,16 @@ Every cycle is exactly `test:` → `feat:`/`fix:` → `refactor:`, in that order
 Run the full set: formatter, linter with warnings treated as errors, the full test suite. Do not push on red, and do not
 claim a check passes unless you ran it and read the result.
 
-The host has no node/make/uv: run everything in containers (see README "Run locally"). Use `scripts/check.sh` once it
-exists (tracked as a bead); until then run these, all must pass:
+The host has no node/make/uv: everything runs in containers. One command runs every check:
 
 ```bash
-docker run --rm -v "$PWD":/w -w /w -e UV_PROJECT_ENVIRONMENT=/opt/venv python:3.12-slim bash -c \
-  'pip install -q uv && uv sync --frozen && /opt/venv/bin/ruff format --check vtt_server tests scripts hatch_build.py \
-   && /opt/venv/bin/ruff check . && /opt/venv/bin/pytest -q -p no:cacheprovider -W error'
-docker run --rm -v "$PWD/frontend":/w -w /w node:22-slim bash -c \
-  'npm ci && npm run check && npm run lint && npm run format:check && npm run test'
+scripts/check.sh
 ```
+
+It runs `uv sync --frozen`, `ruff format --check`, `ruff check` and `pytest -W error` in the uv Python 3.12 image, then
+`npm ci`, `svelte-check` (warnings fail), ESLint, Prettier `--check` and Vitest in `node:22-slim`, as your uid. It keeps going
+past a failure, prints a PASS or FAIL line per step, and exits non-zero naming the steps that failed. Read that summary:
+every step must be PASS before you push.
 
 Browser e2e (`npm run test:e2e`) runs when you touch UI behaviour; it is manual in CI.
 
