@@ -247,6 +247,12 @@ def _check_engine(engine: str, api_key: str | None) -> None:
         raise HTTPException(status_code=422 if "api_key" in str(exc) else 400, detail=str(exc)) from exc
 
 
+def _require_filename(file: UploadFile) -> None:
+    if not file.filename:
+        logger.warning("Job creation failed: missing filename")
+        raise HTTPException(status_code=422, detail="File must have a filename")
+
+
 def validate_num_speakers(num_speakers: int | None) -> None:
     if num_speakers is not None and not 1 <= num_speakers <= MAX_SPEAKERS:
         raise HTTPException(status_code=422, detail=f"num_speakers must be between 1 and {MAX_SPEAKERS}")
@@ -392,9 +398,7 @@ async def create_transcription_job(
     """
     logger.info("Creating transcription job", extra={"file_name": file.filename, "diarize": diarize, "engine": engine})
 
-    if not file.filename:
-        logger.warning("Job creation failed: missing filename")
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     stored_key = await resolve_openai_key(user.id, api_key) if engine == "openai" else api_key
@@ -496,8 +500,7 @@ async def detect_language(
     Returns:
         Detected language code and original filename
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     file_ext = _supported_extension(file.filename)
 
@@ -573,8 +576,7 @@ async def create_diarization_job(
     Returns:
         Job ID and status
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     validate_num_speakers(num_speakers)
