@@ -87,6 +87,11 @@ async def _job_count(db: AsyncSession, user_id: int) -> int:
     return int((await db.execute(query)).scalar_one())
 
 
+async def _view_of(db: AsyncSession, user: User) -> AdminUser:
+    """The administrator's view of one user, with their job count looked up."""
+    return _view(user, await _job_count(db, user.id))
+
+
 async def _get_user(db: AsyncSession, user_id: int) -> User:
     user = await db.get(User, user_id)
     if user is None:
@@ -152,7 +157,7 @@ async def approve_request(
     user.approval = APPROVAL_APPROVED
     await db.commit()
     background.add_task(mailer.send_approved, user.email)
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/requests/{user_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
@@ -209,7 +214,7 @@ async def get_user(
 ) -> AdminUser:
     """One user's details."""
     user = await _get_user(db, user_id)
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/deactivate", response_model=AdminUser)
@@ -226,7 +231,7 @@ async def deactivate_user(
         raise HTTPException(status_code=400, detail="Cannot deactivate the last active administrator")
     user.is_active = False
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/activate", response_model=AdminUser)
@@ -239,7 +244,7 @@ async def activate_user(
     user = await _get_user(db, user_id)
     user.is_active = True
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/reset-password", response_model=PasswordResetResponse)
@@ -273,7 +278,7 @@ async def make_admin(
     user.is_superuser = True
     user.approval = APPROVAL_APPROVED
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/remove-admin", response_model=AdminUser)
@@ -290,7 +295,7 @@ async def remove_admin(
         raise HTTPException(status_code=400, detail="Cannot remove the last active administrator")
     user.is_superuser = False
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
