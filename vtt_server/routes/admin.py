@@ -2,17 +2,19 @@
 
 import secrets
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer, registration_blocks
+from vtt_server import mailer, registration_blocks, retention
+from vtt_server.access import policy_or_422, storage_cap, storage_used
 from vtt_server.auth import get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
+from vtt_server.routes.admin_tiers import ensure_default_tier, get_tier
 from vtt_server.routes.transcription import purge_job, purge_user_jobs
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -28,6 +30,11 @@ class AdminUser(BaseModel):
     must_change_password: bool
     oauth_provider: str | None
     approval: str
+    tier: str
+    storage_used_bytes: int
+    storage_cap_bytes: int | None
+    retention: dict[str, Any]  # the policy new jobs get, with the override and tier applied
+    retention_override: dict[str, Any] | None
     created_at: str
     job_count: int
 
@@ -55,6 +62,19 @@ class RequestList(BaseModel):
     requests: list[RegistrationRequest]
 
 
+class TierAssignment(BaseModel):
+    """The name of the tier to put a user on."""
+
+    tier: str
+
+
+class RetentionOverride(BaseModel):
+    """keep | delete | hold (+ days); "default" removes the override."""
+
+    mode: str
+    days: int | None = None
+
+
 class PasswordResetRequest(BaseModel):
     """Optional temporary password; one is generated when omitted."""
 
@@ -67,6 +87,11 @@ class PasswordResetResponse(BaseModel):
     user_id: int
     temporary_password: str
     must_change_password: bool = True
+
+
+def _override(user: User) -> dict[str, Any] | None:
+    mode = user.override_retention_mode
+    return None if mode is None else {"mode": mode, "days": user.override_retention_days}
 
 
 def _iso(moment: datetime | None) -> str:
@@ -82,6 +107,11 @@ def _view(user: User, job_count: int) -> AdminUser:
         must_change_password=user.must_change_password,
         oauth_provider=user.oauth_provider,
         approval=user.approval,
+        tier=user.tier_name,
+        storage_used_bytes=storage_used(user.id),
+        storage_cap_bytes=storage_cap(user),
+        retention=retention.resolve_for(user),
+        retention_override=_override(user),
         created_at=_iso(user.created_at),
         job_count=job_count,
     )
@@ -219,6 +249,39 @@ async def get_user(
 ) -> AdminUser:
     """One user's details."""
     user = await _get_user(db, user_id)
+    return await _view_of(db, user)
+
+
+@router.put("/users/{user_id}/tier", response_model=AdminUser)
+async def set_user_tier(
+    user_id: int,
+    body: TierAssignment,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AdminUser:
+    """Put a user on a tier. Their allowance and default retention follow it from the next action."""
+    await ensure_default_tier(db)
+    user = await _get_user(db, user_id)
+    user.tier = await get_tier(db, body.tier)
+    await db.commit()
+    return await _view_of(db, user)
+
+
+@router.put("/users/{user_id}/retention", response_model=AdminUser)
+async def set_user_retention(
+    user_id: int,
+    body: RetentionOverride,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AdminUser:
+    """Force a retention policy for a user (it beats their own choices and their tier), or clear it with "default"."""
+    user = await _get_user(db, user_id)
+    if body.mode == "default":
+        user.override_retention_mode = user.override_retention_days = None
+    else:
+        policy = policy_or_422(body.mode, body.days)
+        user.override_retention_mode, user.override_retention_days = policy["mode"], policy["days"]
+    await db.commit()
     return await _view_of(db, user)
 
 
