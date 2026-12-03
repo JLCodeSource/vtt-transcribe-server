@@ -71,4 +71,3 @@ def test_users_only_see_and_revoke_their_own_tokens(client: TestClient) -> None:
 def test_signed_out_callers_cannot_list_or_make_tokens(client: TestClient) -> None:
     assert client.get("/api/tokens").status_code == 401
     assert client.post("/api/tokens", json={"name": "x"}).status_code == 401
-
