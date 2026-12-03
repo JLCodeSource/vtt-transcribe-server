@@ -15,7 +15,7 @@ from vtt_server.auth import get_current_admin, get_password_hash, password_probl
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
 from vtt_server.routes.admin_tiers import ensure_default_tier, get_tier
-from vtt_server.routes.transcription import purge_job, purge_user_jobs
+from vtt_server.routes.transcription import purge_job, purge_user_jobs, reapply_retention
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -265,6 +265,7 @@ async def set_user_tier(
     user = await _get_user(db, user_id)
     user.tier = await get_tier(db, body.tier)
     await db.commit()
+    await reapply_retention(user)
     return await _view_of(db, user)
 
 
@@ -283,6 +284,7 @@ async def set_user_retention(
         policy = policy_or_422(body.mode, body.days)
         user.override_retention_mode, user.override_retention_days = policy["mode"], policy["days"]
     await db.commit()
+    await reapply_retention(user)
     return await _view_of(db, user)
 
 

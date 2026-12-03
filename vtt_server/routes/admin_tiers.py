@@ -15,6 +15,7 @@ from vtt_server.access import policy_or_422
 from vtt_server.auth import get_current_admin
 from vtt_server.database import get_db
 from vtt_server.models import DEFAULT_TIER_NAME, Tier, User
+from vtt_server.routes.transcription import reapply_retention
 
 router = APIRouter(prefix="/admin/tiers", tags=["admin"])
 
@@ -123,6 +124,8 @@ async def edit_tier(
     tier = await get_tier(db, name)
     _apply(tier, body.model_dump(exclude_unset=True))
     await db.commit()
+    for user in (await db.execute(select(User).where(User.tier_name == name))).scalars():
+        await reapply_retention(user)
     return _view(tier, await _user_count(db, tier.name))
 
 

@@ -281,6 +281,25 @@ def _retention_for(user: User, mode: str | None, days: int | None) -> dict[str, 
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+async def reapply_retention(user: User) -> None:
+    """Recompute the retention of all the user's jobs after their tier or override changed.
+
+    A job keeps the retention its owner chose (``chosen_retention``) unless an override beats it; any other job follows
+    the user's default, tier and platform. Jobs from before ``chosen_retention`` existed count as chosen as they stand.
+    """
+    for job in [j for j in jobs.values() if j.get("user_id") == user.id]:
+        if "chosen_retention" not in job:
+            job["chosen_retention"] = [job.get("retention_mode"), job.get("retention_days")]
+        mode, days = job["chosen_retention"] or (None, None)
+        try:
+            policy = retention.resolve_for(user, mode, days)
+        except retention.RetentionError:
+            continue
+        job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+        retention.apply_expiry(job)
+        await store.save(job)
+
+
 def _supported_extension(filename: str | None) -> str:
     """The lower-cased extension of an uploaded file's name; refuses (400) anything not in ``SUPPORTED_EXTENSIONS``."""
     file_ext = Path(filename or "").suffix.lower()
@@ -448,6 +467,7 @@ async def create_transcription_job(
         "translate_to": translate_to,
         "retention_mode": policy["mode"],
         "retention_days": policy["days"],
+        "chosen_retention": [retention_mode, retention_days] if retention_mode else None,
     }
     if api_key:  # a key typed into the request is kept (encrypted) only until this job ends
         from vtt_server.routes.api_keys import encrypt_key
@@ -491,10 +511,17 @@ async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]
 
 
 @router.put("/jobs/{job_id}/retention")
-async def set_job_retention(body: RetentionBody, job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
-    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated."""
+async def set_job_retention(
+    body: RetentionBody, job: dict[str, Any] = Depends(owned_job), user: User = Depends(get_current_active_user)
+) -> dict[str, Any]:
+    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated.
+
+    Refused (409) while an administrator's retention override is set on the account: it decides for every job.
+    """
+    if user.override_retention_mode is not None:
+        raise HTTPException(status_code=409, detail="An administrator sets how long your jobs are kept")
     policy = policy_or_422(body.mode, body.days)
-    job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+    job.update(retention_mode=policy["mode"], retention_days=policy["days"], chosen_retention=[body.mode, body.days])
     retention.apply_expiry(job)
     await store.save(job)
     return public_view(job)
@@ -618,6 +645,7 @@ async def create_diarization_job(
         "num_speakers": num_speakers,
         "retention_mode": policy["mode"],
         "retention_days": policy["days"],
+        "chosen_retention": [retention_mode, retention_days] if retention_mode else None,
     }
     size = await _store_upload(file, job, user)
     result = await _enqueue(job, size)
