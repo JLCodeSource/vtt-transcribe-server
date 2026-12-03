@@ -29,16 +29,15 @@ class Deploy:
         self.audit_output = "PASS ssh: key-only\n"
         self.audit_status = 0
         for name in ("ssh", "scp"):
-            fake = self.bindir / name
-            fake.write_text(f'#!/bin/sh\nprintf \'%s\\0\' "{name} $*" >> "{self.log}"\n')
-            fake.chmod(0o755)
+            self.fake(self.bindir / name)
+
+    def fake(self, path: Path, behaviour: str = "") -> None:
+        """Write an executable that records "<name> <args>" as one log entry, then does `behaviour` (shell)."""
+        path.write_text(f'#!/bin/sh\nprintf \'%s\\0\' "{path.name} $*" >> "{self.log}"\n{behaviour}')
+        path.chmod(0o755)
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
-        audit = self.deploy_dir / "audit.sh"
-        audit.write_text(
-            f'#!/bin/sh\nprintf \'%s\\0\' "audit.sh $*" >> "{self.log}"\ncat <<\'EOF\'\n{self.audit_output}EOF\nexit {self.audit_status}\n'
-        )
-        audit.chmod(0o755)
+        self.fake(self.deploy_dir / "audit.sh", f"cat <<'EOF'\n{self.audit_output}EOF\nexit {self.audit_status}\n")
         path = f"{self.bindir}{os.pathsep}{os.environ['PATH']}"
         return subprocess.run(
             [str(self.deploy_dir / "deploy.sh"), "box.example.test", "/nonexistent/key"],
