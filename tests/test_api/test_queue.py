@@ -607,7 +607,7 @@ def test_finished_job_emails_the_owner_unless_opted_out(
                 await session.commit()
         job = make_job("n", user_id=1, status="processing")
         clean_jobs["n"] = job
-        await tx._finish(job, "completed")
+        await tx.finish_job(job, "completed")
         await asyncio.gather(*list(mailer._tasks))
 
     asyncio.run(scenario(opt_out=False))

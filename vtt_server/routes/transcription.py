@@ -662,7 +662,7 @@ async def run_job(job: dict[str, Any]) -> None:
     )
 
 
-async def _finish(job: dict[str, Any], status: str, error: str | None = None) -> None:
+async def finish_job(job: dict[str, Any], status: str, error: str | None = None) -> None:
     """Common end of a job: final status, timestamps, expiry, secrets dropped, persisted, owner notified."""
     job["status"] = status
     job["step"] = {"completed": "done", "failed": "failed", "cancelled": "cancelled"}[status]
@@ -707,15 +707,15 @@ async def _process_diarization(
         versions.set_original(job, speakers.turns_to_segments(turns))  # text-less: the turns are the segments
         versions.add_diarization(job, turns, num_speakers, labels=[t[2] for t in turns])
         _emit_progress(job_id, "Diarization complete", "diarization")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
     except JobCancelled:
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception("Diarization job failed", extra={"job_id": job_id})
         reason = friendly_error(e)
         _emit_progress(job_id, f"Diarization failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 async def _process_transcription(
@@ -791,7 +791,7 @@ async def _process_transcription(
             _emit_progress(job_id, f"Translation to {translate_to} complete", "translation")
 
         _emit_progress(job_id, "Job completed successfully", "info")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
 
         logger.info(
             "Transcription job completed successfully",
@@ -805,7 +805,7 @@ async def _process_transcription(
     except JobCancelled:
         logger.info("Transcription job cancelled", extra={"job_id": job_id})
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception(
             "Transcription job failed",
@@ -813,7 +813,7 @@ async def _process_transcription(
         )
         reason = friendly_error(e)
         _emit_progress(job_id, f"Transcription failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 def make_transcriber(engine: str, api_key: str | None) -> Any:

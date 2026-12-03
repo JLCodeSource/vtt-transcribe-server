@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import itertools
 import logging
+import os
 from collections.abc import Callable
 from typing import Any
 
@@ -26,6 +27,19 @@ _seq = itertools.count(1)
 
 # Relative cost of each step, used to turn "step + fraction" into one overall percentage.
 STEP_WEIGHTS = {"detecting": 0.05, "transcribing": 0.6, "diarizing": 0.2, "translating": 0.15}
+
+
+DEFAULT_MAX_RESTARTS = 2
+
+
+def max_restarts() -> int:
+    """How many times a job that was running when the server died is re-queued: ``VTT_MAX_JOB_RESTARTS`` (default 2;
+    0 never re-queues a running job; not a number or negative gives the default)."""
+    try:
+        value = int(os.environ.get("VTT_MAX_JOB_RESTARTS") or DEFAULT_MAX_RESTARTS)
+    except ValueError:
+        return DEFAULT_MAX_RESTARTS
+    return value if value >= 0 else DEFAULT_MAX_RESTARTS
 
 
 class JobCancelled(Exception):  # noqa: N818 - control flow, not an error
@@ -202,18 +216,36 @@ queue = JobQueue()
 
 
 async def recover(jobs: dict[str, dict[str, Any]]) -> int:
-    """Load persisted jobs into ``jobs``; re-queue anything that was waiting or running. Returns how many were re-queued."""
+    """Load persisted jobs into ``jobs``; re-queue anything that was waiting or running. Returns how many were re-queued.
+
+    A job found running had the server die under it. Each such restart is counted in ``job["restarts"]`` (persisted),
+    and past :func:`max_restarts` the job is failed instead of re-queued, so a job that always runs the box out of
+    memory cannot loop forever.
+    """
+    from vtt_server.routes import transcription as tx
+
     requeued = 0
+    limit = max_restarts()
     for job in await store.load_all():
         if job["job_id"] in jobs:
             continue
+        job["queue_seq"] = next_seq()  # rows arrive oldest first, so FIFO order is preserved
+        jobs[job["job_id"]] = job
+        if job.get("status") == "processing" and job.get("restarts", 0) >= limit:
+            reason = (
+                f"The server stopped while this job was running, {job.get('restarts', 0) + 1} times in a row, "
+                "so it was not tried again. It probably needs more memory than the server has: try a shorter file or "
+                "the OpenAI engine."
+            )
+            logger.error("Job failed after repeated server restarts", extra={"job_id": job["job_id"]})
+            await tx.finish_job(job, "failed", reason)
+            continue
         if job.get("status") in ACTIVE:
+            if job["status"] == "processing":
+                job["restarts"] = job.get("restarts", 0) + 1
             job.update(status="pending", step="queued", progress=0.0, message="Re-queued after restart")
             job.pop("cancel_requested", None)
             requeued += 1
-        job["queue_seq"] = next_seq()  # rows arrive oldest first, so FIFO order is preserved
-        jobs[job["job_id"]] = job
-        if job["status"] == "pending":
             await store.save(job)
     if requeued:
         queue.ensure_running()
