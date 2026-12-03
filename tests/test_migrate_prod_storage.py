@@ -21,7 +21,7 @@ case "$*" in
   *"sts get-caller-identity"*) echo 000000000000 ;;
   *"s3api head-bucket"*) [ -z "${STUB_NO_BUCKET:-}" ] ;;
   *"transcription_jobs"*) printf 'j1 7\nj2 8\n' ;;
-  *"table-counts"* | *"-f /counts.sql"*) cat "$STUB_DIR/counts.$(cat "$STUB_DIR/phase" 2>/dev/null || echo before)" ;;
+  *"psql"*"-F|"*) cat "$STUB_DIR/counts.$(cat "$STUB_DIR/phase" 2>/dev/null || echo before)" ;;
   *"ls -A /mnt/pgdata"*) cat "$STUB_DIR/pgdata.ls" 2>/dev/null ;;
   *"find /jobs"*) printf 'j1/input.mp3 5\nj2/input.wav 7\norphan/input.mp3 3\n' ;;
   *"s3 ls"*) cat "$STUB_DIR/bucket.ls" ;;
