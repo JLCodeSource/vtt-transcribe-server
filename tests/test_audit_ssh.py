@@ -1,0 +1,46 @@
+"""audit.sh must fail, loudly, when the box half cannot run or stops early (ssh stubbed; never touches a real box)."""
+
+import os
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from tests import AWS_TEST_DIR
+
+AUDIT = AWS_TEST_DIR / "audit.sh"
+
+# Stand-ins for the network tools and git, so the laptop half passes and only the ssh half varies.
+STUBS = {
+    "nc": "exit 1\n",  # no port answers: the scan finds nothing open
+    "git": '[ "$3" = check-ignore ] && exit 0\nexit 1\n',  # .env is ignored; `git grep` finds no secret
+    "curl": 'case "$*" in *-sI*) printf "HTTP/1.1 301 Moved\\nLocation: https://edge.example/\\n";; *) echo "test data only";; esac\n',
+    # The box half: drain the script on stdin like `sh -s` would, print $STUB_SSH_OUT, exit with $STUB_SSH_EXIT.
+    "ssh": 'cat >/dev/null\n[ -n "$STUB_SSH_OUT" ] && printf "%s\\n" "$STUB_SSH_OUT"\nexit "${STUB_SSH_EXIT:-0}"\n',
+}
+
+
+def run_audit(tmp_path: Path, ssh_out: str = "", ssh_exit: int = 0) -> subprocess.CompletedProcess[str]:
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    for name, body in STUBS.items():
+        stub = bindir / name
+        stub.write_text("#!/bin/sh\n" + body)
+        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+    env = {
+        **os.environ,
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "STUB_SSH_OUT": ssh_out,
+        "STUB_SSH_EXIT": str(ssh_exit),
+    }
+    return subprocess.run(
+        ["/bin/sh", str(AUDIT), "192.0.2.1", "/nonexistent-key"], capture_output=True, text=True, env=env, check=False
+    )
+
+
+def test_a_failed_ssh_connection_fails_the_audit(tmp_path: Path) -> None:
+    """Seen as a risk: ssh exits 255 with nothing on stdout, the summary said '0 failed' and the exit was 0."""
+    result = run_audit(tmp_path, ssh_exit=255)
+    assert "FAIL box: could not run the box checks (ssh exit 255)" in result.stdout
+    assert result.returncode == 1
