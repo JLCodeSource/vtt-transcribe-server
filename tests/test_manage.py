@@ -53,3 +53,20 @@ def test_an_unknown_email_is_reported(maker: async_sessionmaker[AsyncSession], c
 def test_list_shows_id_email_and_flags(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ARG001
     assert manage.main(["list"]) == 0
     assert capsys.readouterr().out.splitlines() == ["1\tadmin@example.com\tadmin", "2\talice@example.com\t"]
+
+
+def test_promoting_a_pending_account_approves_it(maker: async_sessionmaker[AsyncSession]) -> None:
+    import asyncio
+
+    async def make_pending() -> None:
+        async with maker() as db:
+            db.add(User(email="carol@example.com", hashed_password="x", approval="pending"))
+            await db.commit()
+
+    async def approval() -> str:
+        async with maker() as db:
+            return (await db.execute(select(User.approval).where(User.email == "carol@example.com"))).scalar_one()
+
+    asyncio.run(make_pending())
+    assert manage.main(["promote", "carol@example.com"]) == 0
+    assert asyncio.run(approval()) == "approved"
