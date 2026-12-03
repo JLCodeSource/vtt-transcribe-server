@@ -110,3 +110,16 @@ def test_a_failing_audit_fails_the_deploy(deploy: Deploy) -> None:
 
     assert result.returncode != 0
     assert "audit" in result.stderr
+
+
+def test_a_failing_audit_is_summarised_by_name_after_its_long_output(deploy: Deploy) -> None:
+    """The scan prints dozens of lines: the deploy's last words must say which checks failed, not only that some did."""
+    deploy.audit_output = "FAIL banner: no answer\nPASS ssh: key-only\nFAIL prod-smtp: PROD_SMTP_HOST is not set\n"
+    deploy.audit_status = 1
+
+    result = deploy.run()
+
+    assert "FAIL banner: no answer" in result.stderr
+    assert "FAIL prod-smtp: PROD_SMTP_HOST is not set" in result.stderr
+    assert "PASS ssh" not in result.stderr
+    assert "DEPLOY_SKIP_AUDIT=1" in result.stderr  # the documented way past a check that is just not configured yet
