@@ -3,10 +3,12 @@
 # Edge is test data and is not backed up.
 #
 # One backup is one S3 prefix, prod/<UTC timestamp>/, holding
-#   db.dump        pg_dump -Fc of the vtt database (restore with pg_restore)
-#   files.tar.gz   the data, jobs and uploads volumes (the model volume is a download, not data)
+#   db.dump        pg_dump -Fc of the vtt database (restore with pg_restore): accounts, jobs, every transcript version
 #   tables.txt     "<table>|<row count>" for every table, taken from the live database: what a restore must find
-#   SHA256SUMS     checksums of the three files above, uploaded LAST: a prefix without it is an unfinished backup
+#   SHA256SUMS     checksums of the two files above, uploaded LAST: a prefix without it is an unfinished backup
+# No files: production keeps no user files on the box (vtt-storage-capacity). Job audio is in the versioned media bucket
+# and is deleted with its job; copying it here would keep a deleted user's audio for the backups' 30 days. Backups taken
+# before the move also hold files.tar.gz (the old volumes); restore-prod-backup.sh fetches whatever SHA256SUMS lists.
 # The box writes with its instance role (tofu/backups.tf: put/list/get, no delete). The AWS CLI is a pinned image run on
 # the host network, because IMDSv2 allows one hop and the container would otherwise not reach the role's credentials.
 #
@@ -20,7 +22,6 @@ cd "$(dirname "$0")"
 umask 077
 
 AWSCLI_IMAGE=amazon/aws-cli:2.22.35
-TAR_IMAGE=alpine:3.20.3 # the image deploy.sh already uses for volume work
 REGION="${AWS_DEFAULT_REGION:-eu-west-2}"
 STATE=backup-state
 STAGE="$STATE/staging.$$"
@@ -64,13 +65,8 @@ pc exec -T db pg_dump -U vtt -Fc vtt > "$STAGE/db.dump"
 step="counting rows"
 pc exec -T db psql -U vtt -d vtt -At -F'|' < table-counts.sql > "$STAGE/tables.txt"
 
-step="archiving the volumes"
-docker run --rm --user "$UID_GID" \
-  -v vtt-prod_data:/src/data:ro -v vtt-prod_jobs:/src/jobs:ro -v vtt-prod_uploads:/src/uploads:ro \
-  -v "$PWD/$STAGE":/out "$TAR_IMAGE" tar -czf /out/files.tar.gz -C /src data jobs uploads
-
 step="checksumming"
-(cd "$STAGE" && sha256sum db.dump files.tar.gz tables.txt > SHA256SUMS)
+(cd "$STAGE" && sha256sum db.dump tables.txt > SHA256SUMS)
 
 step="finding the bucket"
 account=$(aws sts get-caller-identity --query Account --output text)
@@ -78,7 +74,7 @@ bucket="vtt-backups-$account"
 dest="s3://$bucket/prod/$stamp"
 
 step="uploading to $dest"
-for f in db.dump files.tar.gz tables.txt SHA256SUMS; do # SHA256SUMS last: it marks the backup complete
+for f in db.dump tables.txt SHA256SUMS; do # SHA256SUMS last: it marks the backup complete
   aws s3 cp --only-show-errors "/s/$f" "$dest/$f"
 done
 
