@@ -79,6 +79,12 @@ class EmailToken(BaseModel):
     token: str
 
 
+class EmailAddress(BaseModel):
+    """An address to send a new verification link to."""
+
+    email: EmailStr
+
+
 class PasswordChange(BaseModel):
     """Change-password request."""
 
@@ -170,6 +176,23 @@ async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncS
     if user.approval == APPROVAL_PENDING:
         await _announce_request(background, db, user)
     return user
+
+
+@router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(register_limiter)])
+async def resend_verification(data: EmailAddress, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> dict[str, str]:
+    """Send a new verification link to an unverified password account. The answer is the same for every address.
+
+    The old link stops working. Attempts are counted per address, known or not, so a refusal reveals nothing.
+    """
+    email = normalize_email(data.email)
+    resend_limiter.check(email)
+    resend_limiter.hit(email)
+    user = await get_user_by_email(db, email)
+    if user is not None and not user.email_verified and user.oauth_provider is None and email_verification.verification_required():
+        token = email_verification.issue_link_token(user)
+        await db.commit()
+        background.add_task(mailer.send_verification, user.email, token)
+    return {"detail": "If that address has an account waiting to be confirmed, we sent it a new link."}
 
 
 @router.get("/me", response_model=UserResponse)
