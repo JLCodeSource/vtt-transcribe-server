@@ -14,7 +14,19 @@ from starlette.middleware.sessions import SessionMiddleware
 from vtt_server import jobqueue, retention
 from vtt_server._version import __version__
 from vtt_server.database import EmailCaseConflictError, init_db
-from vtt_server.routes import admin, admin_tiers, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
+from vtt_server.routes import (
+    admin,
+    admin_tiers,
+    api_keys,
+    auth,
+    health,
+    jobs,
+    profile,
+    speakers,
+    tokens,
+    transcription,
+    websockets,
+)
 from vtt_server.upload_limit import BodySizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
@@ -124,6 +136,7 @@ else:
 
 # API routes (authentication handled per-endpoint via dependencies)
 app.include_router(api_keys.router)
+app.include_router(tokens.router)
 app.include_router(jobs.router)
 app.include_router(transcription.router)
 app.include_router(speakers.router)

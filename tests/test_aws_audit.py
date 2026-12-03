@@ -327,6 +327,43 @@ def test_prod_smtp_fails_when_the_variable_is_absent_altogether() -> None:
     assert "not set" in out
 
 
+def test_prod_oauth_passes_when_no_provider_is_configured() -> None:
+    """OAuth is optional: both providers off is a valid production."""
+    status, out = check("check_prod_oauth", "google unset unset\ngithub unset unset\n")
+
+    assert status == 0, out
+    assert out.startswith("PASS prod-oauth")
+    assert "google off" in out
+    assert "github off" in out
+
+
+def test_prod_oauth_passes_when_a_provider_has_its_id_and_secret() -> None:
+    status, out = check("check_prod_oauth", "google set set\ngithub unset unset\n")
+
+    assert status == 0, out
+    assert "google on" in out
+    assert "github off" in out
+
+
+@pytest.mark.parametrize("provider", ["google", "github"])
+def test_prod_oauth_fails_when_a_provider_has_an_id_but_no_secret(provider: str) -> None:
+    """The server then leaves the provider off without a word: the maintainer thinks sign-in works and it does not."""
+    status, out = check("check_prod_oauth", f"{provider} set unset\n")
+
+    assert status == 1
+    assert out.startswith("FAIL prod-oauth")
+    assert provider in out
+    assert "secret" in out
+
+
+def test_prod_oauth_names_every_incomplete_provider() -> None:
+    status, out = check("check_prod_oauth", "google set unset\ngithub set unset\n")
+
+    assert status == 1
+    assert "google" in out
+    assert "github" in out
+
+
 MODES_OK = """600 /home/ubuntu/vtt-edge/.env
 664 /home/ubuntu/vtt-edge/compose.yml
 775 /home/ubuntu/vtt-edge/update.sh

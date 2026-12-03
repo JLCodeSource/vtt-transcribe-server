@@ -10,6 +10,10 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
   Retention order: administrator override, the job's choice, the user's default, the tier, the platform default.
 - **Upgrade:** start-up adds the `tiers` table with the default tier `basic` (all settings follow the platform) and puts
   every account on it; nothing changes until an administrator edits a tier.
+- **New:** personal API tokens (`POST/GET/DELETE /api/tokens`): shown once, stored as a SHA-256 hash, revocable, and
+  accepted as a bearer token on every route through the usual approval gate. A token cannot make tokens.
+- **New:** `vtt-mcp`, an MCP server (FastMCP, pinned) that exposes the API to MCP clients: submit a recording (url or
+  upload), list jobs, status, transcripts, versions, translation and diarization. See `docs/MCP.md`.
 - **New:** `engine=local` (and diarization-only) uploads longer than `VTT_LOCAL_MAX_SECONDS` (default 600 s) are refused
   with `413` before queuing, because a local job needs about 1.1 GB per 10 minutes of audio. `0` disables the limit.
 - **New:** a job that was running when the server died is re-queued at most `VTT_MAX_JOB_RESTARTS` times (default 2),

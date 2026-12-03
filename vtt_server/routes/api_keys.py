@@ -15,6 +15,8 @@ from vtt_server.models import APIKey, User
 
 router = APIRouter(prefix="/api-keys", tags=["api-keys"])
 
+VALID_SERVICES = ("openai", "huggingface")
+
 # Encryption key for API keys (must be set via environment variable)
 encryption_key_str = os.getenv("ENCRYPTION_KEY")
 if encryption_key_str is None:
@@ -60,6 +62,14 @@ def decrypt_key(encrypted_key: str) -> str:
     return cipher.decrypt(encrypted_key.encode()).decode()
 
 
+async def _owned_key(db: AsyncSession, user: User, key_id: int) -> APIKey:
+    """The user's own key with this id, or 404 (another user's key is indistinguishable from a missing one)."""
+    key = (await db.execute(select(APIKey).where(APIKey.id == key_id, APIKey.user_id == user.id))).scalar_one_or_none()
+    if key is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
+    return key
+
+
 @router.post("/", response_model=APIKeyResponse, status_code=status.HTTP_201_CREATED)
 async def create_api_key(
     key_data: APIKeyCreate,
@@ -67,12 +77,10 @@ async def create_api_key(
     db: AsyncSession = Depends(get_db),
 ) -> APIKey:
     """Store an encrypted API key for external services."""
-    # Validate service type
-    valid_services = ["openai", "huggingface"]
-    if key_data.service not in valid_services:
+    if key_data.service not in VALID_SERVICES:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Invalid service. Must be one of: {', '.join(valid_services)}",
+            detail=f"Invalid service. Must be one of: {', '.join(VALID_SERVICES)}",
         )
 
     # Encrypt the API key
@@ -110,13 +118,7 @@ async def get_api_key(
     db: AsyncSession = Depends(get_db),
 ) -> APIKey:
     """Get a specific API key."""
-    result = await db.execute(select(APIKey).where(APIKey.id == key_id, APIKey.user_id == current_user.id))
-    key = result.scalar_one_or_none()
-
-    if not key:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
-
-    return key
+    return await _owned_key(db, current_user, key_id)
 
 
 @router.delete("/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -126,13 +128,7 @@ async def delete_api_key(
     db: AsyncSession = Depends(get_db),
 ) -> None:
     """Delete an API key."""
-    # Check if key exists and belongs to user
-    result = await db.execute(select(APIKey).where(APIKey.id == key_id, APIKey.user_id == current_user.id))
-    key = result.scalar_one_or_none()
-
-    if not key:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="API key not found")
-
+    await _owned_key(db, current_user, key_id)
     await db.execute(delete(APIKey).where(APIKey.id == key_id))
     await db.commit()
 

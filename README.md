@@ -174,6 +174,10 @@ default, keeps the locked PyPI core). `GET /health` reports `build.server_sha` a
 `CORE_SHA` build args, `unknown` otherwise) so you can see exactly what runs. These are moving, untested-by-release snapshots for
 the test environment: **not for production**; use the versioned tags. Edge never publishes to PyPI or creates tags or releases.
 
+## MCP server
+
+`vtt-mcp` lets an MCP client such as Claude Desktop use your account through a personal API token: see [docs/MCP.md](docs/MCP.md).
+
 ## Versions: nothing is thrown away
 
 The original-language text of every job is stored and always exportable, whether or not it is translated. On top of it the
