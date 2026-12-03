@@ -98,16 +98,17 @@
         return;
       }
 
-      if (tokenFromUrl && emailFromUrl) {
+      if (tokenFromUrl) {
         clearUrlFragment(); // the token must not linger in the address bar or the history
         try {
-          // Validate the token before storing it
+          // Validate the token before storing it; /auth/me also tells us the email if the fragment had none
           const response = await fetch('/auth/me', {
             headers: {
               Authorization: `Bearer ${tokenFromUrl}`,
             },
           });
-          if (response.ok) startSession(tokenFromUrl, emailFromUrl);
+          const email = emailFromUrl ?? (response.ok ? (await response.json()).email : null);
+          if (response.ok && email) startSession(tokenFromUrl, email);
           else loginError = 'OAuth login failed: invalid or expired token';
         } catch {
           loginError = 'OAuth login failed: unable to verify token';
