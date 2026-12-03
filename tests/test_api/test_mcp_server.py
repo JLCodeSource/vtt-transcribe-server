@@ -55,6 +55,13 @@ def alice(api: Any, monkeypatch: pytest.MonkeyPatch) -> str:  # noqa: ARG001
     return token
 
 
+async def make_pending(maker: async_sessionmaker[AsyncSession], email: str) -> None:
+    """Put the account back to waiting for an administrator's approval."""
+    async with maker() as db:
+        (await db.execute(select(User).where(User.email == email))).scalar_one().approval = "pending"
+        await db.commit()
+
+
 def add_job(job_id: str, user_id: int, **fields: Any) -> None:
     jobs[job_id] = {"job_id": job_id, "user_id": user_id, "status": "completed", "filename": f"{job_id}.mp3", **fields}
 
@@ -95,9 +102,7 @@ async def test_a_pending_users_token_is_refused_by_the_approval_gate(
     api: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("VTT_API_TOKEN", make_token("alice@example.com"))
-    async with api() as db:
-        (await db.execute(select(User).where(User.email == "alice@example.com"))).scalar_one().approval = "pending"
-        await db.commit()
+    await make_pending(api, "alice@example.com")
     with pytest.raises(ToolError, match="waiting for an administrator's approval"):
         await call("list_jobs")
     with pytest.raises(ToolError, match="waiting for an administrator's approval"):
@@ -260,9 +265,7 @@ async def test_a_pending_user_cannot_submit(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("VTT_API_TOKEN", make_token("bob@example.com"))
-    async with api() as db:
-        (await db.execute(select(User).where(User.email == "bob@example.com"))).scalar_one().approval = "pending"
-        await db.commit()
+    await make_pending(api, "bob@example.com")
     with pytest.raises(ToolError, match="waiting for an administrator's approval"):
         await call("submit_recording", content_base64=audio(), filename="a.mp3")
     assert not jobs
