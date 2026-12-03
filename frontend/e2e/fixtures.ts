@@ -1,7 +1,8 @@
 import { test as base, expect } from '@playwright/test';
 import { e2eProfile } from './profile';
 
-const json = (body: unknown) => ({
+/** A JSON 200 response for page.route stubs. */
+export const json = (body: unknown) => ({
   status: 200,
   contentType: 'application/json',
   body: JSON.stringify(body),

@@ -1,22 +1,18 @@
 import { test, expect, type Page } from '@playwright/test';
+import { json } from './fixtures';
+import { e2eProfile } from './profile';
 
 /**
  * Account approval in the browser, against stubbed API routes: a pending account sees the waiting screen, and an
  * administrator approves, rejects and blocks requests from the Admin page.
  */
 
-const json = (body: unknown) => ({
-  status: 200,
-  contentType: 'application/json',
-  body: JSON.stringify(body),
-});
-
 async function signedInAs(page: Page, me: Record<string, unknown>) {
   await page.route('**/auth/me', (route) => route.fulfill(json(me)));
   await page.route('**/oauth/providers', (route) => route.fulfill(json({ providers: [] })));
   await page.route('**/api/engines', (route) => route.fulfill(json({ engines: [] })));
   await page.route('**/api/profile', (route) =>
-    route.fulfill(json({ email: me.email, default_options: {} }))
+    route.fulfill(json({ ...e2eProfile, email: me.email }))
   );
   await page.addInitScript((email) => {
     window.localStorage.setItem('access_token', 'e2e-test-token');
