@@ -10,7 +10,8 @@ describe('the profile page with an incomplete profile response', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('shows an error instead of loading for ever when the storage figures are missing', async () => {
-    const { storage: _storage, ...withoutStorage } = makeProfile();
+    const withoutStorage: Record<string, unknown> = makeProfile();
+    delete withoutStorage.storage;
     (fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) =>
       url === '/api/profile' ? ok(withoutStorage) : ok([])
     );
