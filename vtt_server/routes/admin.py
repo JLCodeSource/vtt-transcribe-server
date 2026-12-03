@@ -268,9 +268,10 @@ async def make_admin(
     _admin: Annotated[User, Depends(get_current_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AdminUser:
-    """Grant administrator rights."""
+    """Grant administrator rights (which also approves a pending account: administrators are always approved)."""
     user = await _get_user(db, user_id)
     user.is_superuser = True
+    user.approval = APPROVAL_APPROVED
     await db.commit()
     return _view(user, await _job_count(db, user.id))
 
