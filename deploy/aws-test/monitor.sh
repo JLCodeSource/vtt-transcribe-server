@@ -6,7 +6,7 @@
 #   BackupAgeHours   hours since backup-state/last-success was written; 9999 if it is missing or backup-state/last-failure exists
 #   UpdateFailed     1 while vtt-edge-update.service is in the failed state, else 0
 #   Heartbeat        always 1: if it stops arriving, the box or this timer is dead
-# `monitor.sh --fire disk|backup|update` publishes one breaching value so the alarm can be seen to fire (the next
+# `monitor.sh --fire disk|data|backup|update` publishes one breaching value so the alarm can be seen to fire (the next
 # regular run puts the real value back and the alarm clears). See "Monitoring and alerts" in docs/AWS_EDGE.md.
 # The AWS CLI runs from a pinned image on the host network, so it reads the instance role as the host (imds-guard.sh
 # blocks bridged containers other than production's server). The only permission it needs is cloudwatch:PutMetricData (tofu/monitoring.tf).
@@ -62,7 +62,7 @@ update_failed() {
 }
 
 usage() {
-  echo "usage: monitor.sh [--fire disk|backup|update]" >&2
+  echo "usage: monitor.sh [--fire disk|data|backup|update]" >&2
   exit 2
 }
 
@@ -75,6 +75,7 @@ case "${1:-}" in
   --fire)
     case "${2:-}" in
       disk) publish "DiskUsedPercent=100" ;;
+      data) publish "DataVolumeUsedPercent=100" ;; # published even before the volume is mounted
       backup) publish "BackupAgeHours=$NO_GOOD_BACKUP_HOURS" ;;
       update) publish "UpdateFailed=1" ;;
       *) usage ;;
