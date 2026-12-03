@@ -32,14 +32,15 @@ case "$*" in
   *"s3 cp"*)
     for last; do :; done
     case ${{last##*/}} in
-      db.dump) echo PGDMP > "$sdir/db.dump" ;;
+      db.dump) echo PGDMP > "$sdir/db.dump"; [ -z "${{STUB_CORRUPT:-}}" ] || echo tampered >> "$sdir/db.dump" ;;
       tables.txt) tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > "$sdir/tables.txt" ;;
-      files.tar.gz)
-        t=$(mktemp -d); mkdir "$t/data" "$t/jobs" "$t/uploads"; echo x > "$t/uploads/a"
-        tar -czf "$sdir/files.tar.gz" -C "$t" data jobs uploads ;;
+      files.tar.gz) echo old-archive > "$sdir/files.tar.gz" ;;  # only in backups taken before vtt-storage-capacity
       SHA256SUMS)
-        (cd "$sdir" && sha256sum db.dump files.tar.gz tables.txt > SHA256SUMS
-         [ -z "${{STUB_CORRUPT:-}}" ] || echo tampered >> db.dump) ;;
+        (cd "$sdir"
+         echo PGDMP > db.dump; tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > tables.txt
+         if [ -n "${{STUB_OLD_FORMAT:-}}" ]; then echo old-archive > files.tar.gz; sha256sum db.dump files.tar.gz tables.txt
+         else sha256sum db.dump tables.txt; fi > SHA256SUMS
+         rm -f db.dump tables.txt files.tar.gz) ;;
     esac ;;
   *pg_restore*) [ -z "${{STUB_RESTORE_FAIL:-}}" ] || exit 1 ;;
   *psql*) tables "${{STUB_RESTORED:-${{STUB_TABLES:-}}}}" | sed 's/\\\\n/\\n/g' ;;
@@ -194,3 +195,20 @@ def test_keep_leaves_the_scratch_stack_up_for_inspection(box: Box) -> None:
         "down -v --remove-orphans"
     )  # the opening down clears an earlier drill; the last must not
     assert (box.dir / "restore-work").exists()
+
+
+def test_a_backup_is_the_database_only_and_the_files_it_lists_are_what_is_fetched(box: Box) -> None:
+    """Since vtt-storage-capacity production keeps no user files on the box: a backup is the dump and its row counts."""
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    fetched = [u.rsplit("/", 1)[1] for u in box.downloads()]
+    assert fetched[0] == "SHA256SUMS"  # read first: it says what the backup holds
+    assert sorted(fetched[1:]) == ["db.dump", "tables.txt"]
+
+
+def test_a_backup_from_before_the_move_still_restores_and_its_archive_is_verified(box: Box) -> None:
+    result = box.run(STUB_OLD_FORMAT="1")
+
+    assert result.returncode == 0, result.stderr
+    assert "files.tar.gz" in [u.rsplit("/", 1)[1] for u in box.downloads()]

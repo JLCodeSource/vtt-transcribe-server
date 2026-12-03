@@ -9,6 +9,10 @@
 # - Nothing publishes a host port. Caddy (in the edge project) reaches the server over the "prod" network it shares
 #   with it, and the server trusts X-Forwarded-For from Caddy's fixed address there and nobody else.
 # - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
+# - No user data on the OS drive (vtt-storage-capacity): uploads live in the S3 media bucket (tofu/media.tf), the jobs
+#   volume is only a processing cache, and PostgreSQL's data is on its own EBS volume mounted at /srv/vtt-pgdata. The
+#   server reaches S3 with the box's role (no keys anywhere); imds-guard.sh lets only its fixed addresses reach the
+#   metadata service. migrate-prod-storage.sh moved the data here and writes PROD_MEDIA_BUCKET.
 name: vtt-prod
 
 services:
@@ -22,7 +26,13 @@ services:
       POSTGRES_USER: vtt
       POSTGRES_PASSWORD: ${PROD_POSTGRES_PASSWORD:?run make-env.sh, PROD_POSTGRES_PASSWORD is not set in .env}
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      # On the data volume, never the root disk: the folder exists only once the volume is mounted, and compose refuses
+      # to create it, so an unmounted volume stops the database instead of starting an empty one on /.
+      - type: bind
+        source: /srv/vtt-pgdata/pgdata
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
     mem_limit: 192m
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U vtt -d vtt"]
@@ -50,19 +60,24 @@ services:
       FRONTEND_URL: https://vtt-transcribe.co.uk
       VTT_PUBLIC_URL: https://vtt-transcribe.co.uk
       VTT_LOCAL_MODEL: base # what the memory budget measured (docs/AWS_EDGE.md); larger models are not budgeted
+      # Uploads in the private media bucket, read and written with the box's instance role (no keys in config).
+      VTT_MEDIA_STORE: s3
+      VTT_MEDIA_BUCKET: ${PROD_MEDIA_BUCKET:?run migrate-prod-storage.sh, PROD_MEDIA_BUCKET is not set in .env}
+      AWS_REGION: eu-west-2
       # Trust X-Forwarded-For from Caddy's fixed address on the prod network only, never "*". Keep in step with the
       # address compose.yml gives caddy on the "prod" network (a test checks).
       FORWARDED_ALLOW_IPS: 172.31.41.10
     networks:
+      # Fixed addresses: imds-guard.sh lets only these reach the instance metadata service (keep them in step).
       default: # the database
+        ipv4_address: 172.31.42.20
       proxy: # Caddy
+        ipv4_address: 172.31.41.20
         aliases:
           - prod-server
     volumes:
-      - data:/data
       - models:/app/models
-      - jobs:/app/jobs
-      - uploads:/app/uploads
+      - jobs:/app/jobs # VTT_DATA_DIR: with VTT_MEDIA_STORE=s3 only a cache that is safe to lose
     mem_limit: 1100m
     depends_on:
       db:
@@ -75,14 +90,16 @@ services:
       start_period: 60s
 
 networks:
+  # The server and its database. A fixed subnet so the server's address (and the IMDS guard) is stable.
+  default:
+    ipam:
+      config:
+        - subnet: 172.31.42.0/24
   # Created by the edge project (compose.yml), which owns Caddy; production joins it. Edge's server is not on it.
   proxy:
     external: true
     name: vtt-edge_prod
 
 volumes:
-  pgdata:
-  data:
   models:
   jobs:
-  uploads:
