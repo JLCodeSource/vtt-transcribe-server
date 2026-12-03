@@ -671,6 +671,29 @@ def test_plain_http_fails_when_it_serves_content_or_does_not_answer(headers: str
     assert out.startswith("FAIL http-redirect")
 
 
+@pytest.mark.parametrize("host", ["vtt-transcribe.co.uk", "www.vtt-transcribe.co.uk"])
+def test_the_redirect_verdict_names_the_host_it_probed(host: str) -> None:
+    ok_status, ok = check("check_http_redirect", "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x.test/\r\n\r\n", host)
+    bad_status, bad = check("check_http_redirect", "HTTP/1.1 200 OK\r\n\r\n", host)
+
+    assert ok_status == 0
+    assert host in ok
+    assert bad_status == 1
+    assert bad.startswith("FAIL http-redirect")
+    assert host in bad
+
+
+def test_the_laptop_audit_checks_the_redirect_for_the_apex_www_and_edge() -> None:
+    """Production's apex and www are redirected by Caddy like edge; each is probed, not only the edge name."""
+    audit = (AWS_TEST_DIR / "audit.sh").read_text()
+
+    default = re.search(r"AUDIT_REDIRECT_HOSTS:-([^}]+)\}", audit)
+    assert default
+    # the first entry is the edge host variable; the others are the literal production hostnames
+    assert default.group(1).split()[1:] == ["vtt-transcribe.co.uk", "www.vtt-transcribe.co.uk"]
+    assert re.search(r'check_http_redirect "\$\w+"', audit)
+
+
 def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() -> None:
     """The banner and redirect probes use the public name through Caddy; :8000 is closed."""
     audit = (AWS_TEST_DIR / "audit.sh").read_text()

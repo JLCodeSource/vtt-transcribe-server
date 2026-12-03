@@ -51,15 +51,16 @@ check_banner() {
     "the edge page does not say it is test data:" "$passed"
 }
 
-# check_http_redirect: stdin is the response headers of a plain-http request to the edge hostname. Caddy must answer
-# 301/308 with a Location on https, never serve content over http.
+# check_http_redirect [host]: stdin is the response headers of a plain-http request to the host (edge, apex or www).
+# Caddy must answer 301/308 with a Location on https, never serve content over http.
 check_http_redirect() {
+  host=${1:+ for $1}
   headers=$(cat)
   code=$(printf '%s\n' "$headers" | awk 'NR == 1 { print $2 }')
-  verdict http-redirect "$(
-    { { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://'; } ||
-      echo " status ${code:-none}, not a redirect to https"
-  )" "plain http is not redirected to https:" "plain http only redirects to https"
+  redirects=no
+  { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://' && redirects=yes
+  verdict http-redirect "$([ "$redirects" = yes ] || echo " status ${code:-none}, not a redirect to https")" \
+    "plain http is not redirected to https$host:" "plain http$host only redirects to https"
 }
 
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).

@@ -28,6 +28,7 @@
   import Profile from './components/Profile.svelte';
   import Login from './components/Login.svelte';
   import Privacy from './components/Privacy.svelte';
+  import About from './components/About.svelte';
   import type {
     JobSummary,
     SegmentsResponse,
@@ -521,24 +522,7 @@
           <Privacy onclose={() => (currentPage = 'home')} />
         </div>
       {:else if currentPage === 'about'}
-        <div class="page-header">
-          <h2>About VTT Transcribe</h2>
-          <p>Learn more about this application</p>
-        </div>
-        <div class="content-card">
-          <p>
-            VTT Transcribe is an AI-powered video transcription tool that uses OpenAI's Whisper
-            model for accurate speech-to-text conversion and sherpa-onnx for speaker diarization.
-          </p>
-          <h3>Features:</h3>
-          <ul>
-            <li>High-quality audio transcription</li>
-            <li>Speaker diarization</li>
-            <li>Multi-language support</li>
-            <li>Automatic translation</li>
-            <li>VTT subtitle export</li>
-          </ul>
-        </div>
+        <About />
       {/if}
     </main>
 
@@ -605,15 +589,6 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
     padding: var(--space-5);
-  }
-
-  .content-card ul {
-    line-height: 1.8;
-    color: var(--text-muted);
-  }
-
-  .content-card h3 {
-    margin: var(--space-5) 0 var(--space-2);
   }
 
   .back {
