@@ -20,6 +20,7 @@ pc() { # pc <env file with the tag> <compose args...>
   shift
   docker compose -f compose.prod.yml --env-file .env --env-file "$tagfile" "$@"
 }
+env_value() { sed -n "s/^$1=//p" .env | tail -1; } # the value compose uses: the last one
 tag_in() { sed -n 's/^VTT_SERVER_TAG=//p' | tail -1; }
 is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$'; }
 
@@ -28,7 +29,7 @@ echo "== $(date -u +%FT%TZ) production"
 # Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones.
 missing=""
 for key in PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD; do
-  [ -n "$(sed -n "s/^$key=//p" .env | tail -1)" ] || missing="$missing $key"
+  [ -n "$(env_value "$key")" ] || missing="$missing $key"
 done
 if [ -n "$missing" ]; then
   echo "SKIP production: set in .env:$missing"
@@ -36,7 +37,7 @@ if [ -n "$missing" ]; then
 fi
 # The compose file stores media in S3 and binds PostgreSQL to the data volume: until migrate-prod-storage.sh has moved the
 # data there (it writes PROD_MEDIA_BUCKET last), applying it would start production empty. The running stack is left alone.
-if [ -z "$(sed -n 's/^PROD_MEDIA_BUCKET=//p' .env | tail -1)" ]; then
+if [ -z "$(env_value PROD_MEDIA_BUCKET)" ]; then
   echo "SKIP production: storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
   exit 0
 fi
