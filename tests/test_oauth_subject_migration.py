@@ -8,12 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import inspect, text
-from sqlalchemy.ext.asyncio import create_async_engine
-from sqlalchemy.pool import NullPool, StaticPool
 
-from tests.conftest import POSTGRES_URL
-
-BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
+from tests.conftest import BACKENDS, engine_for
 
 OLD_USERS = """
 CREATE TABLE users (
@@ -35,10 +31,7 @@ def test_the_subject_column_is_added_to_an_existing_users_table(backend: str, mo
     monkeypatch.setattr(database, "Base", SimpleNamespace(metadata=User.metadata))  # other tests reload the module
 
     async def run() -> tuple[set[str], object]:
-        if backend == "sqlite":
-            engine = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-        else:
-            engine = create_async_engine(str(POSTGRES_URL), poolclass=NullPool)
+        engine = engine_for(backend)
         try:
             async with engine.begin() as conn:
                 await conn.run_sync(User.metadata.drop_all)  # a scratch PostgreSQL may hold another test's tables

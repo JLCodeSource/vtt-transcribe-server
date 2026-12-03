@@ -5,21 +5,17 @@ Runs on SQLite always, and on PostgreSQL too when ``VTT_TEST_POSTGRES_URL`` name
 """
 
 import asyncio
-import os
 from collections.abc import Iterator
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool, StaticPool
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
+from tests.conftest import BACKENDS, engine_for
 from vtt_server import database
 from vtt_server.models import User
-
-POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
-BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
 
 # Accounts as a 0.3.0 server stored them: a username each, emails exactly as typed at sign-up.
 OLD_ACCOUNTS = [
@@ -33,10 +29,7 @@ OLD_ACCOUNTS = [
 @pytest.fixture(params=BACKENDS)
 def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncEngine]:
     monkeypatch.setattr(database, "Base", SimpleNamespace(metadata=User.metadata))  # other tests reload the module
-    if request.param == "sqlite":
-        made = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    else:
-        made = create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own loop
+    made = engine_for(request.param)
 
     async def create() -> None:
         async with made.begin() as conn:

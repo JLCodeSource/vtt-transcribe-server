@@ -151,11 +151,20 @@ POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
 """An empty scratch PostgreSQL database (``postgresql+asyncpg://user:password@host/db``): its tables are dropped freely."""
 
 
+BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
+"""Parametrize migration tests with these to run them on SQLite always and on the scratch PostgreSQL when named."""
+
+
+def engine_for(backend: str) -> AsyncEngine:
+    """A fresh engine on private in-memory SQLite (``"sqlite"``) or on the scratch PostgreSQL (``"postgresql"``)."""
+    if backend == "postgresql":
+        return create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own event loop
+    return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+
+
 def scratch_engine() -> AsyncEngine:
     """A fresh engine on the test database: the scratch PostgreSQL when one is named, else private in-memory SQLite."""
-    if POSTGRES_URL:
-        return create_async_engine(POSTGRES_URL, poolclass=NullPool)  # each asyncio.run is its own event loop
-    return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    return engine_for("postgresql" if POSTGRES_URL else "sqlite")
 
 
 @pytest.fixture
