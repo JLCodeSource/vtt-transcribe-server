@@ -42,7 +42,19 @@ echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in"
 echo "debug over ssh tunnels: ssh -L 8000:127.0.0.1:8000 ubuntu@$HOST (server), ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST (mailpit)"
 
 # The audit is part of the deploy: a box that fails it is not done. Read-only; see docs/AWS_EDGE.md ("Security audit").
-"$HERE/audit.sh" "$HOST" "$KEY" || {
-  echo "deploy FAILED: the audit found problems (see the FAIL lines above)" >&2
+# Its output is kept so that the last thing printed names the failed checks (the scan prints dozens of lines).
+audit_out=$(mktemp)
+trap 'rm -f "$audit_out"' EXIT
+audit_status=0
+"$HERE/audit.sh" "$HOST" "$KEY" >"$audit_out" 2>&1 || audit_status=$?
+cat "$audit_out"
+if [ "$audit_status" -ne 0 ]; then
+  {
+    echo "deploy FAILED: the audit found problems:"
+    grep '^FAIL' "$audit_out" || echo "(audit.sh exited $audit_status without a FAIL line: see its output above)"
+    echo "The stack is deployed. Fix the cause and re-run deploy.sh (or audit.sh)."
+    echo "A check that fails only because something is not configured yet (production's SMTP, DNS) can be passed over"
+    echo "for one run with DEPLOY_SKIP_AUDIT=1: see docs/AWS_EDGE.md."
+  } >&2
   exit 1
-}
+fi
