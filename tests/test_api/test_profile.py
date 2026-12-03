@@ -87,6 +87,36 @@ def test_profile_shows_storage_used_and_the_cap(client: TestClient, monkeypatch:
     assert client.get("/api/profile", headers=h).json()["storage"] == {"used_bytes": 1000, "cap_bytes": 4096}
 
 
+def test_profile_shows_the_upload_buffer_used_and_free(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = login(client)  # alice is user 2
+    add_job("queued", 2, "pending", size=300)  # a recording still waiting counts
+    add_job("done", 2, size=5000, result="x" * 5)  # a finished job counts as its output only: 18 bytes
+    add_job("theirs", 1, "pending", size=999)
+    monkeypatch.setenv("VTT_UPLOAD_BUFFER_BYTES", "1000")
+    assert client.get("/api/profile", headers=h).json().get("buffer") == {
+        "used_bytes": 318,
+        "cap_bytes": 1000,
+        "free_bytes": 682,
+    }
+    monkeypatch.setenv("VTT_UPLOAD_BUFFER_BYTES", "0")  # no limit: nothing is "free" to report
+    assert client.get("/api/profile", headers=h).json().get("buffer") == {
+        "used_bytes": 318,
+        "cap_bytes": None,
+        "free_bytes": None,
+    }
+
+
+def test_the_buffer_is_never_shown_as_negative_free_space(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    h = login(client)
+    add_job("queued", 2, "pending", size=300)
+    monkeypatch.setenv("VTT_UPLOAD_BUFFER_BYTES", "100")  # lowered after the upload
+    assert client.get("/api/profile", headers=h).json().get("buffer") == {
+        "used_bytes": 300,
+        "cap_bytes": 100,
+        "free_bytes": 0,
+    }
+
+
 def test_retention_default_and_email_opt_out(client: TestClient) -> None:
     h = login(client)
     r = client.patch(
