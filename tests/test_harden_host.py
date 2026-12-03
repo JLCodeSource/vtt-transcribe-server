@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR, RECORD_CALL
+from tests import AWS_TEST_DIR, RECORD_CALL, write_executable
 
 SCRIPT = AWS_TEST_DIR / "harden-host.sh"
 
@@ -60,16 +60,15 @@ def box(tmp_path: Path) -> Box:
     bindir.mkdir()
     (tmp_path / "etc").mkdir()
     recorder = "#!/bin/sh\n" + RECORD_CALL
-    for name in ("ufw", "apt-get", "systemctl", "mkswap", "iptables"):
-        (bindir / name).write_text(recorder)
-    (bindir / "fallocate").write_text(recorder + 'for last; do :; done; : > "$last"\n')
-    (bindir / "swapon").write_text(recorder + 'case "$1" in --show*) cat "$FAKE_SWAPON" ;; esac\n')
-    (bindir / "sshd").write_text(recorder + 'exit "$FAKE_SSHD_STATUS"\n')
+    stubs = dict.fromkeys(("ufw", "apt-get", "systemctl", "mkswap", "iptables"), recorder)
+    stubs["fallocate"] = recorder + 'for last; do :; done; : > "$last"\n'
+    stubs["swapon"] = recorder + 'case "$1" in --show*) cat "$FAKE_SWAPON" ;; esac\n'
+    stubs["sshd"] = recorder + 'exit "$FAKE_SSHD_STATUS"\n'
     # mount-data-volume.sh sees no disk at all here (it then skips): no real disk is ever looked at
-    (bindir / "lsblk").write_text("#!/bin/sh\n")
-    (bindir / "blkid").write_text("#!/bin/sh\nexit 2\n")
-    for tool in bindir.iterdir():
-        tool.chmod(0o755)
+    stubs["lsblk"] = "#!/bin/sh\n"
+    stubs["blkid"] = "#!/bin/sh\nexit 2\n"
+    for name, body in stubs.items():
+        write_executable(bindir / name, body)
     return Box(tmp_path)
 
 
