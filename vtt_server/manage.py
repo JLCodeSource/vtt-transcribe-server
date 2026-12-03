@@ -12,7 +12,7 @@ import sys
 
 from sqlalchemy import select
 
-from vtt_server.auth import get_user_by_email
+from vtt_server.auth import approve_pending, get_user_by_email
 from vtt_server.database import AsyncSessionLocal, init_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
 
@@ -39,7 +39,11 @@ async def _run(args: argparse.Namespace) -> int:
             print(f"No such user: {args.email}", file=sys.stderr)
             return 1
         if args.command == "approve":
-            return 1  # stub: the next commit approves
+            if not await approve_pending(db, user):
+                print(f"No pending request for {user.email}", file=sys.stderr)
+                return 1
+            print(f"{user.email}: approved")
+            return 0
         user.is_superuser = args.command == "promote"
         if user.is_superuser:
             user.approval = APPROVAL_APPROVED  # administrators are always approved
