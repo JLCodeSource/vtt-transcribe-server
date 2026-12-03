@@ -22,7 +22,7 @@ from vtt_server.auth import (
     normalize_email,
 )
 from vtt_server.database import get_db
-from vtt_server.models import User
+from vtt_server.models import APPROVAL_PENDING, User
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
 oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # per client address, shared by login and callback
@@ -242,6 +242,7 @@ async def get_or_create_oauth_user(
         is_superuser=False,
         oauth_provider=provider,
         oauth_subject=identity.subject,
+        approval=APPROVAL_PENDING,
     )
     db.add(user)
     await db.commit()
