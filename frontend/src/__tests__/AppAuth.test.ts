@@ -326,7 +326,10 @@ describe('Waiting for approval', () => {
   it('shows a pending account the waiting screen instead of the app', async () => {
     localStorage.setItem('access_token', 'tok');
     localStorage.setItem('email', 'carol@example.com');
-    fetchMock.mockImplementation(async () => ({ ok: true, json: async () => me('pending') }));
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => (String(url).includes('/api/engines') ? { engines: [] } : me('pending')),
+    }));
     render(App);
 
     expect(await screen.findByRole('heading', { name: /waiting for approval/i })).toBeTruthy();
