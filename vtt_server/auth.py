@@ -141,13 +141,17 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
     return user
 
 
-async def user_from_token(token: str | None, db: AsyncSession) -> User:
-    """Resolve a JWT to its user, or raise 401."""
-    credentials_exception = HTTPException(
+def _invalid_credentials() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+async def user_from_token(token: str | None, db: AsyncSession) -> User:
+    """Resolve a JWT to its user, or raise 401."""
+    credentials_exception = _invalid_credentials()
 
     if not token:
         raise credentials_exception
@@ -233,11 +237,7 @@ async def get_current_active_user_header_or_query(
     Personal API tokens are long-lived and URLs are logged, so they are accepted in the Authorization header only.
     """
     if not token and access_token and access_token.startswith(TOKEN_PREFIX):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Could not validate credentials",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise _invalid_credentials()
     return _require_usable(await user_from_token(token or access_token, db))
 
 
