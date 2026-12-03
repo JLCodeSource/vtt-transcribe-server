@@ -18,6 +18,7 @@ from vtt_server.models import User
 
 DEFAULT_LINK_HOURS = 24
 CHECK_YOUR_EMAIL = "Check your email: confirm your address with the link we sent before signing in."
+BAD_LINK = "This link is not valid or has expired. Ask for a new one."
 
 
 def verification_required() -> bool:

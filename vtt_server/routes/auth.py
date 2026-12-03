@@ -71,6 +71,12 @@ class Token(BaseModel):
     must_change_password: bool = False
 
 
+class EmailToken(BaseModel):
+    """The token from a verification link."""
+
+    token: str
+
+
 class PasswordChange(BaseModel):
     """Change-password request."""
 
@@ -107,10 +113,12 @@ async def register(user_data: UserCreate, background: BackgroundTasks, db: Async
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    # After the response; each send is skipped when SMTP is not configured
+    # After the response; each send is skipped when SMTP is not configured. With a link to confirm, the person and the
+    # administrators are told once the address is confirmed (see verify_email), not before.
     if token is not None:
         background.add_task(mailer.send_verification, new_user.email, token)
-    background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
+    else:
+        background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
 
     return new_user
 
@@ -144,6 +152,17 @@ async def login(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=email_verification.CHECK_YOUR_EMAIL)
 
     return _bearer(user)
+
+
+@router.post("/verify-email", response_model=UserResponse)
+async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
+    """Confirm an email address with the token from its link (single use; 400 when unknown, used or expired)."""
+    user = await email_verification.confirm_token(db, data.token)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=email_verification.BAD_LINK)
+    if user.approval == APPROVAL_PENDING:
+        background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
+    return user
 
 
 @router.get("/me", response_model=UserResponse)
