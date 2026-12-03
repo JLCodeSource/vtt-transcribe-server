@@ -36,6 +36,10 @@ def storage_cap(user: User) -> int | None:
     return cap if cap > 0 else None
 
 
+def buffer_cap(user: User) -> int | None:  # noqa: ARG001
+    return None
+
+
 def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
     """A validated retention policy (see :func:`vtt_server.retention.normalize`); an invalid one is a 422."""
     try:
