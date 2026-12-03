@@ -46,6 +46,7 @@ def test_each_hardening_check_is_run_on_the_box_with_its_probe(check: str, probe
         "update-prod.sh",
         "backup-prod.sh",
         "restore-prod-backup.sh",
+        "recover-prod.sh",
     ],
 )
 def test_the_deploy_scripts_parse_as_posix_sh(name: str) -> None:

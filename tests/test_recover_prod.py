@@ -10,8 +10,9 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
-from tests import AWS_TEST_DIR, BACKUP_ACCOUNT, run_with_stub_bin, stub_backup_docker, write_executable
+from tests import AWS_TEST_DIR, BACKUP_ACCOUNT, PROD_COMPOSE, run_with_stub_bin, stub_backup_docker, write_executable
 
 SCRIPT = AWS_TEST_DIR / "recover-prod.sh"
 DOMAIN = "vtt-transcribe.co.uk"
@@ -210,3 +211,22 @@ def test_a_current_backup_is_the_database_only_and_says_so(box: Box) -> None:
     assert sorted(fetched[1:]) == ["db.dump", "tables.txt"]
     assert "files.tar.gz" not in result.stdout
     assert "media bucket" in result.stdout  # the reminder of what a recovery does not cover
+
+
+def test_the_confirmation_domain_is_the_one_production_serves() -> None:
+    compose = yaml.safe_load(PROD_COMPOSE.read_text())
+    public_url = compose["services"]["server"]["environment"]["VTT_PUBLIC_URL"]
+
+    assert public_url == f"https://{DOMAIN}"
+    assert f"PROD_DOMAIN={DOMAIN}\n" in SCRIPT.read_text()
+
+
+def test_the_runbook_documents_the_recovery_and_what_a_backup_does_not_cover() -> None:
+    docs = (AWS_TEST_DIR.parent.parent / "docs" / "AWS_EDGE.md").read_text()
+    section = docs[docs.index("### Recovering production") :].split("\n## ", 1)[0]
+
+    assert "./recover-prod.sh" in section
+    assert "--yes" in section
+    assert "does not cover" in section
+    assert "media bucket" in section
+    assert "pg_restore --clean --if-exists --no-owner -U vtt -d vtt" not in docs  # the manual steps are replaced
