@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
+from vtt_server.personal_tokens import TOKEN_PREFIX, user_for_token
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -140,19 +141,28 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
     return user
 
 
-async def user_from_token(token: str | None, db: AsyncSession) -> User:
-    """Resolve a JWT to its user, or raise 401."""
-    credentials_exception = HTTPException(
+def _invalid_credentials() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+async def user_from_token(token: str | None, db: AsyncSession) -> User:
+    """Resolve a JWT to its user, or raise 401."""
+    credentials_exception = _invalid_credentials()
 
     if not token:
         raise credentials_exception
 
     if SECRET_KEY is None:
         raise credentials_exception
+
+    if token.startswith(TOKEN_PREFIX):  # a personal API token, not a JWT
+        if (user := await user_for_token(db, token)) is None:
+            raise credentials_exception
+        return user
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -222,7 +232,12 @@ async def get_current_active_user_header_or_query(
     access_token: str | None = Query(None, description="Bearer token for <audio src> and WebSocket URLs"),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Like get_current_active_user, but the token may also arrive as ``?access_token=`` (media elements, WebSockets)."""
+    """Like get_current_active_user, but a session token may also arrive as ``?access_token=`` (media elements, WebSockets).
+
+    Personal API tokens are long-lived and URLs are logged, so they are accepted in the Authorization header only.
+    """
+    if not token and access_token and access_token.startswith(TOKEN_PREFIX):
+        raise _invalid_credentials()
     return _require_usable(await user_from_token(token or access_token, db))
 
 

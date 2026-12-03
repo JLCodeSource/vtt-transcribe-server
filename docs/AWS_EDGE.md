@@ -18,7 +18,7 @@ Everything is in `deploy/aws-test/`:
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
-| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
+| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` and `PROD_GOOGLE_*` / `PROD_GITHUB_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
 | `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, run `update-prod.sh`, then `prune-images.sh`. One run at a time: it holds a lock (`.update.lock`), so the timer, `deploy.sh` and a hand-run update wait for each other (up to 10 minutes, then fail). |
 | `prune-images.sh` | Run last by `update.sh`, inside its lock: removes every Docker image nothing uses, keeping the pins and the previous production release (see "Image clean-up"). |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
@@ -362,6 +362,7 @@ redirects there. Edge and its data are untouched.
   `PROD_POSTGRES_PASSWORD` in the box's `.env`, different from edge's, and adds empty placeholders `PROD_SMTP_HOST`,
   `PROD_SMTP_USER`, `PROD_SMTP_PASSWORD`, `PROD_SMTP_FROM` (port 587 and STARTTLS preset). The container gets only these `PROD_*`
   values (no `env_file`), never edge's secrets or Mailpit.
+  The optional `PROD_GOOGLE_*` and `PROD_GITHUB_*` sign-in settings are added empty the same way (see "Sign-in with Google and GitHub").
 - **Network:** Caddy has a second fixed address (`172.31.41.10` on the `prod` network, subnet `172.31.41.0/24`); the
   production server is the only other member, under the alias `prod-server`, and its `FORWARDED_ALLOW_IPS` is exactly that
   address. Edge's server is not on this network, so it cannot reach production's. The server has fixed addresses
@@ -370,6 +371,67 @@ redirects there. Edge and its data are untouched.
   `PROD_SMTP_HOST` or `PROD_SMTP_FROM` is empty, so Caddy answers 502 for the apex and nothing runs on made-up mail settings.
   It also prints `SKIP production: storage not migrated yet` until `migrate-prod-storage.sh` has written `PROD_MEDIA_BUCKET`
   (the running stack is left alone).
+
+### Sign-in with Google and GitHub
+
+Optional. Production can offer "Sign in with Google" and "Sign in with GitHub" beside email and password. Each provider is
+off until **both** its client ID and secret are set; the sign-in page (`GET /oauth/providers`) lists only the providers that
+are on, so with none set it shows email and password only. Production starts either way: `update-prod.sh` does not require
+these settings. A person who signs in with a provider for the first time gets an account **waiting for approval**, like any
+registration; only an email the provider has verified is accepted. **Edge stays password-only:** it reads no `GOOGLE_*` or
+`GITHUB_*` variable (the `PROD_*` ones in the shared `.env` are read by production alone) and the apps below are registered for
+production's address alone.
+
+**The URLs to register** (the server builds them from the public address Caddy forwards, plus the route
+`/oauth/callback/<provider>`):
+
+| Provider | Field | Value |
+| --- | --- | --- |
+| Google | Authorised redirect URI | `https://vtt-transcribe.co.uk/oauth/callback/google` |
+| GitHub | Authorization callback URL | `https://vtt-transcribe.co.uk/oauth/callback/github` |
+
+They must match character for character: `https`, no `www`, no trailing slash.
+
+**1. Create the Google app** (Google Cloud console, <https://console.cloud.google.com/>):
+
+1. Pick or create a project for vtt-transcribe.
+2. Open "APIs & Services" > "OAuth consent screen" (or "Google Auth Platform"). Choose user type "External", name the app
+   `vtt-transcribe`, set a support email and a developer contact email, and add `vtt-transcribe.co.uk` as an authorised
+   domain. The scopes are the defaults (`openid`, `email`, `profile`): the server asks for nothing else.
+3. Publish the app ("Publish app" / publishing status "In production"). While it is "Testing", only the test users you list
+   can sign in.
+4. Open "APIs & Services" > "Credentials" > "Create credentials" > "OAuth client ID". Application type "Web application",
+   name `vtt-transcribe production`. Leave "Authorised JavaScript origins" empty. Under "Authorised redirect URIs" add
+   `https://vtt-transcribe.co.uk/oauth/callback/google`, then "Create".
+5. Copy the client ID and the client secret from the dialog (the ID also stays in the console; copy the secret now).
+
+**2. Create the GitHub app** (an OAuth App, <https://github.com/settings/developers>; use an organisation's settings instead if
+the organisation should own it):
+
+1. "OAuth Apps" > "New OAuth App".
+2. Application name `vtt-transcribe`, Homepage URL `https://vtt-transcribe.co.uk`, Authorization callback URL
+   `https://vtt-transcribe.co.uk/oauth/callback/github` (GitHub accepts one URL per app). Leave "Enable Device Flow" off.
+3. "Register application". Copy the Client ID, then "Generate a new client secret" and copy it at once (GitHub shows it once).
+
+**3. Put the values on the box** (you run this; nothing goes in the repo, in chat or in shell history). It prompts for each
+value on the box (`read -rsp` does not echo the secrets), appends the lines to `~/vtt-edge/.env`, and applies them. Run it
+once per provider you want; leave a provider out to keep it off:
+
+```bash
+ssh -t ubuntu@<ip> 'cd ~/vtt-edge && read -rp "Google client ID: " id && read -rsp "Google client secret: " secret && echo \
+  && printf "PROD_GOOGLE_CLIENT_ID=%s\nPROD_GOOGLE_CLIENT_SECRET=%s\n" "$id" "$secret" >> .env && unset id secret && ./update.sh'
+ssh -t ubuntu@<ip> 'cd ~/vtt-edge && read -rp "GitHub client ID: " id && read -rsp "GitHub client secret: " secret && echo \
+  && printf "PROD_GITHUB_CLIENT_ID=%s\nPROD_GITHUB_CLIENT_SECRET=%s\n" "$id" "$secret" >> .env && unset id secret && ./update.sh'
+```
+
+`make-env.sh` left empty `PROD_GOOGLE_*` and `PROD_GITHUB_*` lines; the appended line wins, as docker compose and the audit
+both use the last value, and later runs of `make-env.sh` never overwrite it. `./update.sh` recreates the server with the new
+settings. To turn a provider off again, append an empty `PROD_GOOGLE_CLIENT_ID=` (or the GitHub one) and run `./update.sh`.
+
+**4. Check:** `curl -s https://vtt-transcribe.co.uk/oauth/providers` lists the providers that are on, then try each sign-in
+in a private window: a new person arrives in the admin list as pending. `deploy/aws-test/audit.sh <ip>` runs `prod-oauth`,
+which fails if a client ID is set without its secret (the server would leave that provider off without a word). It reads the
+values but prints only whether each is set, and the two secrets are part of the check that none is baked into an image.
 
 ## Storage: no user data on the OS drive
 
@@ -707,6 +769,7 @@ The edge smoke test (`vtt-p5x`) does not exist yet. When it does, it must call `
 | `prod-images` (box) | The images production would run: the server is `<version>-local` (or a digest), never `edge`, `latest` or the lean image; the database is the pinned `postgres:16.9-alpine`. |
 | `maintenance` (box) | Informational: says whether maintenance is `on` or `off`, and passes either way. Fails only if `VTT_MAINTENANCE` in `.env` differs from what the running Caddy was created with (run `./update.sh`), or is neither `on` nor `off`. |
 | `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
+| `prod-oauth` (box) | Optional sign-in ("Sign-in with Google and GitHub" under Production): passes with no provider set, and fails when `PROD_GOOGLE_CLIENT_ID` or `PROD_GITHUB_CLIENT_ID` is set without its secret. Prints only set or unset, never a value. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `backup-timer` (box) | `vtt-edge-backup.timer` is active. (That a backup actually succeeded is `backup-state/last-success`, below.) |
 | `user-data-off-root` (box) | No user data on the OS drive: `/srv/vtt-pgdata/pgdata` is on the mounted data volume (not `/`), the production database container binds exactly that folder (not a Docker volume), production's media store is `s3`, the old `vtt-prod_pgdata`, `_data` and `_uploads` volumes are gone, and `vtt-prod_jobs` holds no file older than a day. Fails until the migration and its `--cleanup` are done. |

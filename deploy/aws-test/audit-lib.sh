@@ -216,6 +216,23 @@ check_prod_smtp() {
   verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }
 
+# check_prod_oauth: stdin has one line per provider, "<provider> <id: set|unset> <secret: set|unset>" (the box passes only whether
+# each value is set, never the value). Sign-in is optional, so no provider at all passes; a provider with an ID but no secret
+# fails, because the server then leaves it off silently and the sign-in page just never offers it.
+check_prod_oauth() {
+  problems=""
+  summary=""
+  while read -r name id_state secret_state; do
+    if [ "$id_state" = set ] && [ "$secret_state" != set ]; then
+      problems="$problems $name has a client ID but no client secret (PROD_$(printf '%s' "$name" | tr 'a-z' 'A-Z')_CLIENT_SECRET);"
+    fi
+    if [ "$id_state" = set ] && [ "$secret_state" = set ]; then state=on; else state=off; fi
+    summary="$summary $name $state,"
+  done
+  summary="${summary%,})"
+  verdict prod-oauth "$problems" "sign-in is half configured:" "every provider with a client ID has its secret (${summary# }"
+}
+
 # check_maintenance "<VTT_MAINTENANCE in .env>": stdin is VTT_MAINTENANCE inside the running Caddy. Informational when the
 # two agree (either state passes); fails when .env was changed but Caddy not yet recreated, or the value is not on/off.
 check_maintenance() {

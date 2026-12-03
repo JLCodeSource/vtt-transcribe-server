@@ -3,9 +3,9 @@
 #
 # - The image tag comes from VTT_SERVER_TAG, set in ONE versioned place (prod-release.env) and applied by
 #   update-prod.sh: upgrade = change that tag, rollback = revert the change.
-# - Secrets, the database password and the real SMTP settings are PROD_* variables in the box's .env (make-env.sh
-#   generates the secrets there and leaves the SMTP ones for the operator). There is no env_file: edge's secrets and its
-#   Mailpit settings must never reach this container.
+# - Secrets, the database password, the real SMTP settings and the optional Google/GitHub sign-in settings are PROD_*
+#   variables in the box's .env (make-env.sh generates the secrets there and leaves the SMTP and sign-in ones for the
+#   operator). There is no env_file: edge's secrets and its Mailpit settings must never reach this container.
 # - Nothing publishes a host port. Caddy (in the edge project) reaches the server over the "prod" network it shares
 #   with it, and the server trusts X-Forwarded-For from Caddy's fixed address there and nobody else.
 # - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
@@ -58,6 +58,14 @@ services:
       SMTP_STARTTLS: ${PROD_SMTP_STARTTLS:-true}
       SMTP_FROM: ${PROD_SMTP_FROM:?set PROD_SMTP_FROM in .env (the sender address)}
       FRONTEND_URL: https://vtt-transcribe.co.uk
+      # Optional sign-in with Google and GitHub (docs/AWS_EDGE.md, "Sign-in with Google and GitHub"). Empty (the default)
+      # leaves the provider off: the sign-in page lists only providers with both an ID and a secret, and production
+      # starts either way. Callbacks are https://vtt-transcribe.co.uk/oauth/callback/<provider>, built from the
+      # forwarded scheme and host Caddy sends; SESSION_SECRET above signs the state cookie of the flow.
+      GOOGLE_CLIENT_ID: ${PROD_GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${PROD_GOOGLE_CLIENT_SECRET:-}
+      GITHUB_CLIENT_ID: ${PROD_GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${PROD_GITHUB_CLIENT_SECRET:-}
       VTT_PUBLIC_URL: https://vtt-transcribe.co.uk
       VTT_LOCAL_MODEL: base # what the memory budget measured (docs/AWS_EDGE.md); larger models are not budgeted
       # Uploads in the private media bucket, read and written with the box's instance role (no keys in config).
