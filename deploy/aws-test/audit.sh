@@ -42,9 +42,17 @@ fi
 cat "$out"
 
 echo "== on the box"
+# Into a file, not a pipe: dash has no pipefail, and a pipe would hide ssh's exit status behind tee's.
+boxout=$(mktemp)
+trap 'rm -f "$out" "$boxout"' EXIT
 { cat "$HERE/audit-lib.sh" "$HERE/audit-box.sh"; } |
   ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
-    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" | tee -a "$out"
+    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" >"$boxout"
+ssh_status=$?
+tee -a "$out" <"$boxout"
+if [ "$ssh_status" -ne 0 ]; then
+  echo "FAIL box: could not run the box checks (ssh exit $ssh_status)" | tee -a "$out"
+fi
 
 echo "== summary"
 fails=$(grep -c '^FAIL' "$out")
