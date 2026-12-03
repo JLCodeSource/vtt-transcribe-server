@@ -6,10 +6,16 @@ are the API's own: a refused request comes back to the client as the API's refus
 or OpenAI key as an argument.
 """
 
+import asyncio
 import base64
+import ipaddress
 import os
 import re
-from typing import Any, Literal
+import socket
+import tempfile
+from pathlib import PurePosixPath
+from typing import Any, BinaryIO, Literal, NoReturn
+from urllib.parse import unquote, urljoin
 
 import httpx
 from fastmcp import FastMCP
@@ -30,12 +36,14 @@ def api_client(token: str) -> httpx.AsyncClient:
     )
 
 
-def resolve_host(host: str) -> list[str]:  # noqa: ARG001  stub: the next feat commit resolves it for real
-    return []
+def resolve_host(host: str) -> list[str]:
+    """Every address ``host`` resolves to."""
+    return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)})
 
 
-def fetch_client() -> httpx.AsyncClient:  # stub: the next feat commit builds the real client
-    return httpx.AsyncClient()
+def fetch_client() -> httpx.AsyncClient:
+    """The client that downloads recordings from urls. It never follows redirects by itself: each hop is checked first."""
+    return httpx.AsyncClient(timeout=60.0, follow_redirects=False)
 
 
 def _token() -> str:
@@ -136,19 +144,98 @@ async def diarize_job(job_id: str, num_speakers: int | None = None) -> dict[str,
     return await _json("POST", _job_path(job_id, "/rediarize"), json={"num_speakers": num_speakers})
 
 
-def _recording(url: str | None, content_base64: str | None, filename: str | None) -> tuple[str, bytes]:
-    """The (filename, bytes) to upload, from exactly one of ``url`` or ``content_base64``."""
+MAX_REDIRECTS = 3
+SPOOL_IN_MEMORY_BYTES = 16 * 1024 * 1024
+
+
+def _refuse(why: str) -> NoReturn:
+    msg = f"Refusing to fetch that url: {why}."
+    raise ToolError(msg)
+
+
+async def _checked_target(url: str) -> tuple[httpx.URL, str]:
+    """The parsed url and one address to connect to, or a refusal: only http(s) to public addresses, no credentials."""
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        _refuse("it is not a valid url")
+    if parsed.scheme not in {"http", "https"} or not parsed.host:
+        _refuse("only http and https urls with a host are allowed")
+    if parsed.userinfo:
+        _refuse("it carries a user name or password")
+    try:
+        ipaddress.ip_address(parsed.host)
+        addresses = [parsed.host]
+    except ValueError:
+        try:
+            addresses = await asyncio.to_thread(resolve_host, parsed.host)
+        except OSError:
+            _refuse("the host name does not resolve")
+    if not addresses:
+        _refuse("the host name does not resolve")
+    for address in addresses:
+        ip = ipaddress.ip_address(address.split("%")[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if not ip.is_global:
+            _refuse("it points to a private, loopback or otherwise non-public address")
+    return parsed, addresses[0]
+
+
+async def _download(url: str, limit: int) -> tuple[str, BinaryIO]:
+    """Fetch ``url`` into a temporary file (at most ``limit`` bytes); returns the name its path ends in and the file."""
+    spool = tempfile.SpooledTemporaryFile(max_size=SPOOL_IN_MEMORY_BYTES)  # noqa: SIM115 (closed by the caller)
+    try:
+        async with fetch_client() as client:
+            for _ in range(MAX_REDIRECTS + 1):
+                target, address = await _checked_target(url)
+                is_name = target.host != address
+                request = client.build_request(
+                    "GET",
+                    target.copy_with(host=address),  # connect to the address that was checked, not to a second lookup
+                    headers={"Host": target.netloc.decode()},
+                    extensions={"sni_hostname": target.host} if is_name else {},
+                )
+                response = await client.send(request, stream=True)
+                try:
+                    if response.is_redirect and (location := response.headers.get("location")):
+                        url = urljoin(url, location)
+                        continue
+                    if response.is_error:
+                        msg = f"Fetching the url failed ({response.status_code})."
+                        raise ToolError(msg)
+                    size = 0
+                    async for chunk in response.aiter_bytes():
+                        size += len(chunk)
+                        if size > limit:
+                            msg = f"The file at the url is larger than the {limit} byte upload limit."
+                            raise ToolError(msg)
+                        spool.write(chunk)
+                finally:
+                    await response.aclose()
+                spool.seek(0)
+                return PurePosixPath(unquote(target.path)).name or "download", spool
+        msg = "Fetching the url failed: too many redirects."
+        raise ToolError(msg)
+    except BaseException:
+        spool.close()
+        raise
+
+
+async def _recording(url: str | None, content_base64: str | None, filename: str | None) -> tuple[str, bytes | BinaryIO]:
+    """The (filename, content) to upload, from exactly one of ``url`` or ``content_base64``."""
     if bool(url) == (content_base64 is not None):
         msg = "Give either url or content_base64 (with filename), not both and not neither."
         raise ToolError(msg)
-    if content_base64 is None:
-        msg = "Fetching from a url is not available yet."
-        raise ToolError(msg)
+    if url:
+        limit = int((await _json("GET", "/api/engines"))["max_upload_bytes"])
+        name, spool = await _download(url, limit)
+        return filename or name, spool
     if not filename:
         msg = "Give a filename (with its extension, for example talk.mp3) along with content_base64."
         raise ToolError(msg)
     try:
-        return filename, base64.b64decode(content_base64, validate=True)
+        return filename, base64.b64decode(content_base64 or "", validate=True)
     except ValueError as exc:
         msg = "content_base64 is not valid base64."
         raise ToolError(msg) from exc
@@ -169,10 +256,14 @@ async def submit_recording(
     Jobs run one at a time; follow one with job_status. Uses the OpenAI key saved in the user's vtt profile (or the
     server's local engine). ``diarize`` labels speakers, ``translate_to`` names a language to translate into.
     """
-    name, content = _recording(url, content_base64, filename)
+    name, content = await _recording(url, content_base64, filename)
     form = {"diarize": str(diarize).lower(), "engine": engine}
     if num_speakers is not None:
         form["num_speakers"] = str(num_speakers)
     if translate_to:
         form["translate_to"] = translate_to
-    return await _json("POST", "/api/transcribe", data=form, files={"file": (name, content)})
+    try:
+        return await _json("POST", "/api/transcribe", data=form, files={"file": (name, content)})
+    finally:
+        if not isinstance(content, bytes):
+            content.close()
