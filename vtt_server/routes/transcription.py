@@ -412,6 +412,24 @@ def _check_local_length(info: duration.MediaInfo | None) -> None:
         )
 
 
+async def _upload_room(user: User) -> tuple[int | None, Callable[[], HTTPException] | None]:
+    """How many more bytes the user may upload, and the refusal to give when it runs out.
+
+    The tighter of what is left under the storage cap and under the upload buffer applies; ``(None, None)`` when the
+    user has neither limit (nothing is measured then).
+    """
+    cap, buffer = storage_cap(user), buffer_cap(user)
+    if cap is None and buffer is None:
+        return None, None
+    used = await usage.of_user(user.id)
+    rooms: list[tuple[int, Callable[[], HTTPException]]] = []
+    if cap is not None:
+        rooms.append((max(0, cap - used.audio), lambda: _over_quota(used.audio, cap)))
+    if buffer is not None:
+        rooms.append((max(0, buffer - used.buffered), lambda: _over_buffer(used.buffered, buffer)))
+    return min(rooms, key=lambda room: room[0])
+
+
 async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
@@ -419,14 +437,7 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     """
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
-    cap, buffer = storage_cap(user), buffer_cap(user)
-    used = await usage.of_user(job.get("user_id")) if cap is not None or buffer is not None else usage.Usage()
-    rooms = []  # what is left under each limit, with the refusal to give when it runs out; the tighter one applies
-    if cap is not None:
-        rooms.append((max(0, cap - used.audio), lambda: _over_quota(used.audio, cap)))
-    if buffer is not None:
-        rooms.append((max(0, buffer - used.buffered), lambda: _over_buffer(used.buffered, buffer)))
-    left, refusal = min(rooms, key=lambda room: room[0]) if rooms else (None, None)
+    left, refusal = await _upload_room(user)
     try:
         size = await _copy_upload(file, path, left)
         if size == 0:
