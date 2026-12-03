@@ -2,7 +2,8 @@
 
 python -m vtt_server.manage promote EMAIL     # grant administrator rights
 python -m vtt_server.manage demote EMAIL
-python -m vtt_server.manage list
+python -m vtt_server.manage list              # id, email, flags (admin, inactive, pending)
+python -m vtt_server.manage approve EMAIL     # approve a waiting sign-up (no email is sent)
 """
 
 import argparse
@@ -37,6 +38,8 @@ async def _run(args: argparse.Namespace) -> int:
         if user is None:
             print(f"No such user: {args.email}", file=sys.stderr)
             return 1
+        if args.command == "approve":
+            return 1  # stub: the next commit approves
         user.is_superuser = args.command == "promote"
         if user.is_superuser:
             user.approval = APPROVAL_APPROVED  # administrators are always approved
@@ -48,7 +51,7 @@ async def _run(args: argparse.Namespace) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m vtt_server.manage")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("promote", "demote"):
+    for name in ("promote", "demote", "approve"):
         sub.add_parser(name).add_argument("email")
     sub.add_parser("list")
     return asyncio.run(_run(parser.parse_args(argv)))

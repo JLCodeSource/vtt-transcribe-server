@@ -86,3 +86,28 @@ def test_list_marks_pending_accounts(maker: async_sessionmaker[AsyncSession], ca
         "2\talice@example.com\t",
         "3\tcarol@example.com\tpending",
     ]
+
+
+def add_account(maker: async_sessionmaker[AsyncSession], email: str, approval: str) -> None:
+    async def add() -> None:
+        async with maker() as db:
+            db.add(User(email=email, hashed_password="x", approval=approval))
+            await db.commit()
+
+    asyncio.run(add())
+
+
+def test_approve_approves_a_pending_account(
+    maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]
+) -> None:
+    add_account(maker, "carol@example.com", "pending")
+    assert manage.main(["approve", " Carol@Example.COM "]) == 0
+    assert account_field(maker, "carol@example.com", User.approval) == "approved"
+    assert account_field(maker, "carol@example.com", User.is_superuser) is False
+    assert capsys.readouterr().out == "carol@example.com: approved\n"
+
+
+@pytest.mark.usefixtures("maker")
+def test_approve_refuses_an_account_that_is_not_waiting(capsys: pytest.CaptureFixture[str]) -> None:
+    assert manage.main(["approve", "alice@example.com"]) == 1
+    assert capsys.readouterr().err == "No pending request for alice@example.com\n"
