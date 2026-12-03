@@ -101,7 +101,7 @@ def test_every_container_runs_as_the_calling_user_and_the_aws_cli_image_is_pinne
     assert aws
     for call in aws:
         assert re.search(r"amazon/aws-cli:\d+\.\d+\.\d+ ", call)
-        assert "--network host" in call  # IMDSv2 allows one hop: the container shares the host's network to reach it
+        assert "--network host" in call  # the host's network: the role is read as the host, untouched by imds-guard.sh
     assert all(re.search(r"alpine:\d+\.\d+\.\d+ ", c) for c in runs if " tar " in c)
 
 

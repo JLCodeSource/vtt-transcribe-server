@@ -149,7 +149,7 @@ resource "aws_instance" "vtt" {
 
   metadata_options {
     http_tokens                 = "required" # IMDSv2 only
-    http_put_response_hop_limit = 2          # the production server is a bridged container; imds-guard.sh lets only it through
+    http_put_response_hop_limit = 2          # the AMI's default already; bridged containers reach the role: imds-guard.sh lets only production's server through
   }
 
   # First boot: install Docker, drop the versioned hardening files next to harden-host.sh (the same script and files

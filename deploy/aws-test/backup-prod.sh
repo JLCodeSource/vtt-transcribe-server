@@ -10,7 +10,7 @@
 # and is deleted with its job; copying it here would keep a deleted user's audio for the backups' 30 days. Backups taken
 # before the move also hold files.tar.gz (the old volumes); restore-prod-backup.sh fetches whatever SHA256SUMS lists.
 # The box writes with its instance role (tofu/backups.tf: put/list/get, no delete). The AWS CLI is a pinned image run on
-# the host network, because IMDSv2 allows one hop and the container would otherwise not reach the role's credentials.
+# the host network: the host's own traffic to the metadata service, never subject to imds-guard.sh's container rules.
 #
 # Outcomes:
 #   production not running (or never applied): "SKIP", exit 0, nothing written;
