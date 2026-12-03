@@ -84,3 +84,10 @@ def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
     assert found, body
     done = client.post("/auth/verify-email", json={"token": found.group(1)})
     assert done.status_code == 200, done.text
+
+
+def bearer(client: TestClient, email: str) -> dict[str, str]:
+    """Sign in as ``email`` (one of the seeded users) and return the Authorization header."""
+    r = client.post("/auth/token", data={"username": email, "password": PASSWORD})
+    assert r.status_code == 200, r.text
+    return {"Authorization": f"Bearer {r.json()['access_token']}"}

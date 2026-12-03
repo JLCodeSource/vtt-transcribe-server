@@ -6,19 +6,13 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD, confirm_email
+from tests.test_api.conftest import PASSWORD, bearer, confirm_email
 from vtt_server.app import app
 
 
 @pytest.fixture
 def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa: ARG001
     return TestClient(app)
-
-
-def bearer(client: TestClient, email: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": email, "password": PASSWORD})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
 
 
 def request_account(client: TestClient, email: str) -> int:
