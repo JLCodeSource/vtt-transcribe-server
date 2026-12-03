@@ -8,6 +8,7 @@
 #   AUDIT_ALLOWED_PORTS  ports allowed to be open / listening beyond loopback (default "22 80 443")
 #   AUDIT_UFW_PORTS      ports ufw may have rules for (default "22 80 443")
 #   AUDIT_EDGE_URL       the page the banner check reads (default https://edge.vtt-transcribe.co.uk/)
+#   AUDIT_REDIRECT_HOSTS hosts whose plain http must redirect to https (default: the edge host, the apex and www)
 #   AUDIT_PINNED_IMAGES  third-party images allowed to run; AUDIT_SCAN_PORTS  extra ports to probe
 set -u
 HOST="${1:?usage: audit.sh <ip-or-host> [ssh-key]}"
@@ -29,7 +30,12 @@ EXTRA="${AUDIT_SCAN_PORTS:-1025 2375 2376 3000 3306 5000 5432 6379 8000 8025 808
 # The edge page, through Caddy (8000 is closed), must say it is test data, and plain http must only redirect to https.
 EDGE_URL="${AUDIT_EDGE_URL:-https://edge.vtt-transcribe.co.uk/}"
 curl -sL -m10 "$EDGE_URL" | check_banner >>"$out"
-curl -sI -m10 "http://${EDGE_URL#https://}" | check_http_redirect >>"$out"
+# Production's apex and www (Caddy sends both to https, www on to the apex) are probed the same way as edge.
+EDGE_HOST="${EDGE_URL#https://}"
+EDGE_HOST="${EDGE_HOST%%/*}"
+for redirect_host in ${AUDIT_REDIRECT_HOSTS:-$EDGE_HOST vtt-transcribe.co.uk www.vtt-transcribe.co.uk}; do
+  curl -sI -m10 "http://$redirect_host/" </dev/null | check_http_redirect "$redirect_host" >>"$out"
+done
 
 # Secrets are never in the repo: .env is ignored and no tracked file assigns a long secret. Excluded: tests, docs,
 # .env.example (placeholders) and CI workflows (throwaway values for the test container, not the box's).
