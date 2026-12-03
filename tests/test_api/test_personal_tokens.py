@@ -159,3 +159,36 @@ def test_deleting_an_account_deletes_its_tokens(client: TestClient, three_users:
 
     assert stored_tokens(three_users) == []
     assert client.get("/api/engines", headers=bearer(made)).status_code == 401
+
+
+def add_alices_job() -> None:
+    from vtt_transcribe import speakers
+
+    from vtt_server import versions
+    from vtt_server.routes.transcription import jobs
+
+    jobs["alices"] = {"job_id": "alices", "user_id": 2, "status": "completed", "filename": "a.mp3"}
+    versions.set_original(jobs["alices"], speakers.parse_transcript("[00:00:00 - 00:00:05] Hello"))
+
+
+def test_a_token_in_the_query_string_is_refused_but_the_header_works(client: TestClient) -> None:
+    add_alices_job()
+    made = make_token(client)
+    in_url = client.get("/api/jobs/alices/versions", params={"access_token": made["token"]})
+    assert in_url.status_code == 401
+    assert client.get("/api/jobs/alices/versions", headers=bearer(made)).status_code == 200
+    jwt = sign_in(client)["Authorization"].split(" ", 1)[1]
+    assert client.get("/api/jobs/alices/versions", params={"access_token": jwt}).status_code == 200  # session tokens still may
+
+
+def test_a_token_in_the_query_string_cannot_open_the_websocket(client: TestClient) -> None:
+    from starlette.testclient import WebSocketDenialResponse
+
+    add_alices_job()
+    made = make_token(client)
+    with (
+        pytest.raises(WebSocketDenialResponse) as refused,
+        client.websocket_connect(f"/ws/jobs/alices?access_token={made['token']}"),
+    ):
+        pass
+    assert refused.value.status_code == 401
