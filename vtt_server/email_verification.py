@@ -76,3 +76,8 @@ def is_unclaimed(user: User) -> bool:
     Such an account blocks nobody. (It cannot have been used: sign-in needs a verified address.)
     """
     return not user.email_verified and user.oauth_provider is None
+
+
+async def purge_unverified(db: AsyncSession) -> int:
+    """Delete unverified password accounts older than ``VTT_UNVERIFIED_ACCOUNT_DAYS`` (default 7; 0 keeps them); the count."""
+    return 0

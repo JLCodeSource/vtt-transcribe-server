@@ -172,3 +172,55 @@ def test_resending_is_rate_limited_per_address(
     assert [resend(client).status_code for _ in range(3)] == [202, 202, 429]
     assert len(confirmations(smtp)) == 3  # the sign-up's, and two resends
     resend_limiter.reset("carol@example.com")
+
+
+def _add_unverified(three_users: async_sessionmaker[AsyncSession], email: str, age: timedelta, **fields: Any) -> None:
+    async def add() -> None:
+        async with three_users() as db:
+            db.add(User(email=email, hashed_password="x", email_verified=False, created_at=datetime.now(UTC) - age, **fields))
+            await db.commit()
+
+    asyncio.run(add())
+
+
+def _emails(three_users: async_sessionmaker[AsyncSession]) -> set[str]:
+    async def read() -> set[str]:
+        async with three_users() as db:
+            return set((await db.execute(select(User.email))).scalars())
+
+    return asyncio.run(read())
+
+
+def test_old_unverified_accounts_expire_and_nothing_else_does(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]  # noqa: ARG001
+) -> None:
+    from vtt_server import email_verification
+
+    _add_unverified(three_users, "old@example.com", timedelta(days=8))
+    _add_unverified(three_users, "fresh@example.com", timedelta(days=1))
+    _add_unverified(three_users, "oldoauth@example.com", timedelta(days=30), oauth_provider="google")
+
+    async def purge() -> int:
+        async with three_users() as db:
+            return await email_verification.purge_unverified(db)
+
+    assert asyncio.run(purge()) == 1
+    left = _emails(three_users)
+    assert "old@example.com" not in left
+    assert {"fresh@example.com", "oldoauth@example.com", "alice@example.com", "admin@example.com"} <= left  # verified ones stay
+
+
+def test_the_expiry_can_be_switched_off(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch  # noqa: ARG001
+) -> None:
+    from vtt_server import email_verification
+
+    monkeypatch.setenv("VTT_UNVERIFIED_ACCOUNT_DAYS", "0")
+    _add_unverified(three_users, "old@example.com", timedelta(days=80))
+
+    async def purge() -> int:
+        async with three_users() as db:
+            return await email_verification.purge_unverified(db)
+
+    assert asyncio.run(purge()) == 0
+    assert "old@example.com" in _emails(three_users)
