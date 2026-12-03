@@ -742,11 +742,11 @@ def probe_says(monkeypatch: pytest.MonkeyPatch, seconds: float | None) -> list[P
     """Make every probe report ``seconds``; returns the list of probed paths."""
     probed: list[Path] = []
 
-    def fake(path: Path) -> float | None:
+    def fake(path: Path) -> duration.MediaInfo:
         probed.append(path)
-        return seconds
+        return duration.MediaInfo(seconds=seconds, has_audio=True, is_media=True)
 
-    monkeypatch.setattr(duration, "probe_seconds", fake)
+    monkeypatch.setattr(duration, "probe", fake)
     return probed
 
 
@@ -789,20 +789,20 @@ def test_the_limit_is_configurable(client: TestClient, db: Any, monkeypatch: pyt
     assert post_job(client, alice, engine="local").status_code == 413
 
 
-def test_zero_turns_the_limit_off_and_skips_the_probe(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_zero_turns_the_limit_off_but_the_upload_is_still_probed_once(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "0")
     probed = probe_says(monkeypatch, 99999)
 
     assert post_job(client, login(client, "alice"), engine="local").status_code == 200
-    assert probed == []
+    assert len(probed) == 1  # the media check still needs the probe, so it is made once
 
 
-def test_the_openai_engine_is_not_limited_or_probed(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_openai_engine_is_probed_once_but_not_length_limited(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
     probed = probe_says(monkeypatch, 99999)
 
     assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
-    assert probed == []
+    assert len(probed) == 1
 
 
 def test_diarization_only_jobs_run_on_the_box_so_they_are_limited_too(
@@ -826,12 +826,81 @@ def test_an_unknown_length_is_let_through_and_a_hung_probe_is_refused(
     probe_says(monkeypatch, None)  # not told by ffmpeg: the job itself reports an unreadable file
     assert post_job(client, alice, engine="local").status_code == 200
 
-    def hung(_path: Path) -> float:
+    def hung(_path: Path) -> duration.MediaInfo:
         raise duration.ProbeTimeoutError
 
-    monkeypatch.setattr(duration, "probe_seconds", hung)
+    monkeypatch.setattr(duration, "probe", hung)
     refused = post_job(client, alice, engine="local")
 
     assert refused.status_code == 422
     assert "length" in refused.json()["detail"].lower()
     assert len(list(tmp_path.iterdir())) == 1  # only the accepted job's folder
+
+
+# ---- uploads must be audio or video: one ffmpeg probe per upload (bead vtt-security-upload-media-sniff) ----
+
+MP3_OUTPUT = "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
+SILENT_VIDEO_OUTPUT = "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Video: h264, 64x64"
+NOT_MEDIA_OUTPUT = "a.mp3: Invalid data found when processing input"
+
+
+def fake_probe_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str) -> Path:
+    """A fake ``ffmpeg`` on PATH that prints ``output`` and appends a line to the returned file on every call."""
+    bin_dir = tmp_path / "fake"
+    bin_dir.mkdir()
+    calls = bin_dir / "calls"
+    script = bin_dir / "ffmpeg"
+    script.write_text(f"#!/bin/sh\necho call >> {calls}\ncat >&2 <<'EOF'\n{output}\nEOF\nexit 1\n")
+    script.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    return calls
+
+
+def upload_dirs(data_dir: Path) -> list[Path]:
+    return [p for p in data_dir.iterdir() if p.name != "fake"]
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_non_media_file_with_a_media_extension_is_refused_and_leaves_nothing(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
+    fake_probe_binary(tmp_path, monkeypatch, NOT_MEDIA_OUTPUT)
+
+    refused = post_job(client, login(client, "alice"), url=url, engine="openai", api_key="sk-test")
+
+    assert refused.status_code == 422
+    assert "audio or video" in refused.json()["detail"]
+    assert tx.jobs == {}
+    assert upload_dirs(tmp_path) == []
+
+
+def test_media_with_no_audio_stream_is_refused(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_probe_binary(tmp_path, monkeypatch, SILENT_VIDEO_OUTPUT)
+
+    refused = post_job(client, login(client, "alice"), engine="openai", api_key="sk-test")
+
+    assert refused.status_code == 422
+    assert "no audio" in refused.json()["detail"].lower()
+    assert upload_dirs(tmp_path) == []
+
+
+def test_media_with_audio_is_accepted_after_exactly_one_ffmpeg_call(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    calls = fake_probe_binary(tmp_path, monkeypatch, MP3_OUTPUT)
+
+    accepted = post_job(client, login(client, "alice"), engine="local")  # local: the length check shares the probe
+
+    assert accepted.status_code == 200
+    assert calls.read_text().splitlines() == ["call"]
+
+
+def test_without_ffmpeg_the_media_check_is_skipped_like_the_length_check(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))  # no ffmpeg anywhere; the job itself will report the file
+
+    assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200

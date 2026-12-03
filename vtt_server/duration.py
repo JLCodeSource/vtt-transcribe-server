@@ -10,6 +10,7 @@ import logging
 import os
 import re
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,19 @@ _DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
 
 class ProbeTimeoutError(Exception):
     """ffmpeg did not report the duration in time."""
+
+
+@dataclass(frozen=True)
+class MediaInfo:
+    """What the one ffmpeg probe learned about an upload."""
+
+    seconds: float | None  # None: the container does not say
+    has_audio: bool
+    is_media: bool
+
+
+def probe(path: Path) -> MediaInfo | None:  # stub: the real probe comes with the next commit
+    return MediaInfo(seconds=None, has_audio=True, is_media=True)
 
 
 def probe_seconds(path: Path) -> float | None:
