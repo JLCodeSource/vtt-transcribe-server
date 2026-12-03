@@ -78,8 +78,9 @@ if [ -e "$MARKER" ]; then
 else
   docker start "$DB" >/dev/null || die "no production database container ($DB) to migrate from"
 fi
-for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30; do
-  docker exec "$DB" pg_isready -U vtt -d vtt >/dev/null 2>&1 && break
+tries=0 # up to a minute for the database to accept connections; the next step fails clearly if it never does
+until docker exec "$DB" pg_isready -U vtt -d vtt >/dev/null 2>&1 || [ "$tries" -ge 30 ]; do
+  tries=$((tries + 1))
   sleep 2
 done
 counts >"$WORK/counts.before"
