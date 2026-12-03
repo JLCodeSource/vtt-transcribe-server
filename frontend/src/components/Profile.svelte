@@ -144,212 +144,228 @@
 <div class="profile">
   {@render feedback('page')}
 
-  {#if profile}
-    <p class="muted">Signed in as <strong>{profile.email}</strong></p>
+  <svelte:boundary>
+    {#if profile}
+      <p class="muted">Signed in as <strong>{profile.email}</strong></p>
 
-    <section class="section">
-      <h3>Defaults for new jobs</h3>
-      <p class="help">
-        These fill in the upload form; each one can still be changed for an individual file when you
-        add it.
-      </p>
-      <div class="form-grid">
-        <label class="field">
-          <span>Engine</span>
-          <select bind:value={engine} aria-label="Default engine">
-            <option value="">No preference</option>
-            <option value="openai">OpenAI Whisper (API)</option>
-            <option value="local">Local Whisper (no key)</option>
-          </select>
-        </label>
-        <label class="field">
-          <span>Translate to</span>
-          <select bind:value={translateTo} aria-label="Default translation language">
-            <option value="">No translation</option>
-            {#each languageChoices(languages, translateTo) as l (l)}<option value={l}>
-                {l}
-              </option>{/each}
-          </select>
-        </label>
-      </div>
-      <label class="check">
-        <input type="checkbox" bind:checked={diarize} /> <span>Identify speakers</span>
-      </label>
-      {#if diarize}
-        <label class="field narrow">
-          <span>Number of speakers</span>
-          <select bind:value={speakers} aria-label="Default number of speakers">
-            <option value="auto">Auto-detect</option>
-            {#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<option value={String(n)}>{n}</option>{/each}
-          </select>
-        </label>
-      {/if}
-      <div class="section-actions">
-        <button type="button" class="primary" onclick={saveOptions}>Save defaults</button>
-      </div>
-      {@render feedback('defaults')}
-    </section>
-
-    <section class="section">
-      <h3>Keep my results</h3>
-      <p class="help">
-        Default for new jobs; you can change it for each file when you add it, and later on the job.
-        Platform default:
-        {profile.platform_retention.mode === 'hold'
-          ? `${profile.platform_retention.days} days`
-          : profile.platform_retention.mode}.
-      </p>
-      <div class="form-grid">
-        <label class="field">
-          <span>Policy</span>
-          <select bind:value={mode} aria-label="Default retention">
-            <option value="default">Platform default</option>
-            <option value="hold">Keep for a number of days</option>
-            <option value="keep">Keep until I delete it</option>
-            <option value="delete">Delete after I download it</option>
-          </select>
-        </label>
-        {#if mode === 'hold'}
-          <label class="field">
-            <span>Days</span>
-            <input type="number" min="1" max="3650" bind:value={days} aria-label="Retention days" />
-          </label>
-        {/if}
-      </div>
-      <div class="section-actions">
-        <button type="button" class="primary" onclick={saveRetention}>Save retention</button>
-      </div>
-      {@render feedback('retention')}
-    </section>
-
-    <section class="section">
-      <h3>Storage</h3>
-      <p>
-        Using {sizeLabel(profile.storage.used_bytes)}{profile.storage.cap_bytes === null
-          ? ''
-          : ` of ${sizeLabel(profile.storage.cap_bytes)}`}
-      </p>
-      {#if profile.storage.cap_bytes !== null}
-        <p class="help">
-          New uploads are refused once you reach the limit. Delete finished jobs to free space.
-        </p>
-      {/if}
-    </section>
-
-    <section class="section">
-      <h3>OpenAI API key</h3>
-      {#if profile.has_openai_key}
-        <p>Stored key: <code>{profile.openai_key_hint}</code></p>
-      {:else}
-        <p class="help">No key stored. Without one you need to enter a key for each OpenAI job.</p>
-      {/if}
-      <label class="field">
-        <span>{profile.has_openai_key ? 'Replace key' : 'Key'}</span>
-        <input
-          type="password"
-          autocomplete="off"
-          placeholder="sk-..."
-          bind:value={keyInput}
-          aria-label="OpenAI API key"
-        />
-      </label>
-      <p class="help">
-        Stored encrypted on the server and used only when a job or translation has no key of its
-        own.
-      </p>
-      <div class="section-actions">
-        <button
-          type="button"
-          class="primary"
-          disabled={keyInput.trim().length < 8}
-          onclick={saveKey}
-        >
-          Save key
-        </button>
-        {#if profile.has_openai_key}<button type="button" class="danger" onclick={removeKey}>
-            Remove key
-          </button>{/if}
-      </div>
-      {@render feedback('key')}
-    </section>
-
-    <section class="section">
-      <h3>Email</h3>
-      <label class="check">
-        <input type="checkbox" bind:checked={notify} onchange={saveNotify} />
-        <span>Email me when a job finishes or fails</span>
-      </label>
-      {#if !profile.email_enabled}<p class="help">
-          This server has no email configured, so nothing is sent for now.
-        </p>{/if}
-      {@render feedback('email')}
-    </section>
-
-    {#if !profile.oauth_provider}
       <section class="section">
-        <h3>Password</h3>
+        <h3>Defaults for new jobs</h3>
+        <p class="help">
+          These fill in the upload form; each one can still be changed for an individual file when
+          you add it.
+        </p>
         <div class="form-grid">
           <label class="field">
-            <span>Current password</span><input
-              type="password"
-              autocomplete="current-password"
-              bind:value={currentPassword}
-            />
+            <span>Engine</span>
+            <select bind:value={engine} aria-label="Default engine">
+              <option value="">No preference</option>
+              <option value="openai">OpenAI Whisper (API)</option>
+              <option value="local">Local Whisper (no key)</option>
+            </select>
           </label>
           <label class="field">
-            <span>New password</span><input
-              type="password"
-              autocomplete="new-password"
-              bind:value={newPassword}
-            />
+            <span>Translate to</span>
+            <select bind:value={translateTo} aria-label="Default translation language">
+              <option value="">No translation</option>
+              {#each languageChoices(languages, translateTo) as l (l)}<option value={l}>
+                  {l}
+                </option>{/each}
+            </select>
           </label>
         </div>
-        <p class="help">At least 8 characters.</p>
+        <label class="check">
+          <input type="checkbox" bind:checked={diarize} /> <span>Identify speakers</span>
+        </label>
+        {#if diarize}
+          <label class="field narrow">
+            <span>Number of speakers</span>
+            <select bind:value={speakers} aria-label="Default number of speakers">
+              <option value="auto">Auto-detect</option>
+              {#each [1, 2, 3, 4, 5, 6, 7, 8] as n (n)}<option value={String(n)}>{n}</option>{/each}
+            </select>
+          </label>
+        {/if}
+        <div class="section-actions">
+          <button type="button" class="primary" onclick={saveOptions}>Save defaults</button>
+        </div>
+        {@render feedback('defaults')}
+      </section>
+
+      <section class="section">
+        <h3>Keep my results</h3>
+        <p class="help">
+          Default for new jobs; you can change it for each file when you add it, and later on the
+          job. Platform default:
+          {profile.platform_retention.mode === 'hold'
+            ? `${profile.platform_retention.days} days`
+            : profile.platform_retention.mode}.
+        </p>
+        <div class="form-grid">
+          <label class="field">
+            <span>Policy</span>
+            <select bind:value={mode} aria-label="Default retention">
+              <option value="default">Platform default</option>
+              <option value="hold">Keep for a number of days</option>
+              <option value="keep">Keep until I delete it</option>
+              <option value="delete">Delete after I download it</option>
+            </select>
+          </label>
+          {#if mode === 'hold'}
+            <label class="field">
+              <span>Days</span>
+              <input
+                type="number"
+                min="1"
+                max="3650"
+                bind:value={days}
+                aria-label="Retention days"
+              />
+            </label>
+          {/if}
+        </div>
+        <div class="section-actions">
+          <button type="button" class="primary" onclick={saveRetention}>Save retention</button>
+        </div>
+        {@render feedback('retention')}
+      </section>
+
+      <section class="section">
+        <h3>Storage</h3>
+        <p>
+          Using {sizeLabel(profile.storage.used_bytes)}{profile.storage.cap_bytes === null
+            ? ''
+            : ` of ${sizeLabel(profile.storage.cap_bytes)}`}
+        </p>
+        {#if profile.storage.cap_bytes !== null}
+          <p class="help">
+            New uploads are refused once you reach the limit. Delete finished jobs to free space.
+          </p>
+        {/if}
+      </section>
+
+      <section class="section">
+        <h3>OpenAI API key</h3>
+        {#if profile.has_openai_key}
+          <p>Stored key: <code>{profile.openai_key_hint}</code></p>
+        {:else}
+          <p class="help">
+            No key stored. Without one you need to enter a key for each OpenAI job.
+          </p>
+        {/if}
+        <label class="field">
+          <span>{profile.has_openai_key ? 'Replace key' : 'Key'}</span>
+          <input
+            type="password"
+            autocomplete="off"
+            placeholder="sk-..."
+            bind:value={keyInput}
+            aria-label="OpenAI API key"
+          />
+        </label>
+        <p class="help">
+          Stored encrypted on the server and used only when a job or translation has no key of its
+          own.
+        </p>
         <div class="section-actions">
           <button
             type="button"
             class="primary"
-            disabled={newPassword.length < 8 || !currentPassword}
-            onclick={savePassword}
+            disabled={keyInput.trim().length < 8}
+            onclick={saveKey}
           >
-            Change password
+            Save key
           </button>
+          {#if profile.has_openai_key}<button type="button" class="danger" onclick={removeKey}>
+              Remove key
+            </button>{/if}
         </div>
-        {@render feedback('password')}
+        {@render feedback('key')}
       </section>
-    {/if}
 
-    <section class="section danger-zone">
-      <h3>Delete account</h3>
-      <p class="help">
-        Deletes your account, all jobs, results, stored audio and your saved API key. This cannot be
-        undone.
-      </p>
-      {#if !confirmDelete}
-        <div class="section-actions">
-          <button type="button" class="danger" onclick={() => (confirmDelete = true)}>
-            Delete my account…
-          </button>
-        </div>
-      {:else}
-        {#if !profile.oauth_provider}
-          <label class="field narrow">
-            <span>Confirm with your password</span>
-            <input type="password" bind:value={deletePassword} aria-label="Password to confirm" />
-          </label>
-        {/if}
-        <div class="section-actions">
-          <button type="button" class="danger solid" onclick={removeAccount}>
-            Permanently delete
-          </button>
-          <button type="button" onclick={() => (confirmDelete = false)}>Keep my account</button>
-        </div>
+      <section class="section">
+        <h3>Email</h3>
+        <label class="check">
+          <input type="checkbox" bind:checked={notify} onchange={saveNotify} />
+          <span>Email me when a job finishes or fails</span>
+        </label>
+        {#if !profile.email_enabled}<p class="help">
+            This server has no email configured, so nothing is sent for now.
+          </p>{/if}
+        {@render feedback('email')}
+      </section>
+
+      {#if !profile.oauth_provider}
+        <section class="section">
+          <h3>Password</h3>
+          <div class="form-grid">
+            <label class="field">
+              <span>Current password</span><input
+                type="password"
+                autocomplete="current-password"
+                bind:value={currentPassword}
+              />
+            </label>
+            <label class="field">
+              <span>New password</span><input
+                type="password"
+                autocomplete="new-password"
+                bind:value={newPassword}
+              />
+            </label>
+          </div>
+          <p class="help">At least 8 characters.</p>
+          <div class="section-actions">
+            <button
+              type="button"
+              class="primary"
+              disabled={newPassword.length < 8 || !currentPassword}
+              onclick={savePassword}
+            >
+              Change password
+            </button>
+          </div>
+          {@render feedback('password')}
+        </section>
       {/if}
-      {@render feedback('account')}
-    </section>
-  {:else if !status}
-    <p class="muted">Loading…</p>
-  {/if}
+
+      <section class="section danger-zone">
+        <h3>Delete account</h3>
+        <p class="help">
+          Deletes your account, all jobs, results, stored audio and your saved API key. This cannot
+          be undone.
+        </p>
+        {#if !confirmDelete}
+          <div class="section-actions">
+            <button type="button" class="danger" onclick={() => (confirmDelete = true)}>
+              Delete my account…
+            </button>
+          </div>
+        {:else}
+          {#if !profile.oauth_provider}
+            <label class="field narrow">
+              <span>Confirm with your password</span>
+              <input type="password" bind:value={deletePassword} aria-label="Password to confirm" />
+            </label>
+          {/if}
+          <div class="section-actions">
+            <button type="button" class="danger solid" onclick={removeAccount}>
+              Permanently delete
+            </button>
+            <button type="button" onclick={() => (confirmDelete = false)}>Keep my account</button>
+          </div>
+        {/if}
+        {@render feedback('account')}
+      </section>
+    {:else if !status}
+      <p class="muted">Loading…</p>
+    {/if}
+    {#snippet failed()}
+      <p class="notice error" role="alert">
+        The server sent a profile this page cannot show. Reload the page; if it keeps happening, the
+        server and the web app may be out of step.
+      </p>
+    {/snippet}
+  </svelte:boundary>
 </div>
 
 <style>
