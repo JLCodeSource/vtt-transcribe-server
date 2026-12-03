@@ -44,7 +44,18 @@ caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_dat
 } | check_modes
 
 # Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
-secret_keys="SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD PROD_GOOGLE_CLIENT_SECRET PROD_GITHUB_CLIENT_SECRET"
+secret_keys="
+  SECRET_KEY
+  SESSION_SECRET
+  ENCRYPTION_KEY
+  PROD_SECRET_KEY
+  PROD_SESSION_SECRET
+  PROD_ENCRYPTION_KEY
+  PROD_POSTGRES_PASSWORD
+  PROD_SMTP_PASSWORD
+  PROD_GOOGLE_CLIENT_SECRET
+  PROD_GITHUB_CLIENT_SECRET
+"
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
