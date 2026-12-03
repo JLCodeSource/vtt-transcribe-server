@@ -12,7 +12,15 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, BACKUP_ACCOUNT, PROD_COMPOSE, run_with_stub_bin, stub_backup_docker, write_executable
+from tests import (
+    AWS_TEST_DIR,
+    BACKUP_ACCOUNT,
+    PROD_COMPOSE,
+    run_with_stub_bin,
+    s3_downloads,
+    stub_backup_docker,
+    write_executable,
+)
 
 SCRIPT = AWS_TEST_DIR / "restore-prod-backup.sh"
 SCRATCH_COMPOSE = AWS_TEST_DIR / "compose.restore.yml"
@@ -43,7 +51,7 @@ class Box:
         return self.log.read_text().splitlines()
 
     def downloads(self) -> list[str]:
-        return [m.group(0) for c in self.calls if "s3 cp" in c if (m := re.search(r"s3://\S+", c))]
+        return s3_downloads(self.calls)
 
 
 @pytest.fixture

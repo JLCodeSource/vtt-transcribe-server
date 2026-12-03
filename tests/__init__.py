@@ -89,3 +89,8 @@ def stub_backup_docker(extra_arms: str = "") -> str:
     """A stub `docker` for the backup-restoring scripts: it records its arguments in $LOG and plays the AWS CLI (a bucket of
     fake backups, 20261203T030000Z unfinished), pg_restore and psql. `extra_arms` adds `case` arms (before esac)."""
     return _BACKUP_STUB.replace("@@ACCOUNT@@", BACKUP_ACCOUNT).replace("@@EXTRA@@", extra_arms)
+
+
+def s3_downloads(calls: list[str]) -> list[str]:
+    """The s3:// URLs the recorded stub-docker calls copied from, in order."""
+    return [m.group(0) for c in calls if "s3 cp" in c if (m := re.search(r"s3://\S+", c))]
