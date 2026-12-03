@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, registration_blocks, retention
 from vtt_server.access import policy_or_422, storage_cap, storage_used, storage_used_by_user
-from vtt_server.auth import get_current_admin, get_password_hash, password_problem
+from vtt_server.auth import approve_pending, get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
 from vtt_server.routes.admin_tiers import ensure_default_tier, get_tier
@@ -189,8 +189,7 @@ async def approve_request(
 ) -> AdminUser:
     """Activate a pending account and email its owner."""
     user = await _pending_user(db, user_id)
-    user.approval = APPROVAL_APPROVED
-    await db.commit()
+    await approve_pending(db, user)
     background.add_task(mailer.send_approved, user.email)
     return await _view_of(db, user)
 
