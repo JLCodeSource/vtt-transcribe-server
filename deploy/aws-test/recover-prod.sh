@@ -92,6 +92,25 @@ step="stopping the production server"
 pc stop server
 stopped=1
 
+step="dumping the live database"
+mkdir -p recovery
+chmod 700 recovery
+SAFE="recovery/pre-recovery-$(date -u +%Y%m%dT%H%M%SZ).dump"
+if pc exec -T db pg_dump -U vtt -Fc vtt > "$SAFE" && [ -s "$SAFE" ]; then
+  chmod 600 "$SAFE"
+  echo "Safety dump of the live database: $SAFE (delete it once the recovery is checked)"
+else
+  rm -f "$SAFE"
+  if [ -n "$YES" ]; then
+    echo "ERROR: the live database could not be dumped, and --yes will not restore over it" >&2
+    exit 1
+  fi
+  echo "The live database could not be dumped: restoring now overwrites it with no copy."
+  printf 'Type the domain again to restore anyway: '
+  read -r answer || answer=""
+  [ "$answer" = "$PROD_DOMAIN" ] || { echo "ERROR: refusing: that is not $PROD_DOMAIN" >&2; exit 1; }
+fi
+
 step="restoring the dump (pg_restore --clean)"
 pc exec -T db pg_restore --clean --if-exists --no-owner --single-transaction -U vtt -d vtt < "$WORK/db.dump"
 
