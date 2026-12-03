@@ -123,3 +123,27 @@ def test_a_failing_audit_is_summarised_by_name_after_its_long_output(deploy: Dep
     assert "FAIL prod-smtp: PROD_SMTP_HOST is not set" in result.stderr
     assert "PASS ssh" not in result.stderr
     assert "DEPLOY_SKIP_AUDIT=1" in result.stderr  # the documented way past a check that is just not configured yet
+
+
+def test_skipping_the_audit_runs_nothing_and_warns_loudly(deploy: Deploy) -> None:
+    deploy.audit_output = "FAIL prod-smtp: PROD_SMTP_HOST is not set\n"
+    deploy.audit_status = 1
+
+    result = deploy.run(DEPLOY_SKIP_AUDIT="1")
+
+    assert result.returncode == 0
+    assert deploy.calls("audit.sh") == []
+    assert "WARNING" in result.stderr
+    assert "audit" in result.stderr.lower()
+    assert "audit.sh" in result.stderr  # says how to run it by hand
+
+
+@pytest.mark.parametrize("value", ["0", "", "yes", "true"])
+def test_only_the_exact_value_1_skips_the_audit(deploy: Deploy, value: str) -> None:
+    """A stray DEPLOY_SKIP_AUDIT=0 (or an empty variable) must not switch the safety net off."""
+    deploy.audit_status = 1
+
+    result = deploy.run(DEPLOY_SKIP_AUDIT=value)
+
+    assert result.returncode != 0
+    assert len(deploy.calls("audit.sh")) == 1
