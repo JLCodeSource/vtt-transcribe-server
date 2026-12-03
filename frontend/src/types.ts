@@ -163,6 +163,8 @@ export interface Me {
   is_active: boolean;
   is_superuser: boolean;
   must_change_password: boolean;
+  /** "pending" until an administrator approves the sign-up, then "approved" */
+  approval?: string;
 }
 
 export interface AdminUser extends Me {
@@ -174,4 +176,17 @@ export interface AdminUser extends Me {
 export interface AdminUserList {
   total: number;
   users: AdminUser[];
+}
+
+/** A sign-up waiting for an administrator (provider is "password" or the OAuth provider). */
+export interface RegistrationRequest {
+  id: number;
+  email: string;
+  provider: string;
+  requested_at: string;
+}
+
+export interface RegistrationRequestList {
+  count: number;
+  requests: RegistrationRequest[];
 }

@@ -2,7 +2,7 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -10,17 +10,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server import mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
+    active_admin_emails,
     authenticate_user,
     get_current_user_allow_reset,
     get_password_hash,
     get_user_by_email,
     issue_token,
-    normalize_email,
     password_problem,
     verify_password,
 )
 from vtt_server.database import get_db
-from vtt_server.models import User
+from vtt_server.email_address import normalize_email
+from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.registration_blocks import BLOCKED_DETAIL, is_blocked
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -57,6 +59,7 @@ class UserResponse(BaseModel):
     is_active: bool
     is_superuser: bool
     must_change_password: bool = False
+    approval: str
 
 
 class Token(BaseModel):
@@ -80,13 +83,15 @@ class PasswordChange(BaseModel):
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(register_limiter)],
 )
-async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) -> User:
+async def register(user_data: UserCreate, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
     """Register a new user (unless an administrator has switched sign-ups off with VTT_ALLOW_REGISTRATION=false)."""
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
     email = normalize_email(user_data.email)
     if await get_user_by_email(db, email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered")
+    if await is_blocked(db, email):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BLOCKED_DETAIL)
 
     hashed_password = get_password_hash(user_data.password)
     new_user = User(
@@ -94,12 +99,14 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
         hashed_password=hashed_password,
         is_active=True,
         is_superuser=False,
+        approval=APPROVAL_PENDING,
     )
 
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    mailer.notify_welcome(new_user.email)  # background; skipped when SMTP is not configured
+    # After the response; each send is skipped when SMTP is not configured
+    background.add_task(mailer.send_request_received, new_user.email, "password", await active_admin_emails(db))
 
     return new_user
 

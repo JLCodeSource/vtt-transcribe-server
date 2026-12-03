@@ -10,7 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from tests import TEST_SECRET_KEY
 from tests.test_api.conftest import PASSWORD
 from vtt_server.app import app
-from vtt_server.auth import ALGORITHM, normalize_email
+from vtt_server.auth import ALGORITHM
+from vtt_server.email_address import normalize_email
 from vtt_server.routes.auth import account_limiter
 
 

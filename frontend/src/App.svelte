@@ -18,6 +18,8 @@
     translateJob,
   } from './api';
   import Admin from './components/Admin.svelte';
+  import AwaitingApproval from './components/AwaitingApproval.svelte';
+  import RegistrationRequests from './components/RegistrationRequests.svelte';
   import ChangePassword from './components/ChangePassword.svelte';
   import Jobs from './components/Jobs.svelte';
   import Profile from './components/Profile.svelte';
@@ -39,6 +41,8 @@
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
+  let isPending = $state(false); // signed up, waiting for an administrator to approve the account
+  let usersVersion = $state(0); // bumped when a request is decided, so the admin user list reloads
   let showPrivacy = $state(false); // the privacy notice, reachable before sign-up
 
   // Opening a link from the "job finished" email (?job=<id>) lands on that job
@@ -67,6 +71,7 @@
     email_unverified:
       "Your sign-in provider did not confirm your email address, so we can't create an account from it. Please sign up with your email and a password instead.",
     account_disabled: 'This account has been deactivated. Please contact an administrator.',
+    registration_blocked: 'This account cannot register here.',
     account_mismatch:
       'This email is already registered with a different login method. Please use your original login method.',
   };
@@ -151,15 +156,21 @@
   $effect(() => {
     const token = accessToken;
     if (!isAuthenticated || !token) return;
-    fetchMe(token)
-      .then((me) => {
-        isAdmin = me.is_superuser;
-        mustChangePassword = me.must_change_password;
-      })
-      .catch(() => {
-        /* a failure here must not lock anyone out; the server enforces the rules */
-      });
+    refreshMe(token).catch(() => {
+      /* a failure here must not lock anyone out; the server enforces the rules */
+    });
   });
+
+  async function refreshMe(token: string) {
+    const me = await fetchMe(token);
+    isAdmin = me.is_superuser;
+    mustChangePassword = me.must_change_password;
+    isPending = me.approval === 'pending' && !me.is_superuser;
+  }
+
+  async function checkApproval() {
+    if (accessToken) await refreshMe(accessToken);
+  }
 
   async function handleChangePassword(current: string, next: string) {
     if (!accessToken) return;
@@ -263,6 +274,7 @@
     accessToken = null;
     isAdmin = false;
     mustChangePassword = false;
+    isPending = false;
     currentPage = 'home';
     clearStoredSession();
     currentJob = null;
@@ -383,6 +395,8 @@
       Privacy notice
     </button>
   </div>
+{:else if isPending}
+  <AwaitingApproval email={userEmail} oncheck={checkApproval} onlogout={handleLogout} />
 {:else if mustChangePassword}
   <ChangePassword forced onsubmit={handleChangePassword} onlogout={handleLogout} />
 {:else}
@@ -458,10 +472,17 @@
       {:else if currentPage === 'admin' && isAdmin && accessToken}
         <div class="page-header">
           <h2>Administration</h2>
-          <p>Review users, deactivate or delete accounts, and force password resets</p>
+          <p>
+            Approve sign-ups, review users, deactivate or delete accounts, and force password resets
+          </p>
         </div>
         <div class="content-card">
-          <Admin token={accessToken} currentEmail={userEmail} />
+          <RegistrationRequests token={accessToken} onchange={() => (usersVersion += 1)} />
+        </div>
+        <div class="content-card">
+          {#key usersVersion}
+            <Admin token={accessToken} currentEmail={userEmail} />
+          {/key}
         </div>
       {:else if currentPage === 'privacy'}
         <div class="content-card">

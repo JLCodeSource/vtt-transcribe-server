@@ -1,11 +1,13 @@
-"""Fixtures shared by the access-control tests: three users (admin, alice, bob) and an isolated job table."""
+"""Fixtures shared by the API tests: three users (admin, alice, bob), an isolated job table, and a stub mail server."""
 
 from collections.abc import AsyncGenerator, Iterator
+from typing import Any, Self
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.conftest import OpenDb
+from vtt_server import mailer
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
@@ -41,3 +43,32 @@ def three_users(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]
         jobs.clear()
         jobs.update(saved)
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """Email "configured" with a stub transport; the list of messages sent."""
+    sent: list[Any] = []
+
+    class StubSMTP:
+        def __init__(self, _settings: dict[str, Any]) -> None:
+            pass
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def starttls(self, **_: Any) -> None:
+            return None
+
+        def login(self, *_: Any) -> None:
+            return None
+
+        def send_message(self, msg: Any) -> None:
+            sent.append(msg)
+
+    monkeypatch.setattr(mailer, "transport_factory", StubSMTP)
+    monkeypatch.setenv("SMTP_HOST", "smtp.test")
+    return sent

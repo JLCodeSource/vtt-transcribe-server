@@ -1,5 +1,8 @@
 """The command-line admin helpers name accounts by email, in any letter case."""
 
+import asyncio
+from typing import Any
+
 import pytest
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -25,14 +28,18 @@ def maker(memory_db: OpenDb, monkeypatch: pytest.MonkeyPatch) -> async_sessionma
     return opened
 
 
-def is_admin(maker: async_sessionmaker[AsyncSession], email: str) -> bool:
-    import asyncio
+def account_field(maker: async_sessionmaker[AsyncSession], email: str, column: Any) -> Any:
+    """One stored value of the account with this email."""
 
-    async def read() -> bool:
+    async def read() -> Any:
         async with maker() as db:
-            return (await db.execute(select(User.is_superuser).where(User.email == email))).scalar_one()
+            return (await db.execute(select(column).where(User.email == email))).scalar_one()
 
     return asyncio.run(read())
+
+
+def is_admin(maker: async_sessionmaker[AsyncSession], email: str) -> bool:
+    return bool(account_field(maker, email, User.is_superuser))
 
 
 def test_promote_and_demote_take_the_email_in_any_case(
@@ -53,3 +60,14 @@ def test_an_unknown_email_is_reported(maker: async_sessionmaker[AsyncSession], c
 def test_list_shows_id_email_and_flags(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ARG001
     assert manage.main(["list"]) == 0
     assert capsys.readouterr().out.splitlines() == ["1\tadmin@example.com\tadmin", "2\talice@example.com\t"]
+
+
+def test_promoting_a_pending_account_approves_it(maker: async_sessionmaker[AsyncSession]) -> None:
+    async def make_pending() -> None:
+        async with maker() as db:
+            db.add(User(email="carol@example.com", hashed_password="x", approval="pending"))
+            await db.commit()
+
+    asyncio.run(make_pending())
+    assert manage.main(["promote", "carol@example.com"]) == 0
+    assert account_field(maker, "carol@example.com", User.approval) == "approved"

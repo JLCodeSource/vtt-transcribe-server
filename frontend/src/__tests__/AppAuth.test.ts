@@ -309,3 +309,57 @@ describe('Privacy notice links', () => {
     expect(await screen.findByRole('heading', { name: /privacy notice/i })).toBeTruthy();
   });
 });
+
+describe('Waiting for approval', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    localStorage.clear();
+  });
+
+  const me = (approval: string) => ({
+    email: 'carol@example.com',
+    is_superuser: false,
+    must_change_password: false,
+    approval,
+  });
+
+  it('shows a pending account the waiting screen instead of the app', async () => {
+    localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('email', 'carol@example.com');
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => (String(url).includes('/api/engines') ? { engines: [] } : me('pending')),
+    }));
+    render(App);
+
+    expect(await screen.findByRole('heading', { name: /waiting for approval/i })).toBeTruthy();
+    expect(screen.getByText(/carol@example.com/)).toBeTruthy();
+    expect(screen.queryByText(/Drop your video or audio files here/i)).toBeNull();
+    await fireEvent.click(screen.getByRole('button', { name: /sign out/i }));
+    await waitFor(() => expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy());
+    expect(localStorage.getItem('access_token')).toBeNull();
+  });
+
+  it('lets a waiting user check again and go in once approved', async () => {
+    localStorage.setItem('access_token', 'tok');
+    localStorage.setItem('email', 'carol@example.com');
+    let approval = 'pending';
+    fetchMock.mockImplementation(async (url: string) => ({
+      ok: true,
+      json: async () => (String(url).includes('/api/engines') ? { engines: [] } : me(approval)),
+    }));
+    render(App);
+
+    await screen.findByRole('heading', { name: /waiting for approval/i });
+    approval = 'approved';
+    await fireEvent.click(screen.getByRole('button', { name: /check again/i }));
+    expect(await screen.findByText(/Drop your video or audio files here/i)).toBeTruthy();
+  });
+
+  it('explains a blocked OAuth sign-up', async () => {
+    window.history.replaceState({}, '', '/#error=registration_blocked');
+    fetchMock.mockResolvedValue(noProviders);
+    render(App);
+    expect(await screen.findByText(/cannot register here/i)).toBeTruthy();
+  });
+});

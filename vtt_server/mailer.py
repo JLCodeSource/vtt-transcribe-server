@@ -136,22 +136,69 @@ def _link(path: str = "") -> str:
     return f"{base}/{path}" if base else ""
 
 
+def _add_link(text: str, body: str, label: str, path: str = "") -> tuple[str, str]:
+    """``text`` and ``body`` with a "label: url" paragraph added, when ``VTT_PUBLIC_URL`` gives a url to link to."""
+    link = _link(path)
+    if not link:
+        return text, body
+    return f"{text}\n\n{label}: {link}", f'{body}<p><a href="{html.escape(link)}">{html.escape(label)}</a></p>'
+
+
 def welcome_message() -> tuple[str, str, str]:
     """(subject, plain text, html)."""
-    link = _link()
-    text = "Hello,\n\nYour VTT Transcribe account has been created."
-    body = "<p>Hello,</p><p>Your VTT Transcribe account has been created.</p>"
-    if link:
-        text += f"\n\nSign in: {link}"
-        body += f'<p><a href="{html.escape(link)}">Sign in</a></p>'
+    text, body = _add_link(
+        "Hello,\n\nYour VTT Transcribe account has been created.",
+        "<p>Hello,</p><p>Your VTT Transcribe account has been created.</p>",
+        "Sign in",
+    )
     text += "\n\nIf this was not you, you can ignore this message."
     body += "<p>If this was not you, you can ignore this message.</p>"
     return "Welcome to VTT Transcribe", text, body
 
 
+def waiting_message() -> tuple[str, str, str]:
+    """(subject, plain text, html) telling someone who just signed up that an administrator must approve them."""
+    text = (
+        "Hello,\n\nWe have your request for a VTT Transcribe account. An administrator will review it, and we will "
+        "email you when your account is ready.\n\nIf this was not you, you can ignore this message."
+    )
+    body = (
+        "<p>Hello,</p><p>We have your request for a VTT Transcribe account. An administrator will review it, and we "
+        "will email you when your account is ready.</p><p>If this was not you, you can ignore this message.</p>"
+    )
+    return "Your VTT Transcribe account request is waiting", text, body
+
+
+def new_request_message(email: str, provider: str) -> tuple[str, str, str]:
+    """(subject, plain text, html) telling an administrator that ``email`` asked for an account."""
+    lead = f"{email} asked for a VTT Transcribe account (signed up with {provider})."
+    text, body = _add_link(
+        f"Hello,\n\n{lead} Approve, reject or block the request on the Admin page.",
+        f"<p>Hello,</p><p>{html.escape(lead)} Approve, reject or block the request on the Admin page.</p>",
+        "Open VTT Transcribe",
+    )
+    return "New VTT Transcribe account request", text, body
+
+
+def approved_message() -> tuple[str, str, str]:
+    """(subject, plain text, html) telling a user an administrator approved their account."""
+    text, body = _add_link(
+        "Hello,\n\nAn administrator has approved your VTT Transcribe account. You can use it now.",
+        "<p>Hello,</p><p>An administrator has approved your VTT Transcribe account. You can use it now.</p>",
+        "Sign in",
+    )
+    return "Your VTT Transcribe account is ready", text, body
+
+
+def declined_message() -> tuple[str, str, str]:
+    """(subject, plain text, html): the short notice that a registration request was turned down."""
+    text = "Hello,\n\nAn administrator has declined your request for a VTT Transcribe account."
+    body = "<p>Hello,</p><p>An administrator has declined your request for a VTT Transcribe account.</p>"
+    return "Your VTT Transcribe account request", text, body
+
+
 def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
     name = job.get("filename") or "your file"
-    link = _link(f"?job={job['job_id']}") if job.get("job_id") else ""
     if job.get("status") == "completed":
         subject = f"Your transcript is ready: {name}"
         lead = f"Your transcript for {name} is ready."
@@ -160,9 +207,8 @@ def job_message(job: dict[str, Any]) -> tuple[str, str, str]:
         lead = f"Your job for {name} did not finish: {job.get('error') or 'unknown error'}."
     text = f"Hello,\n\n{lead}"
     body = f"<p>Hello,</p><p>{html.escape(lead)}</p>"
-    if link:
-        text += f"\n\nOpen the job: {link}"
-        body += f'<p><a href="{html.escape(link)}">Open the job</a></p>'
+    if job.get("job_id"):
+        text, body = _add_link(text, body, "Open the job", f"?job={job['job_id']}")
     if job.get("expires_at"):
         text += f"\n\nIt will be deleted on {job['expires_at'][:10]}."
         body += f"<p>It will be deleted on {html.escape(job['expires_at'][:10])}.</p>"
@@ -176,6 +222,24 @@ def notify_welcome(email: str) -> None:
         return
     subject, text, body = welcome_message()
     _spawn(send_email(email, subject, text, body))
+
+
+async def send_request_received(email: str, provider: str, admin_emails: list[str]) -> None:
+    """Tell the person signing up that they wait for approval, and each administrator that a request came in."""
+    await send_email(email, *waiting_message())
+    notice = new_request_message(email, provider)
+    for admin in admin_emails:
+        await send_email(admin, *notice)
+
+
+async def send_approved(email: str) -> bool:
+    """Tell ``email`` their account was approved (skipped when SMTP is not configured)."""
+    return await send_email(email, *approved_message())
+
+
+async def send_declined(email: str) -> bool:
+    """Tell ``email`` their registration request was declined (skipped when SMTP is not configured)."""
+    return await send_email(email, *declined_message())
 
 
 def notify_job_finished(job: dict[str, Any]) -> None:

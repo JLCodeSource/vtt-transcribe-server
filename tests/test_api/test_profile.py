@@ -247,31 +247,8 @@ def test_last_administrator_cannot_delete_themselves(client: TestClient) -> None
 
 
 def test_registration_sends_a_welcome_email_when_smtp_is_configured(
-    client: TestClient, monkeypatch: pytest.MonkeyPatch
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, smtp: list[Any]
 ) -> None:
-    sent: list[Any] = []
-
-    class Fake:
-        def __init__(self, _settings: dict[str, Any]) -> None:
-            pass
-
-        def __enter__(self) -> "Fake":
-            return self
-
-        def __exit__(self, *_: object) -> None:
-            return None
-
-        def starttls(self, **_: Any) -> None:
-            return None
-
-        def login(self, *_: Any) -> None:
-            return None
-
-        def send_message(self, msg: Any) -> None:
-            sent.append(msg)
-
-    monkeypatch.setattr(mailer, "transport_factory", Fake)
-    monkeypatch.setenv("SMTP_HOST", "smtp.test")
     monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "0")
     r = client.post("/auth/register", json={"email": "carol@example.com", "password": PASSWORD})
     assert r.status_code == 201
@@ -279,8 +256,8 @@ def test_registration_sends_a_welcome_email_when_smtp_is_configured(
     subject, text, body = mailer.welcome_message()
     assert text.startswith("Hello,\n")  # no login name to greet by
     asyncio.run(mailer.send_email("carol@example.com", subject, text, body))
-    assert sent[-1]["To"] == "carol@example.com"
-    assert sent[-1]["Subject"] == "Welcome to VTT Transcribe"
+    assert smtp[-1]["To"] == "carol@example.com"
+    assert smtp[-1]["Subject"] == "Welcome to VTT Transcribe"
 
 
 def test_registration_works_without_smtp(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:

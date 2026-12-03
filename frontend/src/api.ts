@@ -1,6 +1,7 @@
 import type {
   AdminUser,
   AdminUserList,
+  RegistrationRequestList,
   EnginesResponse,
   JobList,
   JobSummary,
@@ -196,3 +197,15 @@ export const adminResetPassword = (token: string, id: number) =>
   );
 export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
+
+export const adminListRequests = (token: string) =>
+  request<RegistrationRequestList>('/admin/requests', authed(token));
+/** Approve, reject or block a pending sign-up (reject and block delete the request). */
+export const adminDecideRequest = (
+  token: string,
+  id: number,
+  decision: 'approve' | 'reject' | 'block'
+) =>
+  decision === 'approve'
+    ? request<AdminUser>(`/admin/requests/${id}/approve`, authed(token, { method: 'POST' }))
+    : requestNoBody(`/admin/requests/${id}/${decision}`, authed(token, { method: 'POST' }));

@@ -8,6 +8,11 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from vtt_server.database import Base
 
+# Account approval: sign-ups wait as "pending" until an administrator approves them. Accounts made before approvals
+# existed, and every administrator, count as "approved".
+APPROVAL_PENDING = "pending"
+APPROVAL_APPROVED = "approved"
+
 
 def _unused_login_name() -> str:
     """A unique, meaningless value for the retired ``username`` column (see ``User.legacy_username``)."""
@@ -30,6 +35,9 @@ class User(Base):
     is_active: Mapped[bool] = mapped_column(default=True, nullable=False)
     is_superuser: Mapped[bool] = mapped_column(default=False, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(default=False, nullable=False, server_default=false())
+    approval: Mapped[str] = mapped_column(
+        String(10), default=APPROVAL_APPROVED, nullable=False, server_default=APPROVAL_APPROVED
+    )
     # Retention default for this user's jobs: "keep" | "delete" | "hold" (+ days). NULL means the platform default.
     retention_mode: Mapped[str | None] = mapped_column(String(10), nullable=True)
     retention_days: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -107,3 +115,18 @@ class TranscriptionJob(Base):
 
     def __repr__(self) -> str:
         return f"<TranscriptionJob(id={self.id}, job_id={self.job_id}, status={self.status})>"
+
+
+class BlockedRegistration(Base):
+    """An email and/or OAuth identity an administrator blocked: sign-ups with either are refused."""
+
+    __tablename__ = "blocked_registrations"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    email: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)  # folded, as sign-in compares
+    oauth_provider: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    oauth_subject: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
+
+    def __repr__(self) -> str:
+        return f"<BlockedRegistration(id={self.id}, email={self.email}, oauth_provider={self.oauth_provider})>"

@@ -13,7 +13,7 @@ from sqlalchemy import select
 
 from vtt_server.auth import get_user_by_email
 from vtt_server.database import AsyncSessionLocal, init_db
-from vtt_server.models import User
+from vtt_server.models import APPROVAL_APPROVED, User
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -29,6 +29,8 @@ async def _run(args: argparse.Namespace) -> int:
             print(f"No such user: {args.email}", file=sys.stderr)
             return 1
         user.is_superuser = args.command == "promote"
+        if user.is_superuser:
+            user.approval = APPROVAL_APPROVED  # administrators are always approved
         await db.commit()
         print(f"{user.email}: administrator = {user.is_superuser}")
     return 0

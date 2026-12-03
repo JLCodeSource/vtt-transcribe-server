@@ -9,20 +9,23 @@ from urllib.parse import urlencode, urlparse
 
 import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
+from vtt_server import mailer
 from vtt_server.access import RateLimiter
 from vtt_server.auth import (
+    active_admin_emails,
     get_password_hash,
     get_user_by_email,
     issue_token,
-    normalize_email,
 )
 from vtt_server.database import get_db
-from vtt_server.models import User
+from vtt_server.email_address import normalize_email
+from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.registration_blocks import is_blocked
 
 router = APIRouter(prefix="/oauth", tags=["oauth"])
 oauth_limiter = RateLimiter("VTT_OAUTH_RATE_LIMIT", 30, 300)  # per client address, shared by login and callback
@@ -48,8 +51,17 @@ def validate_frontend_url(url: str) -> bool:
 if not validate_frontend_url(FRONTEND_URL):
     logger.warning("FRONTEND_URL '%s' is not a valid URL format", FRONTEND_URL)
 
+PROVIDERS = ("google", "github", "microsoft")
+
+
+def _has_credentials(provider: str) -> bool:
+    """Whether both ``<PROVIDER>_CLIENT_ID`` and ``<PROVIDER>_CLIENT_SECRET`` are set."""
+    prefix = provider.upper()
+    return bool(os.getenv(f"{prefix}_CLIENT_ID") and os.getenv(f"{prefix}_CLIENT_SECRET"))
+
+
 # Google OAuth
-if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
+if _has_credentials("google"):
     oauth.register(
         name="google",
         client_id=os.getenv("GOOGLE_CLIENT_ID"),
@@ -59,7 +71,7 @@ if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
     )
 
 # GitHub OAuth
-if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
+if _has_credentials("github"):
     oauth.register(
         name="github",
         client_id=os.getenv("GITHUB_CLIENT_ID"),
@@ -72,7 +84,7 @@ if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
     )
 
 # Microsoft OAuth
-if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
+if _has_credentials("microsoft"):
     oauth.register(
         name="microsoft",
         client_id=os.getenv("MICROSOFT_CLIENT_ID"),
@@ -85,19 +97,12 @@ if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
 @router.get("/providers")
 async def get_providers() -> dict[str, list[str]]:
     """Get list of enabled OAuth providers (only those with both CLIENT_ID and CLIENT_SECRET)."""
-    providers = []
-    if os.getenv("GOOGLE_CLIENT_ID") and os.getenv("GOOGLE_CLIENT_SECRET"):
-        providers.append("google")
-    if os.getenv("GITHUB_CLIENT_ID") and os.getenv("GITHUB_CLIENT_SECRET"):
-        providers.append("github")
-    if os.getenv("MICROSOFT_CLIENT_ID") and os.getenv("MICROSOFT_CLIENT_SECRET"):
-        providers.append("microsoft")
-    return {"providers": providers}
+    return {"providers": [name for name in PROVIDERS if _has_credentials(name)]}
 
 
 def _configured_client(provider: str) -> Any:
     """The authlib client for ``provider``; 400 for an unknown provider, 503 when it has no credentials."""
-    if provider not in ["google", "github", "microsoft"]:
+    if provider not in PROVIDERS:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid provider")
     client = oauth.create_client(provider)
     if not client:
@@ -203,9 +208,12 @@ async def get_or_create_oauth_user(
     db: AsyncSession,
     identity: OAuthIdentity,
     provider: str,
+    background: BackgroundTasks | None = None,
 ) -> User | None:
     """
     Find the account for a provider identity, linking or creating it as needed.
+
+    A new account waits for approval; with ``background``, the person and the administrators are emailed about it.
 
     Accounts are keyed on provider + subject. An email is only a contact address: it may link a legacy account
     (one with no subject yet) when the provider vouches for it, and it never reaches an account bound to another subject.
@@ -213,6 +221,9 @@ async def get_or_create_oauth_user(
     user = await _user_by_subject(db, provider, identity.subject)
     if user:
         return user
+    if await is_blocked(db, identity.email, provider, identity.subject):
+        logger.warning("Refused OAuth sign-up via %s: an administrator blocked this identity", provider)
+        return None
 
     if not identity.email:
         return None
@@ -240,10 +251,13 @@ async def get_or_create_oauth_user(
         is_superuser=False,
         oauth_provider=provider,
         oauth_subject=identity.subject,
+        approval=APPROVAL_PENDING,
     )
     db.add(user)
     await db.commit()
     await db.refresh(user)
+    if background is not None:
+        background.add_task(mailer.send_request_received, user.email, provider, await active_admin_emails(db))
     return user
 
 
@@ -259,6 +273,7 @@ ERROR_MESSAGES = {
         "Your sign-in provider did not confirm your email address, so we can't create an account from it. "
         "Please sign up with your email and a password instead."
     ),
+    "registration_blocked": "This account cannot register here.",
     "account_mismatch": (
         "This email is already registered with a different login method. Please use your original login method."
     ),
@@ -274,8 +289,10 @@ async def _provider_identity(provider: str, client: object, token: dict[str, obj
     return identity_from_google(token)
 
 
-async def _refusal(db: AsyncSession, identity: OAuthIdentity) -> str:
+async def _refusal(db: AsyncSession, identity: OAuthIdentity, provider: str) -> str:
     """Why ``get_or_create_oauth_user`` found no account for ``identity``, as an ``ERROR_MESSAGES`` key."""
+    if await is_blocked(db, identity.email, provider, identity.subject):
+        return "registration_blocked"
     if not identity.email:
         return "no_email"
     if not identity.email_trusted and await get_user_by_email(db, identity.email) is None:
@@ -287,6 +304,7 @@ async def _refusal(db: AsyncSession, identity: OAuthIdentity) -> str:
 async def oauth_callback(
     provider: str,
     request: Request,
+    background: BackgroundTasks,
     db: AsyncSession = Depends(get_db),
 ) -> RedirectResponse:
     """Handle OAuth callback from provider."""
@@ -306,10 +324,10 @@ async def oauth_callback(
     if not identity:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=oauth_failed")
 
-    user = await get_or_create_oauth_user(db, identity, provider)
+    user = await get_or_create_oauth_user(db, identity, provider, background)
 
     if not user:
-        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity)}")
+        return RedirectResponse(url=f"{FRONTEND_URL}#error={await _refusal(db, identity, provider)}")
 
     if not user.is_active:
         return RedirectResponse(url=f"{FRONTEND_URL}#error=account_disabled")

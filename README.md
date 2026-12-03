@@ -15,7 +15,9 @@ This repo was extracted (with full git history) from
 
 ## Install and run
 
-Pick one. All three serve the web app and the API from one address; sign up in the browser to create the first account.
+Pick one. All three serve the web app and the API from one address. Sign up in the browser to create the first account,
+then make it the administrator on the server (`python -m vtt_server.manage promote you@example.com`), which also approves
+it: every new sign-up waits for an administrator's approval (see [Account approval](#account-approval)).
 
 ### With pip (Python 3.11+)
 
@@ -196,8 +198,9 @@ restart; anything that was waiting or running is re-queued on startup. Run **one
 Results stay downloadable and reviewable until their retention runs out (see the table below). Each user sets a default
 under **Profile**, can override it per file and later per job; the Jobs page shows the expiry date. The Profile page also holds
 your OpenAI key (stored encrypted, shown only as its last four characters, used when a request has none), the email opt-out,
-password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, new users get a welcome email and job owners
-get a "ready / failed" email linking to the job unless they opt out. There is no email verification step.
+password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, people
+who sign up are told their request is waiting and the administrators are told about it, approvals and refusals are emailed,
+and job owners get a "ready / failed" email linking to the job unless they opt out. There is no email verification step.
 
 ## Retention, deletion and backups
 
@@ -229,9 +232,33 @@ created it (others get `404`; administrators can see all). A user whose password
 before the API will serve them. Administrators manage users on the **Admin** page or under `/admin`
 ([docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
+### Account approval
+
+Every new account, by password or through an OAuth provider, starts **pending**. A pending account can sign in, and the web
+app shows it a "waiting for approval" screen, but every `/api` route, `/user/jobs`, `/api-keys` and the job WebSocket answer
+`403 {"detail": "Your account is waiting for an administrator's approval."}` until an administrator approves it. Accounts that
+existed before approvals were added were marked approved on upgrade, and administrators are always approved (promoting a
+pending account approves it).
+
+The **Admin** page lists pending requests (email, how they signed up, when) with their count. For each one:
+
+- **Approve** activates the account and emails the user.
+- **Reject** deletes the request and sends a short notice; the person may sign up again.
+- **Block** does the same, and also records the email (trimmed and lower-cased) and the OAuth provider and subject, so a
+  new sign-up with either is refused: `403 This email cannot register here.` for a password sign-up,
+  `#error=registration_blocked` for OAuth.
+
+Each new request also emails every active administrator. All of these emails need `SMTP_HOST`; without it, check the
+Admin page for new requests. The registration rate limits (`VTT_REGISTER_RATE_LIMIT`, `VTT_OAUTH_RATE_LIMIT`) and the mail
+caps apply as before. Endpoints: [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md#registration-requests).
+
+### Login names
+
 The email is the login name; there are no usernames. Emails are trimmed and lower-cased, so they are unique in any letter
 case. On upgrading from 0.3, start-up folds the stored emails and refuses to start if two accounts' emails differ only in
 case, naming them so an administrator can resolve them (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
+
+### Settings
 
 Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MAX_BODY_SIZE` (see below). Environment settings (all optional):
 
@@ -263,7 +290,7 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 | `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
 | `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes stored audio that no job points at (left by a crash between saving the upload and the job: folders in `VTT_DATA_DIR`, or objects in the S3 bucket), once older than this; in S3 mode it also clears cached audio of jobs not queued or running after this long |
 | `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`) |
-| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (welcome message, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
+| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (sign-up and approval notices, new-request alerts to administrators, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
 | `VTT_MAIL_DOMAIN` `VTT_MAIL_HOSTNAME` `RELAYHOST` `RELAYHOST_USERNAME` `RELAYHOST_PASSWORD` | `localhost` / `mail.$VTT_MAIL_DOMAIN` / _(empty)_ | the bundled Postfix `mail` service (compose only, not published on the host): sender domain, its HELO name, and an optional smarthost to send through. With no `RELAYHOST` it delivers directly; without SPF/DKIM/reverse DNS for your domain such mail is often filtered as spam |
 | `ENVIRONMENT` | `development` | set `production` only when served over HTTPS (it makes session cookies HTTPS-only) |
 
