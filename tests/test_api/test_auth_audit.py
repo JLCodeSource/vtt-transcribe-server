@@ -8,9 +8,11 @@ from typing import Any
 
 import jwt
 import pytest
+from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.routing import BaseRoute, Mount, Route
 
 from tests import TEST_SECRET_KEY
 from tests.test_api.conftest import PASSWORD
@@ -42,6 +44,55 @@ ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
     ("PATCH", "/admin/tiers/basic", {"storage_bytes": 1}),
     ("DELETE", "/admin/tiers/basic", None),
 ]
+
+
+# The access-control audit table: every route in the app, what guards it, and where that guard is tested.
+# Kinds: "public" (no sign-in needed, with the reason), "user" (any signed-in user, acting only as themselves),
+# "admin" (administrators only), "owner" (takes an id of something a user owns: the caller gets 404 for anyone else's).
+# Owner rows say where the cross-user test lives: "JOB_ROUTES" (tests/test_api/test_access_control.py) or "<module>::<test>".
+# test_route_table_covers_every_route fails when a route is added or removed without a row here.
+AUDIT: dict[tuple[str, str], tuple[str, str]] = {
+    ("GET", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/cancel"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/retention"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/download"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/versions"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/segments"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/speakers"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/speakers/{speaker_id}/clip"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/speakers/names"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/speakers/{speaker_id}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/speakers/merge"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/speakers/{speaker_id}/split"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/rediarize"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/diarizations/active"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/diarizations/{dia_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}/diarizations/{dia_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}/translations/{language}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/translate"): ("owner", "JOB_ROUTES"),
+}
+
+
+def _walk(routes: list[BaseRoute], prefix: str = "") -> set[tuple[str, str]]:
+    """Every (method, path) the app serves, through nested routers: websockets as "WS", a mounted app as "MOUNT"."""
+    found: set[tuple[str, str]] = set()
+    for route in routes:
+        nested = getattr(route, "original_router", None)  # FastAPI wraps an included router in one of these
+        if nested is not None:
+            found |= _walk(nested.routes, prefix + route.include_context.prefix)  # type: ignore[attr-defined]
+        elif isinstance(route, APIWebSocketRoute):
+            found.add(("WS", prefix + route.path))
+        elif isinstance(route, (APIRoute, Route)):
+            found |= {(m, prefix + route.path) for m in route.methods or () if m != "HEAD"}
+        elif isinstance(route, Mount):
+            found.add(("MOUNT", prefix + route.path))
+    return found
+
+
+def app_routes() -> set[tuple[str, str]]:
+    # The welcome route moves to /api-info when the web UI is served from the same process (and the UI is mounted).
+    return {(m, "/" if p == "/api-info" else p) for m, p in _walk(app.routes)}
 
 
 @pytest.fixture
@@ -169,3 +220,10 @@ def test_sign_up_is_rate_limited_per_client_address(client: TestClient, monkeypa
     codes = [client.post("/auth/register", json={**body, "email": f"c{i}@example.com"}).status_code for i in range(4)]
     assert codes == [201, 201, 429, 429]
     register_limiter.hits.clear()
+
+
+def test_route_table_covers_every_route() -> None:
+    actual, declared = app_routes(), set(AUDIT) - {("MOUNT", "/")}  # the UI mount exists only when a built UI is present
+    missing, stale = sorted(actual - declared), sorted(declared - actual)
+    assert not missing, f"routes with no row in AUDIT (add each, with the test that guards it): {missing}"
+    assert not stale, f"AUDIT rows for routes that no longer exist: {stale}"
