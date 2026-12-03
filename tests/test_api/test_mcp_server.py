@@ -350,6 +350,7 @@ async def test_a_redirect_to_a_public_address_is_followed(remote: list[httpx.Req
     assert jobs[queued["job_id"]]["filename"] == "final.mp3"
 
 
+@pytest.mark.usefixtures("remote")
 async def test_a_download_over_the_upload_limit_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("vtt_server.routes.transcription.MAX_FILE_SIZE", 5)
     with pytest.raises(ToolError, match="larger than the 5 byte"):
