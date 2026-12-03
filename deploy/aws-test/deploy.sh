@@ -3,7 +3,8 @@
 #   [PUBLIC_HOST=edge.vtt-transcribe.co.uk] deploy/aws-test/deploy.sh <box-ip-or-host> [ssh-key]
 # Copies this folder's config, has the HOST generate its secrets (they never leave it), starts the stack, hardens the
 # host (harden-host.sh: ufw, fail2ban, swap, unattended-upgrades, Docker log rotation) and enables the 5-minute update
-# timer. Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
+# timer, then runs audit.sh against the box and fails if any check does.
+# Needs Docker + docker compose + python3 on the box (the OpenTofu user_data installs them).
 set -eu
 HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}" # where to ssh: an address is fine
 # The name the links in emails use (HTTPS through Caddy); never the ssh target, so no address lands in the box's links.
