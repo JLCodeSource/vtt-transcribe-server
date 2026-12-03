@@ -14,7 +14,7 @@ Everything is in `deploy/aws-test/`:
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
 | `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"), and the maintenance switch (see "Maintenance mode"). |
-| `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use, backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
+| `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use (root and the database volume), backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
@@ -485,6 +485,7 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 | `vtt-edge-down` | `https://edge.vtt-transcribe.co.uk/health` fails for ~2 minutes | Route 53 health check (every 30 s) + alarm in us-east-1 |
 | `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; on by default (`monitor_production`, set false while production is deliberately down) |
 | `vtt-box-disk-high` | the root filesystem is at 80% or more | `monitor.sh` metric `DiskUsedPercent` |
+| `vtt-box-data-volume-high` | PostgreSQL's data volume (`/srv/vtt-pgdata`) is at 80% or more: a full volume stops the database | metric `DataVolumeUsedPercent`, published only while the volume is mounted |
 | `vtt-box-backup-stale` | `backup-state/last-success` is older than 26 hours or missing, or `backup-state/last-failure` exists | metric `BackupAgeHours` |
 | `vtt-box-update-failed` | `vtt-edge-update.service` (updates edge and production every 5 minutes) is in the failed state | metric `UpdateFailed` |
 | `vtt-box-silent` | no heartbeat for 15 minutes: the box is down or `vtt-monitor.timer` stopped | metric `Heartbeat`, missing data counts as breaching |
@@ -492,13 +493,20 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 Each alarm also emails when it returns to OK. There is no nightly edge smoke test on the box, so none is monitored: the
 `edge` health check covers "edge is up", and a failed update shows as `vtt-box-update-failed`.
 
-**How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes four custom
+**How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes up to five custom
 metrics into the CloudWatch namespace `VTT/Box` in `eu-west-2`. It runs the AWS CLI from the pinned image
 `amazon/aws-cli:2.22.35 (the image the backup uses)` with `--network host` (the host's own access to the instance
 role). The box's role (`vtt-box`, made in `backups.tf`) gets one more permission, `cloudwatch:PutMetricData` limited to that
 namespace, as the inline policy `vtt-box-monitor` in `monitoring.tf`: nothing to fill in. The backup state is read from
 `~/vtt-edge/backup-state/` (next to the script), where `backup-prod.sh` writes `last-success` and, after a failed run,
-`last-failure`. Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
+`last-failure`. `DataVolumeUsedPercent` is the used percentage of `/srv/vtt-pgdata` (`df` on it, only when `mountpoint` says it is mounted).
+Before the database migration nothing is mounted there, so `monitor.sh` leaves the metric out: no made-up 0 (it would
+read as a healthy, empty volume), and the alarm treats missing data as fine, so it does not fire for good before the
+volume exists. The trade-off: once the volume is mounted, a volume that later disappears also goes quiet instead of
+alarming. That is caught elsewhere: PostgreSQL fails its health check (`vtt-production-down`) and the nightly dump fails
+(`vtt-box-backup-stale`). To grow a volume that is filling up, see "Storage: no user data on the OS drive" below.
+
+Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
 not a fault in the monitor.
 
 **Production before it runs.** The apex answers 502 until production starts, so its health check would alarm at once.
@@ -535,13 +543,14 @@ Each command makes one alarm go to ALARM, send its email, and clear again (a sec
 | Alert | Command |
 | --- | --- |
 | Disk | `./monitor.sh --fire disk` (publishes 100%; the next 5-minute run restores the real value) |
+| Data volume | `./monitor.sh --fire data` (publishes 100% even before the volume is mounted; the next run restores the real value, or none) |
 | Backup | `./monitor.sh --fire backup` |
 | Update | `./monitor.sh --fire update` |
 | Heartbeat | `sudo systemctl stop vtt-monitor.timer`, wait 15 minutes for the alarm, then `sudo systemctl start vtt-monitor.timer` |
 | Edge or production down | from your own machine: `aws cloudwatch set-alarm-state --region us-east-1 --alarm-name vtt-edge-down --state-value ALARM --state-reason test` (it returns to OK within a minute, because the check is healthy) |
 | Budget | lower `monthly_budget_usd` to 1 and apply: the 50% actual alert arrives within a day (AWS bills lag); put it back to 25 after |
 
-The tests behind this: `tests/test_monitor.py` (stubbed `aws`, `df` and `systemctl`: every metric and every `--fire`),
+The tests behind this: `tests/test_monitor.py` (stubbed `aws`, `df`, `mountpoint` and `systemctl`: every metric and every `--fire`),
 `tests/test_tofu_monitoring.py` (thresholds, health checks, topics, the policy) and `tests/test_tofu_budget.py`.
 ## Backups and restore
 
