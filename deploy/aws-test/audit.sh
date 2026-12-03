@@ -48,9 +48,12 @@ echo "== on the box"
   ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
     "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" >"$boxout"
 ssh_status=$?
-tee -a "$out" <"$boxout"
+# audit-box.sh ends by printing "END box": without it the remote shell stopped part way (the sentinel is not shown).
+grep -vx 'END box' "$boxout" | tee -a "$out"
 if [ "$ssh_status" -ne 0 ]; then
   echo "FAIL box: could not run the box checks (ssh exit $ssh_status)" | tee -a "$out"
+elif ! grep -qx 'END box' "$boxout"; then
+  echo "FAIL box: the box checks stopped early (no 'END box' line)" | tee -a "$out"
 fi
 
 echo "== summary"

@@ -1,6 +1,6 @@
 #!/bin/sh
 # The box half of the exposure audit. Not run directly: audit.sh pipes audit-lib.sh and this file into `sh -s` over ssh.
-# Prints one "PASS|FAIL <id>: <detail>" line per check. Secret values are read but never printed.
+# Prints one "PASS|FAIL <id>: <detail>" line per check, then "END box". Secret values are read but never printed.
 DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
 cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 
@@ -83,3 +83,6 @@ sudo ufw status verbose | check_ufw "$AUDIT_UFW_PORTS"
 sudo fail2ban-client status | check_fail2ban
 swapon --show --noheadings --bytes | check_swap
 sudo cat /etc/docker/daemon.json | check_docker_logs
+
+# audit.sh treats a run without this line as a failure: it proves the script was read and run to the end.
+echo "END box"
