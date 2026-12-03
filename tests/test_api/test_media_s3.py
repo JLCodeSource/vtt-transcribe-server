@@ -79,6 +79,24 @@ def objects(s3: Any) -> dict[str, bytes]:
     return {o["Key"]: s3.get_object(Bucket=BUCKET, Key=o["Key"])["Body"].read() for o in found}
 
 
+def run_to_completion(job_id: str) -> list[bytes]:
+    """Run the job through the real worker path with a fake engine; returns the audio bytes the engine was given."""
+    heard: list[bytes] = []
+
+    class Transcriber:
+        def detect_language(self, path: Any) -> str:
+            heard.append(Path(path).read_bytes())
+            return "en"
+
+        def transcribe(self, _path: Any) -> str:
+            return "[00:00:00 - 00:00:05] hello\n[00:00:05 - 00:00:09] again"
+
+    with patch.object(tx, "make_transcriber", return_value=Transcriber()):
+        asyncio.run(tx.run_job(tx.jobs[job_id]))
+    assert tx.jobs[job_id]["status"] == "completed", tx.jobs[job_id].get("error")
+    return heard
+
+
 def test_an_upload_is_stored_in_s3_under_its_owner(client: TestClient, s3: Any) -> None:
     job_id = submit(client, login(client, "alice"))["job_id"]
     owner = tx.jobs[job_id]["user_id"]
@@ -89,20 +107,7 @@ def test_the_worker_refetches_a_lost_cache_and_drops_it_when_done(client: TestCl
     job_id = submit(client, login(client, "alice"))["job_id"]
     cache = media.current().job_dir(job_id)
     shutil.rmtree(cache)  # the box restarted, or the cache was trimmed, before the job ran
-    heard: list[bytes] = []
-
-    class Transcriber:
-        def detect_language(self, path: Any) -> str:
-            heard.append(Path(path).read_bytes())
-            return "en"
-
-        def transcribe(self, _path: Any) -> str:
-            return "[00:00 - 00:01] hello"
-
-    with patch.object(tx, "make_transcriber", return_value=Transcriber()):
-        asyncio.run(tx.run_job(tx.jobs[job_id]))
-    assert tx.jobs[job_id]["status"] == "completed", tx.jobs[job_id].get("error")
-    assert heard == [b"audio"]
+    assert run_to_completion(job_id) == [b"audio"]
     assert not cache.exists()  # nothing of the user's is left on the box once the job is done
 
 
@@ -169,16 +174,7 @@ def _finished_job(client: TestClient) -> tuple[str, dict[str, str]]:
     """A completed job whose cached audio was released when it finished: only the bucket has it."""
     alice = login(client, "alice")
     job_id = submit(client, alice)["job_id"]
-
-    class Transcriber:
-        def detect_language(self, _path: Any) -> str:
-            return "en"
-
-        def transcribe(self, _path: Any) -> str:
-            return "[00:00:00 - 00:00:05] hello\n[00:00:05 - 00:00:09] again"
-
-    with patch.object(tx, "make_transcriber", return_value=Transcriber()):
-        asyncio.run(tx.run_job(tx.jobs[job_id]))
+    run_to_completion(job_id)
     assert not media.current().job_dir(job_id).exists()
     return job_id, alice
 
