@@ -67,6 +67,12 @@ def inline_queue(monkeypatch):
     A plain ``TestClient(app)`` opens a fresh event loop for every request and closes it afterwards, so the real worker
     task, which lives on the loop of the request that started it, is cancelled whenever it has not finished by then.
     Tests that submit a job and then read its result use this instead of polling for a task that may have been dropped.
+
+    The pattern for background work in tests: never ``time.sleep`` and hope. Either use this fixture (the job is done
+    when the submit returns), or await the thing itself: read from the websocket (``receive_json`` blocks until the
+    server sends), collect what a handler sends in an ``asyncio.Queue`` and ``await`` it, or wait on an
+    ``asyncio.Event``. A ``wait_for`` deadline is a safety net, never a delay. Clean up any entry a test puts in the
+    shared ``jobs`` table, because this fixture drains every waiting entry it finds.
     """
     import asyncio
     import threading
