@@ -19,11 +19,15 @@ done
 
 printf '%s\n' "$ID" | grep -Eq '^[0-9]{8}T[0-9]{6}Z$' || { echo "ERROR: usage: recover-prod.sh <backup id like 20261202T030000Z> [--yes]" >&2; exit 1; }
 
+confirm_domain() { # $1: the prompt; refuses (exit 1) unless the production domain is typed (also on end of input)
+  printf '%s' "$1"
+  read -r answer || answer=""
+  [ "$answer" = "$PROD_DOMAIN" ] || { echo "ERROR: refusing: that is not $PROD_DOMAIN" >&2; exit 1; }
+}
+
 if [ -z "$YES" ]; then
   echo "This replaces the LIVE production database ($PROD_DOMAIN) with backup prod/$ID."
-  printf 'Type the production domain to go ahead: '
-  read -r answer || answer=""
-  [ "$answer" = "$PROD_DOMAIN" ] || { echo "ERROR: refusing: that is not $PROD_DOMAIN; nothing was changed" >&2; exit 1; }
+  confirm_domain 'Type the production domain to go ahead: '
 fi
 
 AWSCLI_IMAGE=amazon/aws-cli:2.22.35
@@ -106,9 +110,7 @@ else
     exit 1
   fi
   echo "The live database could not be dumped: restoring now overwrites it with no copy."
-  printf 'Type the domain again to restore anyway: '
-  read -r answer || answer=""
-  [ "$answer" = "$PROD_DOMAIN" ] || { echo "ERROR: refusing: that is not $PROD_DOMAIN" >&2; exit 1; }
+  confirm_domain 'Type the domain again to restore anyway: '
 fi
 
 step="restoring the dump (pg_restore --clean)"
