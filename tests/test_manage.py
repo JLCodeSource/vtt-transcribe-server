@@ -71,3 +71,18 @@ def test_promoting_a_pending_account_approves_it(maker: async_sessionmaker[Async
     asyncio.run(make_pending())
     assert manage.main(["promote", "carol@example.com"]) == 0
     assert account_field(maker, "carol@example.com", User.approval) == "approved"
+
+
+def test_list_marks_pending_accounts(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:
+    async def make_pending() -> None:
+        async with maker() as db:
+            db.add(User(email="carol@example.com", hashed_password="x", approval="pending"))
+            await db.commit()
+
+    asyncio.run(make_pending())
+    assert manage.main(["list"]) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "1\tadmin@example.com\tadmin",
+        "2\talice@example.com\t",
+        "3\tcarol@example.com\tpending",
+    ]
