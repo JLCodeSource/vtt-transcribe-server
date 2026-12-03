@@ -2,16 +2,13 @@
 
 import re
 
-from tests import TOFU_DIR
+from tests import TOFU_DIR, tofu_resource
 
 BACKUPS = (TOFU_DIR / "backups.tf").read_text()
 
 
 def block(rtype: str, name: str) -> str:
-    """The body of `resource "rtype" "name" { ... }` (up to the closing brace at column 0)."""
-    match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', BACKUPS, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"resource {rtype}.{name} not found in backups.tf"
-    return match.group(1)
+    return tofu_resource(BACKUPS, rtype, name)
 
 
 def assumed_by(role: str) -> list[str]:

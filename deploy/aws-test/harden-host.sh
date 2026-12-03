@@ -12,12 +12,15 @@
 #   - fail2ban: sshd jail (fail2ban-sshd.local).
 #   - swap: SWAP_SIZE (default 2G) swap file, active now and after reboots.
 #   - Docker: json-file log rotation (docker-daemon.json); Docker restarts only when that file changed.
-# HARDEN_ETC and HARDEN_SWAPFILE exist so the tests can run this against a temp dir.
+#   - Instance role: only production's server container may reach the metadata service (imds-guard.sh, at every boot).
+#   - PostgreSQL's data volume: formatted once and mounted by label at /srv/vtt-pgdata (mount-data-volume.sh).
+# HARDEN_ETC, HARDEN_SWAPFILE and HARDEN_SBIN exist so the tests can run this against a temp dir.
 set -eu
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ETC="${HARDEN_ETC:-/etc}"
 SWAPFILE="${HARDEN_SWAPFILE:-/swapfile}"
 SWAP_SIZE="${SWAP_SIZE:-2G}"
+SBIN="${HARDEN_SBIN:-/usr/local/sbin}"
 
 # Key-only SSH, no root login. Validated before sshd is reloaded, and removed again if sshd rejects it, so a bad file can
 # never survive to lock us out at the next sshd restart or reboot.
@@ -67,3 +70,13 @@ if ! cmp -s "$HERE/docker-daemon.json" "$ETC/docker/daemon.json"; then
   install -D -m 644 "$HERE/docker-daemon.json" "$ETC/docker/daemon.json"
   systemctl restart docker
 fi
+
+# The metadata hop limit is 2 so production's bridged server can use the box role; no other container may.
+install -D -m 755 "$HERE/imds-guard.sh" "$SBIN/vtt-imds-guard"
+install -D -m 644 "$HERE/vtt-imds-guard.service" "$ETC/systemd/system/vtt-imds-guard.service"
+systemctl daemon-reload
+systemctl enable vtt-imds-guard.service
+"$SBIN/vtt-imds-guard"
+
+# PostgreSQL's own volume (no user data on the root disk). Skips while OpenTofu has not attached it yet.
+"$HERE/mount-data-volume.sh"

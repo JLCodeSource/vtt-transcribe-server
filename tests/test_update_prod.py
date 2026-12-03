@@ -33,6 +33,7 @@ case "$last" in file://*) cat "${last#file://}" ;; *) exit 22 ;; esac
 ENV = (
     "PROD_SECRET_KEY=a\nPROD_SESSION_SECRET=b\nPROD_ENCRYPTION_KEY=c\nPROD_POSTGRES_PASSWORD=d\n"
     "PROD_SMTP_HOST=smtp.example.test\nPROD_SMTP_FROM=noreply@example.test\n"
+    "PROD_MEDIA_BUCKET=vtt-media-example\n"  # written by migrate-prod-storage.sh once the data has moved
 )
 
 
@@ -152,6 +153,19 @@ def test_production_waits_until_the_operator_has_filled_in_the_env(box: Box, key
 
     assert result.returncode == 0
     assert key in result.stdout
+    assert box.docker_calls == []
+
+
+def test_production_is_held_back_until_its_storage_has_been_migrated(box: Box) -> None:
+    """The new compose file binds the data volume and stores media in S3: running it before the migration has moved the
+    data would start production empty. migrate-prod-storage.sh writes PROD_MEDIA_BUCKET last, when everything is moved."""
+    (box.dir / ".env").write_text(ENV.replace("PROD_MEDIA_BUCKET=vtt-media-example\n", ""))
+
+    result = box.run()
+
+    assert result.returncode == 0
+    assert "SKIP production: storage not migrated yet" in result.stdout
+    assert "migrate-prod-storage.sh" in result.stdout
     assert box.docker_calls == []
 
 

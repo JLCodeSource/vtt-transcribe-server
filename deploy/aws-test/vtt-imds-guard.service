@@ -1,0 +1,13 @@
+# Installed by harden-host.sh. Applies imds-guard.sh at boot, before Docker starts any container, so no container but
+# production's server ever reaches the instance metadata service (the box role's credentials).
+[Unit]
+Description=vtt: only the production server's container may reach the instance metadata service
+Before=docker.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/vtt-imds-guard
+
+[Install]
+WantedBy=multi-user.target

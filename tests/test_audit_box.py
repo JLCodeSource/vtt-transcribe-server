@@ -20,6 +20,11 @@ PROBES = [
     ("check_maintenance", 'check_maintenance "$(env_value VTT_MAINTENANCE)"'),
     ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE"),
     ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
+    ("check_user_data_off_root", "findmnt -n -o TARGET --target /srv/vtt-pgdata/pgdata"),
+    ("check_user_data_off_root", "docker volume ls -q"),
+    ("check_user_data_off_root", "-type f -mmin +1440"),
+    ("check_imds_guard", "sudo iptables -S DOCKER-USER"),
+    ("check_imds_guard", "sudo iptables -S VTT-IMDS"),
 ]
 
 

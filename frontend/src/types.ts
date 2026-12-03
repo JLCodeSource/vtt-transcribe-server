@@ -85,17 +85,6 @@ export interface UploadOptions {
   retentionDays?: string;
 }
 
-export interface WebSocketMessage {
-  job_id: string;
-  status: JobStatus;
-  filename: string;
-  result?: string;
-  error?: string;
-  progress?: number;
-  detected_language?: string;
-  translated_to?: string;
-}
-
 /** One speaker as returned by GET /api/jobs/{id}/speakers. */
 export interface SpeakerInfo {
   id: string;

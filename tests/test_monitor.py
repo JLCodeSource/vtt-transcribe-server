@@ -169,5 +169,5 @@ def test_the_aws_cli_runs_from_a_pinned_image_that_can_reach_the_instance_role()
     image = re.search(r"amazon/aws-cli:([\w.]+)", text)
     assert image
     assert re.fullmatch(r"\d+\.\d+\.\d+", image.group(1)), "pin an exact version, never latest"
-    assert "--network host" in text, "IMDSv2 allows one hop: a bridged container cannot read the instance role"
+    assert "--network host" in text, "host network: the monitor reads the role as the host, untouched by imds-guard.sh"
     assert '--user "$(id -u):$(id -g)"' in text

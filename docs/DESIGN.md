@@ -31,7 +31,7 @@ restart **[done]**. Per job:
 | `translations` | `{language: {texts: [...], engine, source, created_at}}`: one entry per language, added by translating; the original is untouched |
 | `diarizations`, `active_diarization` | `[{id, label, num_speakers, method, created_at, turns, labels, names}]`: one entry per diarization run. `turns` are the raw diarizer output, `labels` the speaker id per segment (what merge/split edit), `names` the display names |
 | `result` | derived: the original text with the active diarization's names (`[HH:MM:SS - HH:MM:SS] Name: text`); used by the websocket and listings, never a translation |
-| `audio_path` | stored upload under `VTT_DATA_DIR/<job_id>/`, kept for sample clips + re-diarization, removed by `DELETE` or retention |
+| `audio_path` | stored upload under `VTT_DATA_DIR/<job_id>/`, kept for sample clips + re-diarization, removed by `DELETE` or retention. With `VTT_MEDIA_STORE=s3` that path is a cache: the upload lives in the bucket (`users/<user>/jobs/<job>/`) and is fetched back when needed (`vtt_server/media.py`) |
 | `status`, `step`, `progress`, `message`, `queue_position` | queue state: `step` is queued/detecting/transcribing/diarizing/translating/done; `progress` is 0..1 overall |
 | `retention_mode`, `retention_days`, `expires_at`, `downloaded_at` | retention policy and the computed deletion time |
 | `secret` | request-supplied API key, encrypted with `ENCRYPTION_KEY`, kept only until the job ends (never returned) |

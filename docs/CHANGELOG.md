@@ -12,6 +12,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 - Tokens now name the account id; tokens issued before the upgrade stop working, so everyone signs in again.
 - **Security:** an OAuth sign-in creates a new account only from an email the provider verified (`email_unverified`
   otherwise, which covers Microsoft); accounts already bound to their provider subject sign in as before.
+- **New:** uploaded audio can live in S3 instead of on the server's disk (`VTT_MEDIA_STORE=s3`, `VTT_MEDIA_BUCKET`;
+  credentials from the instance role, none in config). `VTT_DATA_DIR` then holds only a processing cache that is safe to
+  lose: a job finishing drops its copy, the worker and the speaker tools fetch the audio back when needed, and the
+  sweeper trims what is left. Deleting a job, retention expiry, the orphan sweep and account deletion delete the S3
+  objects. `transcription.stored_bytes(user_id)` reports a user's stored audio from either store. Local storage stays
+  the default.
 
 ## 0.3.0
 

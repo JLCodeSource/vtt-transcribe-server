@@ -112,9 +112,9 @@ def test_the_pinned_images_the_timers_and_stacks_run_are_kept_with_no_container(
 
 
 def test_the_pins_are_read_from_the_scripts_not_a_second_list(box: Box) -> None:
-    """Bump the alpine pin in backup-prod.sh: the new alpine is the one kept, the old one goes."""
-    backup = box.dir / "backup-prod.sh"
-    backup.write_text(backup.read_text().replace("TAR_IMAGE=alpine:3.20.3", "TAR_IMAGE=alpine:3.21.0"))
+    """Bump the alpine pin in migrate-prod-storage.sh: the new alpine is the one kept, the old one goes."""
+    migrate = box.dir / "migrate-prod-storage.sh"
+    migrate.write_text(migrate.read_text().replace("ALPINE_IMAGE=alpine:3.20.3", "ALPINE_IMAGE=alpine:3.21.0"))
     box.image("alpine:3.20.3")
     box.image("alpine:3.21.0")
 

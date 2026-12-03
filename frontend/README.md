@@ -70,7 +70,6 @@ frontend/
 ├── src/
 │   ├── components/          # Svelte components
 │   │   ├── FileUpload.svelte
-│   │   ├── ProgressView.svelte
 │   │   └── TranscriptViewer.svelte
 │   ├── App.svelte          # Root component
 │   ├── main.ts             # Entry point
