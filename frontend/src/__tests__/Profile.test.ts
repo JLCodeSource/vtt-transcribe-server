@@ -20,3 +20,41 @@ describe('the profile page with an incomplete profile response', () => {
     expect(screen.queryByText('Loading…')).toBeNull();
   });
 });
+
+describe('the plan on the profile page', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const show = async (over: Record<string, unknown>) => {
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) =>
+      url === '/api/profile' ? ok(makeProfile(over)) : ok([])
+    );
+    render(Profile, { token: 't' });
+    await screen.findByText('Storage');
+  };
+
+  it('names the tier, its retention and the storage allowance', async () => {
+    await show({
+      tier: 'extended',
+      tier_retention: { mode: 'keep', days: null },
+      effective_retention: { mode: 'keep', days: null },
+      storage: { used_bytes: 1024 * 1024, cap_bytes: 5 * 1024 * 1024 },
+    });
+    expect(screen.getByText('extended')).toBeTruthy();
+    expect(screen.getByText(/Your plan keeps results until you delete them/)).toBeTruthy();
+    expect(screen.getByText(/Using 1.0 MB of 5.0 MB/)).toBeTruthy();
+  });
+
+  it('says how long results are kept when the plan holds them for days', async () => {
+    await show({ tier_retention: { mode: 'hold', days: 90 } });
+    expect(screen.getByText(/Your plan keeps results for 90 days/)).toBeTruthy();
+  });
+
+  it('shows what is in force when an administrator has set it differently', async () => {
+    await show({
+      tier_retention: { mode: 'hold', days: 90 },
+      effective_retention: { mode: 'hold', days: 3 },
+    });
+    expect(screen.getByText(/In force now: 3 days/)).toBeTruthy();
+  });
+});

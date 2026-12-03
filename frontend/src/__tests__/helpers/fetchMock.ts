@@ -20,6 +20,8 @@ export const makeProfile = (over: Record<string, unknown> = {}) => ({
   retention_mode: 'default',
   retention_days: null,
   effective_retention: { mode: 'hold', days: 7 },
+  tier: 'basic',
+  tier_retention: { mode: 'hold', days: 7 },
   platform_retention: { mode: 'hold', days: 7 },
   notify_job_ready: true,
   email_enabled: false,
