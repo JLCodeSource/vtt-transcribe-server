@@ -19,6 +19,14 @@ def client():
     return TestClient(app)
 
 
+def _drain(queue: asyncio.Queue) -> list[dict]:
+    """Everything currently in a job's progress queue."""
+    events = []
+    while not queue.empty():
+        events.append(queue.get_nowait())
+    return events
+
+
 @pytest.fixture
 def sample_audio_file():
     """Create sample audio file bytes for testing."""
@@ -728,12 +736,7 @@ class TestProgressEventsInTranscription:
         assert isinstance(queue, asyncio.Queue)
 
         # Drain queue and verify events were emitted
-        events = []
-        while not queue.empty():
-            try:
-                events.append(queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+        events = _drain(queue)
 
         # Assert that at least one progress event was emitted
         assert len(events) >= 1, f"Expected at least 1 progress event, got {len(events)}"
@@ -765,12 +768,7 @@ class TestProgressEventsInTranscription:
         assert "progress_updates" in jobs[job_id], "Progress queue not found"
 
         queue = jobs[job_id]["progress_updates"]
-        events = []
-        while not queue.empty():
-            try:
-                events.append(queue.get_nowait())
-            except asyncio.QueueEmpty:
-                break
+        events = _drain(queue)
 
         # Assert language-related events were emitted
         language_events = [e for e in events if e.get("type") == "language"]
@@ -801,9 +799,7 @@ class TestProgressEventsInTranscription:
         # inline_queue ran the job to its end, so every event is already queued
         # Check for translation events in progress
         queue = jobs[job_id]["progress_updates"]
-        events = []
-        while not queue.empty():
-            events.append(queue.get_nowait())
+        events = _drain(queue)
 
         translation_events = [e for e in events if e.get("type") == "translation"]
         assert any("Spanish" in e["message"] for e in translation_events), events
