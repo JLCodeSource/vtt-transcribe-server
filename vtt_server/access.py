@@ -9,6 +9,7 @@ from fastapi import Depends, HTTPException, Request, status
 
 from vtt_server import retention
 from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
+from vtt_server.jobqueue import ACTIVE
 from vtt_server.models import User
 
 
@@ -100,7 +101,7 @@ def check_capacity(user: User) -> None:
     total = _int_env("VTT_MAX_ACTIVE_JOBS", 50)
     if not per_user and not total:
         return
-    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in {"pending", "processing"}]
+    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in ACTIVE]
     if per_user and sum(1 for j in active if j.get("user_id") == user.id) >= per_user:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

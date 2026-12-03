@@ -12,8 +12,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from vtt_server import media
+from vtt_server.jobqueue import ACTIVE
 
-ACTIVE = {"pending", "processing"}  # queued or running: the recording is still needed
 OUTPUT_KEYS = ("result", "raw_transcript", "segments", "translations", "diarizations")  # the texts a finished job keeps
 
 
