@@ -21,7 +21,7 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import duration, mailer, media, retention, versions
+from vtt_server import duration, mailer, media, retention, usage, versions
 from vtt_server.access import (
     check_capacity,
     limit_job_submission,
@@ -29,7 +29,6 @@ from vtt_server.access import (
     policy_or_422,
     public_view,
     storage_cap,
-    storage_used,
 )
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
@@ -408,7 +407,7 @@ async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> in
     path = _input_path(job["job_id"], _supported_extension(file.filename))
     directory = path.parent
     cap = storage_cap(user)
-    used = storage_used(job.get("user_id")) if cap is not None else 0
+    used = (await usage.of_user(job.get("user_id"))).audio if cap is not None else 0
     try:
         size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
         if size == 0:

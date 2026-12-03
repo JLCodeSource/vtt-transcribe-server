@@ -44,19 +44,6 @@ def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-def storage_used_by_user() -> dict[int | None, int]:
-    """Bytes of audio held on disk, for every user at once (one pass over the jobs)."""
-    used: dict[int | None, int] = defaultdict(int)
-    for job in _jobs().values():
-        used[job.get("user_id")] += int(job.get("file_size") or 0)
-    return used
-
-
-def storage_used(user_id: int | None) -> int:
-    """Bytes of audio the user's jobs currently hold on disk."""
-    return sum(int(j.get("file_size") or 0) for j in _jobs().values() if j.get("user_id") == user_id)
-
-
 # Internals that are bulky, secret or not JSON-serialisable; speaker data has its own endpoints.
 _HIDDEN = {
     "progress_updates", "segments", "speaker_names", "translations", "diarizations", "dia_seq", "schema",

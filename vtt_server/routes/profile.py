@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer, retention
-from vtt_server.access import policy_or_422, storage_cap, storage_used
+from vtt_server import mailer, retention, usage
+from vtt_server.access import policy_or_422, storage_cap
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
@@ -87,7 +87,7 @@ async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
         "email_enabled": mailer.email_configured(),
         "default_options": _default_options(user),
         "tier": user.tier_name,
-        "storage": {"used_bytes": storage_used(user.id), "cap_bytes": storage_cap(user)},
+        "storage": {"used_bytes": (await usage.of_user(user.id)).audio, "cap_bytes": storage_cap(user)},
         "has_openai_key": key is not None,
         "openai_key_hint": _hint(key),
     }
