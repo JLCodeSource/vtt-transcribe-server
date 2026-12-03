@@ -305,7 +305,7 @@ class TestEngineSeam:
         r = client.post("/api/transcribe", files={"file": ("t.mp3", io.BytesIO(b"x"), "audio/mpeg")})
         assert r.status_code == 422
 
-    def test_diarize_only_stores_turns_as_speakers(self, client):
+    def test_diarize_only_stores_turns_as_speakers(self, client, inline_queue):
         with patch("vtt_server.routes.transcription.run_diarizer", return_value=[(0, 3, "SPEAKER_00"), (3, 9, "SPEAKER_01")]):
             r = client.post("/api/diarize", files={"file": ("t.mp3", io.BytesIO(b"x"), "audio/mpeg")})
             job_id = r.json()["job_id"]
