@@ -115,6 +115,11 @@ async def register(user_data: UserCreate, background: BackgroundTasks, db: Async
     return new_user
 
 
+def _bearer(user: User) -> Token:
+    """A fresh access token for ``user``, saying whether they still have to change their password."""
+    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
+
+
 @router.post("/token", response_model=Token, dependencies=[Depends(login_limiter)])
 async def login(
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
@@ -138,7 +143,7 @@ async def login(
     if not user.email_verified:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=email_verification.CHECK_YOUR_EMAIL)
 
-    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
+    return _bearer(user)
 
 
 @router.get("/me", response_model=UserResponse)
@@ -180,4 +185,4 @@ async def change_password(
     current_user.must_change_password = False
     db.add(current_user)
     await db.commit()
-    return Token(access_token=issue_token(current_user), token_type="bearer")  # noqa: S106 -- "bearer" is the OAuth token type, not a password
+    return _bearer(current_user)
