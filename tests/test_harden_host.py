@@ -170,7 +170,7 @@ def test_it_installs_and_applies_the_imds_guard_and_keeps_it_across_reboots(box:
     unit = box.etc / "systemd/system/vtt-imds-guard.service"
     assert unit.read_text() == (AWS_TEST_DIR / "vtt-imds-guard.service").read_text()
     assert "systemctl enable vtt-imds-guard.service" in box.calls
-    assert any(call.startswith("iptables -I DOCKER-USER") for call in box.calls)  # applied now, not only at boot
+    assert "iptables -A VTT-IMDS -j DROP" in box.calls  # applied now, not only at boot
 
 
 def test_it_mounts_the_postgresql_volume_when_it_is_attached(box: Box) -> None:
