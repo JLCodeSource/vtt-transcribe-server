@@ -87,7 +87,14 @@ Failed and cancelled jobs follow the same policy from their end time. Resolution
 default, the user's tier, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). Tiers (`tiers` table, `users.tier_name`,
 default `basic`) and the override (`users.override_retention_*`) are managed through `routes/admin_tiers.py` and `routes/admin.py`;
 after a change, `transcription.reapply_retention(user)` re-resolves the user's jobs, using `chosen_retention` (what the
-submitter picked, or null) stored with each job. A tier's `buffer_bytes` is where the rolling upload buffer reads its size. `expires_at` is recomputed whenever the policy or
+submitter picked, or null) stored with each job. A tier's `buffer_bytes` is where the rolling upload buffer reads its size.
+
+`users.tier_name` has a foreign key to `tiers.name` on databases created with tiers, but not on databases that existed
+before: the start-up migration (`_add_missing_columns`) only adds columns, never constraints. That is safe because the
+default tier is seeded in the same start-up, before any request; the only writers of `tier_name` are the column default
+(`basic`) and `PUT /admin/users/{id}/tier`, which looks the tier up first (404 if absent); and `DELETE /admin/tiers/{name}`
+refuses a tier that has users and the default tier. So no path can leave a user pointing at a missing tier; the constraint
+is a backstop on new databases, not something the application relies on. `expires_at` is recomputed whenever the policy or
 `downloaded_at` changes. The sweeper (`app._sweep_loop`, every `VTT_SWEEP_INTERVAL_SECONDS`) calls
 `retention.sweep(jobs, delete, now)`, which removes expired finished jobs (memory, audio directory, DB row); `now` is a
 parameter, so tests inject the clock. Running or queued jobs are never swept.
