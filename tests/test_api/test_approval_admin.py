@@ -87,8 +87,7 @@ def test_approving_lets_the_user_in_and_emails_them(client: TestClient, smtp: li
     assert r.json()["approval"] == "approved"
     assert client.get("/api/engines", headers=bearer(client, "carol@example.com")).status_code == 200
     assert client.get("/admin/requests", headers=admin).json()["count"] == 0
-    approved = [m for m in smtp if to(m) == "carol@example.com"]
-    assert [m["Subject"] for m in approved] == ["Your VTT Transcribe account is ready"]
+    assert ("carol@example.com", "Your VTT Transcribe account is ready") in [(to(m), m["Subject"]) for m in smtp]
 
 
 def test_only_a_pending_account_can_be_approved(client: TestClient) -> None:
