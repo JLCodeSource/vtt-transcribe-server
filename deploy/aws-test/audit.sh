@@ -1,7 +1,7 @@
 #!/bin/sh
 # Exposure audit for the AWS box. Run from your laptop; safe to re-run (read-only: it changes nothing).
 #   deploy/aws-test/audit.sh <box-ip-or-host> [ssh-key]
-# Prints PASS/FAIL per check and exits 1 if any failed. deploy.sh runs it at its end and fails the deploy on a FAIL. See docs/AWS_EDGE.md ("Security audit") for the check list.
+# Prints PASS/FAIL per check and exits 1 if any failed, or if the box checks could not run to the end (ssh failed, no "END box"). deploy.sh runs it at its end and fails the deploy on a FAIL. See docs/AWS_EDGE.md ("Security audit") for the check list.
 # Run it from an allow-listed address: the port scan then sees 22 as well as 80/443. From elsewhere only 80/443 should
 # answer. Edge is reachable only through Caddy: 8000 (and 8080) must be closed.
 # Overrides (environment variables):
@@ -17,7 +17,8 @@ REPO="$(cd "$HERE/../.." && pwd)"
 . "$HERE/audit-lib.sh" # sets the AUDIT_ALLOWED_PORTS / AUDIT_PINNED_IMAGES defaults
 
 out=$(mktemp)
-trap 'rm -f "$out"' EXIT
+boxout=$(mktemp)
+trap 'rm -f "$out" "$boxout"' EXIT
 
 echo "== from here: what the internet can reach"
 # 1-1024, plus the usual database / docker / dev-server / mail ports (mailpit 1025 and 8025 among them).
@@ -42,9 +43,19 @@ fi
 cat "$out"
 
 echo "== on the box"
+box_fail() { echo "FAIL box: $1" | tee -a "$out"; }
+# Into a file, not a pipe: dash has no pipefail, and a pipe would hide ssh's exit status behind tee's.
 { cat "$HERE/audit-lib.sh" "$HERE/audit-box.sh"; } |
   ssh -i "$KEY" -o BatchMode=yes -o StrictHostKeyChecking=accept-new "ubuntu@$HOST" \
-    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" | tee -a "$out"
+    "AUDIT_ALLOWED_PORTS='$AUDIT_ALLOWED_PORTS' AUDIT_PINNED_IMAGES='$AUDIT_PINNED_IMAGES' sh -s" >"$boxout"
+ssh_status=$?
+# audit-box.sh ends by printing "END box": without it the remote shell stopped part way (the sentinel is not shown).
+grep -vx 'END box' "$boxout" | tee -a "$out"
+if [ "$ssh_status" -ne 0 ]; then
+  box_fail "could not run the box checks (ssh exit $ssh_status)"
+elif ! grep -qx 'END box' "$boxout"; then
+  box_fail "the box checks stopped early (no 'END box' line)"
+fi
 
 echo "== summary"
 fails=$(grep -c '^FAIL' "$out")
