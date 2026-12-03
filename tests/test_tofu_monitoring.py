@@ -78,6 +78,7 @@ def test_an_uptime_alarm_fires_when_the_health_check_reports_down_and_emails_on_
     ("name", "metric", "operator", "threshold"),
     [
         ("disk", "DiskUsedPercent", "GreaterThanOrEqualToThreshold", "80"),
+        ("data_volume", "DataVolumeUsedPercent", "GreaterThanOrEqualToThreshold", "80"),
         ("backup", "BackupAgeHours", "GreaterThanThreshold", "26"),
         ("update", "UpdateFailed", "GreaterThanOrEqualToThreshold", "1"),
     ],
@@ -92,6 +93,24 @@ def test_each_on_box_metric_has_an_alarm_on_the_documented_threshold(
     assert attr(body, "comparison_operator") == operator
     assert attr(body, "threshold") == threshold
     assert re.search(r"alarm_actions\s*=\s*\[aws_sns_topic\.alerts\.arn\]", body)
+
+
+def test_the_data_volume_alarm_is_named_and_emails_like_the_root_disk_alarm() -> None:
+    alarms = blocks("aws_cloudwatch_metric_alarm")
+    root, data = alarms["disk"], alarms["data_volume"]
+
+    assert attr(data, "alarm_name") == "vtt-box-data-volume-high"
+    assert attr(data, "alarm_actions") == attr(root, "alarm_actions")
+    assert attr(data, "ok_actions") == attr(root, "ok_actions"), "it emails when it clears, too"
+    for setting in ("statistic", "period", "evaluation_periods"):
+        assert attr(data, setting) == attr(root, setting)
+
+
+def test_a_missing_data_volume_metric_does_not_alarm_because_monitor_sh_omits_it_until_the_volume_is_mounted() -> None:
+    """monitor.sh publishes nothing for the data volume before the migration; the alarm must not fire for good."""
+    body = blocks("aws_cloudwatch_metric_alarm")["data_volume"]
+
+    assert attr(body, "treat_missing_data") == "notBreaching"
 
 
 def test_a_missing_heartbeat_alarms_because_the_box_or_its_timer_is_dead() -> None:
