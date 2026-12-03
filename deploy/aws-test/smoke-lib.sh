@@ -29,7 +29,18 @@ check_health() {
 }
 
 # check_signin <status>: stdin is the body of GET / (the web UI's shell, which draws the sign-in page in the browser).
-check_signin() { :; }
+check_signin() {
+  body=$(cat)
+  problems=""
+  [ "$1" = 200 ] || problems=" status ${1:-none}, not 200"
+  printf '%s' "$body" | grep -q 'id="app"' || problems="$problems no web UI root (id=\"app\") in the page"
+  verdict signin "$problems" "the sign-in page is not served:" "the web UI is served (the sign-in page draws in it)"
+}
 
 # check_api_refusal <status>: the status of an API route that needs a token (GET /api/profile), asked for without one.
-check_api_refusal() { :; }
+check_api_refusal() {
+  case "$1" in
+    401 | 403) verdict api-auth "" "" "a request without a token is refused ($1)" ;;
+    *) verdict api-auth " status ${1:-none}, want 401 or 403" "an API route is not refusing a request without a token:" "" ;;
+  esac
+}
