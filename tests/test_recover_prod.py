@@ -5,13 +5,12 @@ docker is a stub that records its arguments and plays aws (downloads write small
 directory), pg_restore, psql and the server's health check, so the tests need neither Docker nor AWS.
 """
 
-import os
 import subprocess
 from pathlib import Path
 
 import pytest
 
-from tests import AWS_TEST_DIR, write_executable
+from tests import AWS_TEST_DIR, run_with_stub_bin, write_executable
 
 SCRIPT = AWS_TEST_DIR / "recover-prod.sh"
 DOMAIN = "vtt-transcribe.co.uk"
@@ -39,15 +38,7 @@ class Box:
         self.log.write_text("")
 
     def run(self, *args: str, stdin: str = "", **env: str) -> subprocess.CompletedProcess[str]:
-        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
-        return subprocess.run(
-            [str(self.dir / "recover-prod.sh"), *args],
-            input=stdin,
-            capture_output=True,
-            text=True,
-            env=full_env,
-            check=False,
-        )
+        return run_with_stub_bin(self.dir / "recover-prod.sh", args, self.bin, self.log, stdin, **env)
 
     @property
     def calls(self) -> list[str]:

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, PROD_COMPOSE, write_executable
+from tests import AWS_TEST_DIR, PROD_COMPOSE, run_with_stub_bin, write_executable
 
 SCRIPT = AWS_TEST_DIR / "restore-prod-backup.sh"
 SCRATCH_COMPOSE = AWS_TEST_DIR / "compose.restore.yml"
@@ -65,10 +65,7 @@ class Box:
         self.log.write_text("")
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
-        return subprocess.run(
-            [str(self.dir / "restore-prod-backup.sh"), *args], capture_output=True, text=True, env=full_env, check=False
-        )
+        return run_with_stub_bin(self.dir / "restore-prod-backup.sh", args, self.bin, self.log, **env)
 
     @property
     def calls(self) -> list[str]:

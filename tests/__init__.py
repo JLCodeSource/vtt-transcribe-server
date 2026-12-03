@@ -1,6 +1,8 @@
 """Tests for vtt-transcribe-server."""
 
+import os
 import re
+import subprocess
 from pathlib import Path
 
 # The AWS edge box's deploy files, shared by the tests that read them
@@ -40,3 +42,11 @@ def tofu_resource(text: str, rtype: str, name: str) -> str:
     match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
     assert match, f"resource {rtype}.{name} not found"
     return match.group(1)
+
+
+def run_with_stub_bin(
+    script: Path, args: tuple[str, ...], bin_dir: Path, log: Path, stdin: str = "", **env: str
+) -> subprocess.CompletedProcess[str]:
+    """Run a host script with `bin_dir` first on PATH (its stub docker/aws) and $LOG naming the file the stubs record to."""
+    full_env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "LOG": str(log), **env}
+    return subprocess.run([str(script), *args], input=stdin, capture_output=True, text=True, env=full_env, check=False)
