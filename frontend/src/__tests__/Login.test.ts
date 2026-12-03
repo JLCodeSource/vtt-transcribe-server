@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent } from '@testing-library/svelte';
+import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
 import Login from '../components/Login.svelte';
 
-import { installFetchMock } from './helpers/fetchMock';
+import { installFetchMock, noProviders } from './helpers/fetchMock';
 
 // Mock fetch globally
 const fetchMock = installFetchMock();
@@ -11,10 +11,7 @@ describe('Login', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     // Mock OAuth providers fetch that happens on mount
-    fetchMock.mockResolvedValue({
-      ok: false,
-      json: async () => ({ providers: [] }),
-    });
+    fetchMock.mockResolvedValue(noProviders);
   });
 
   it('renders login form', () => {
@@ -106,5 +103,54 @@ describe('Login', () => {
         },
       })
     );
+  });
+
+  describe('OAuth providers', () => {
+    const providers = (names: unknown) => ({ ok: true, json: async () => ({ providers: names }) });
+
+    it('offers a button per provider the server lists, with its icon and a capitalised name', async () => {
+      fetchMock.mockResolvedValue(providers(['google', 'github', 'microsoft', 'okta']));
+      render(Login);
+
+      for (const [name, icon] of [
+        ['Google', '🔍'],
+        ['Github', '🐙'],
+        ['Microsoft', '🪟'],
+        ['Okta', '🔐'], // an unknown provider gets the generic key icon
+      ]) {
+        const button = await screen.findByRole('button', { name: `${icon} Continue with ${name}` });
+        expect(button).toBeTruthy();
+      }
+      expect(fetchMock).toHaveBeenCalledWith('/oauth/providers');
+    });
+
+    it('sends the browser to the provider login URL on click', async () => {
+      fetchMock.mockResolvedValue(providers(['github']));
+      const original = window.location;
+      const location = { href: 'http://localhost/' };
+      Object.defineProperty(window, 'location', { value: location, configurable: true });
+      try {
+        render(Login);
+        await fireEvent.click(await screen.findByRole('button', { name: /continue with github/i }));
+        expect(location.href).toBe('/oauth/login/github');
+      } finally {
+        Object.defineProperty(window, 'location', { value: original, configurable: true });
+      }
+    });
+
+    it('shows no OAuth section when the response has no providers key', async () => {
+      fetchMock.mockResolvedValue({ ok: true, json: async () => ({}) });
+      render(Login);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(screen.queryByText(/continue with/i)).toBeNull();
+    });
+
+    it('shows no OAuth section when the providers request fails', async () => {
+      fetchMock.mockRejectedValue(new Error('offline'));
+      render(Login);
+      await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+      expect(screen.queryByText(/continue with/i)).toBeNull();
+      expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy();
+    });
   });
 });
