@@ -221,15 +221,13 @@
     return data.access_token as string;
   }
 
-  async function handleLogin(event: CustomEvent<{ email: string; password: string }>) {
+  // Run a sign-in or sign-up request with the form's loading flag and error message handled in one place.
+  async function withLoginState(action: () => Promise<void>) {
     loginLoading = true;
     loginError = '';
 
     try {
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
+      await action();
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
     } finally {
@@ -237,11 +235,16 @@
     }
   }
 
-  async function handleRegister(event: CustomEvent<{ email: string; password: string }>) {
-    loginLoading = true;
-    loginError = '';
+  const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(async () =>
+      startSession(
+        await loginWithPassword(event.detail.email, event.detail.password),
+        event.detail.email
+      )
+    );
 
-    try {
+  const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(async () => {
       const registerResponse = await fetch('/auth/register', {
         method: 'POST',
         headers: {
@@ -262,12 +265,7 @@
         await loginWithPassword(event.detail.email, event.detail.password),
         event.detail.email
       );
-    } catch (error: unknown) {
-      loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
-    } finally {
-      loginLoading = false;
-    }
-  }
+    });
 
   function handleLogout() {
     isAuthenticated = false;
