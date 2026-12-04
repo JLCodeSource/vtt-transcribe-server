@@ -16,10 +16,18 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 . "$HERE/audit-lib.sh" # verdict()
 . "$HERE/smoke-lib.sh"
 
-out=$(mktemp)
-body=$(mktemp)
-audit_out=$(mktemp)
+# A failed mktemp leaves an empty path: stop rather than lose a probe's body and report a bogus verdict.
+out=""
+body=""
+audit_out=""
 trap 'rm -f "$out" "$body" "$audit_out"' EXIT
+for name in out body audit_out; do
+  file=$(mktemp) || {
+    echo "smoke.sh: mktemp failed (TMPDIR=${TMPDIR:-unset}); cannot run the probes" >&2
+    exit 2
+  }
+  eval "$name=\$file"
+done
 
 # probe <path>: the status of GET <path> (000 when nothing answers); the body is left in $body.
 probe() {
