@@ -21,7 +21,7 @@ def test_the_poller_brings_up_caddy_with_the_server() -> None:
 
 
 def test_the_poller_lets_compose_recreate_caddy_when_its_environment_changes() -> None:
-    """The maintenance switch reaches Caddy only by recreating it: compose does that when a VTT_MAINTENANCE_* switch changes."""
+    """The maintenance switches reach Caddy only by recreating it: compose does that when one of them changes."""
     up = poller_up_line()
 
     assert "--no-recreate" not in up
