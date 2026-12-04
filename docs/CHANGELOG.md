@@ -4,6 +4,10 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** personal API tokens expire. `POST /api/tokens` takes `expires_in_days` (1 to 3650, default 90, `null` for
+  never); an expired token is refused with 401 and is not marked as used. The Profile page lists a user's tokens (name,
+  prefix, created, last used, expires), makes one (shown once) and revokes one. Start-up adds `personal_access_tokens.expires_at`;
+  tokens made before this have no expiry.
 - **Change:** passwords are hashed with `bcrypt` directly; the unmaintained `passlib` is gone, so `bcrypt` is no longer
   capped below 5 and the test suite needs no warning filter. The hash format is unchanged (bcrypt `$2b$`, cost 12), so
   every existing password keeps working and nothing needs migrating. Hashing a password over 72 bytes now raises instead of

@@ -214,3 +214,20 @@ export interface RegistrationRequestList {
   count: number;
   requests: RegistrationRequest[];
 }
+
+/** A personal API token as listed by GET /api/tokens (never the token itself). */
+export interface PersonalToken {
+  id: number;
+  name: string;
+  /** the first characters of the token, to tell tokens apart */
+  prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  /** null: never expires */
+  expires_at: string | null;
+}
+
+/** The response to making a token: the only time the token itself is shown. */
+export interface CreatedToken extends PersonalToken {
+  token: string;
+}

@@ -3,6 +3,7 @@
   import type { DiarizationVersion, TranscriptSegment, VersionsResponse } from '../types';
   import { authHeaders, exportQuery } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
+  import { dateTimeLabel } from '../format';
 
   interface Props {
     segments: TranscriptSegment[];
@@ -100,7 +101,7 @@
     void guarded(() => ondelete?.(kind, id));
   }
 
-  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '');
+  const when = (iso?: string) => (iso ? dateTimeLabel(iso) : '');
   // "2 speakers · 11/22/2026, 9:30 AM": the count is only added when the name does not already say it
   function versionLabel(d: DiarizationVersion): string {
     const count = /speaker|found/i.test(d.label)

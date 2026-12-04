@@ -1,16 +1,19 @@
 <script lang="ts">
-  import { retentionLabel, sizeLabel, usedOfLabel } from '../format';
+  import { dateLabel, retentionLabel, sizeLabel, usedOfLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
+    createToken,
     deleteAccount,
     fetchProfile,
+    fetchTokens,
     removeOpenAIKey,
+    revokeToken,
     setOpenAIKey,
     updateProfile,
   } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
-  import type { Profile } from '../types';
+  import type { PersonalToken, Profile } from '../types';
 
   interface Props {
     token: string;
@@ -23,11 +26,18 @@
   let languages: string[] = $state(TRANSLATION_LANGUAGES);
   loadLanguages().then((l) => (languages = l));
 
-  type Section = 'retention' | 'defaults' | 'key' | 'email' | 'password' | 'account' | 'page';
+  type Section =
+    'tokens' | 'retention' | 'defaults' | 'key' | 'email' | 'password' | 'account' | 'page';
 
   let profile: Profile | null = $state(null);
   // Feedback is shown inside the section that was saved, so it is clear what it refers to.
   let status: { section: Section; kind: 'success' | 'error'; text: string } | null = $state(null);
+
+  let tokens: PersonalToken[] = $state([]);
+  let tokenName = $state('');
+  let tokenDays = $state('90');
+  // The token itself, shown once: it is not kept anywhere on the server and cannot be fetched again.
+  let newToken: string | null = $state(null);
 
   let mode = $state('default');
   let days = $state('7');
@@ -67,7 +77,16 @@
     }
   }
 
-  onMount(() => run('page', async () => load(await fetchProfile()), ''));
+  onMount(() =>
+    run(
+      'page',
+      async () => {
+        load(await fetchProfile());
+        tokens = await fetchTokens();
+      },
+      ''
+    )
+  );
 
   const save = async (patch: Parameters<typeof updateProfile>[0]) =>
     load(await updateProfile(patch));
@@ -106,6 +125,29 @@
         keyInput = '';
       },
       'API key saved'
+    );
+  const makeToken = () =>
+    run(
+      'tokens',
+      async () => {
+        const made = await createToken(
+          tokenName.trim(),
+          tokenDays === 'never' ? null : Number(tokenDays)
+        );
+        newToken = made.token;
+        tokenName = '';
+        tokens = await fetchTokens();
+      },
+      ''
+    );
+  const revoke = (t: PersonalToken) =>
+    run(
+      'tokens',
+      async () => {
+        await revokeToken(t.id);
+        tokens = tokens.filter((x) => x.id !== t.id);
+      },
+      `Revoked ${t.name}`
     );
   const removeKey = () => run('key', async () => load(await removeOpenAIKey()), 'API key removed');
   const savePassword = () =>
@@ -313,6 +355,82 @@
             This server has no email configured, so nothing is sent for now.
           </p>{/if}
         {@render feedback('email')}
+      </section>
+
+      <section class="section">
+        <h3>API tokens</h3>
+        <p class="help">
+          Personal tokens let a program such as the MCP server or a script act as you. Treat them
+          like passwords.
+        </p>
+        {#if tokens.length}
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th>Expires</th><th
+                  ></th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each tokens as t (t.id)}
+                  <tr>
+                    <td>{t.name}</td>
+                    <td><code>{t.prefix}</code></td>
+                    <td>{dateLabel(t.created_at)}</td>
+                    <td>{t.last_used_at ? dateLabel(t.last_used_at) : 'Never used'}</td>
+                    <td>{t.expires_at ? dateLabel(t.expires_at) : 'Never expires'}</td>
+                    <td>
+                      <button
+                        type="button"
+                        class="danger"
+                        aria-label="Revoke {t.name}"
+                        onclick={() => revoke(t)}
+                      >
+                        Revoke
+                      </button>
+                    </td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {:else}
+          <p class="muted">No tokens yet.</p>
+        {/if}
+        <div class="form-grid">
+          <label class="field">
+            <span>Token name</span>
+            <input
+              type="text"
+              maxlength="100"
+              placeholder="claude desktop"
+              bind:value={tokenName}
+              aria-label="Token name"
+            />
+          </label>
+          <label class="field">
+            <span>Expires</span>
+            <select bind:value={tokenDays} aria-label="Token expiry">
+              <option value="30">In 30 days</option>
+              <option value="90">In 90 days</option>
+              <option value="365">In a year</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="primary" disabled={!tokenName.trim()} onclick={makeToken}>
+            Create token
+          </button>
+        </div>
+        {#if newToken}
+          <p class="notice success" role="status">
+            Copy your new token now: it will not be shown again.
+            <code>{newToken}</code>
+          </p>
+        {/if}
+        {@render feedback('tokens')}
       </section>
 
       {#if !profile.oauth_provider}

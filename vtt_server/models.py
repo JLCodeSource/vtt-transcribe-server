@@ -148,6 +148,7 @@ class PersonalAccessToken(Base):
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)  # None: never expires
 
     def __repr__(self) -> str:
         return f"<PersonalAccessToken(id={self.id}, user_id={self.user_id}, prefix={self.prefix})>"
