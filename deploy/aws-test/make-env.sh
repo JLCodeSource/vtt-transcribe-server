@@ -33,9 +33,13 @@ add SMTP_FROM noreply@vtt.test
 # Contact address for Let's Encrypt expiry notices (Caddyfile). A role address on the domain, so no personal address is
 # in the repo; pass ACME_EMAIL=... when the file is first created, or edit .env, to use another.
 add ACME_EMAIL "${ACME_EMAIL:-admin@vtt-transcribe.co.uk}"
-# Maintenance switch (Caddyfile): "on" makes both sites answer 503 except /health. The operator sets it (docs/AWS_EDGE.md,
-# "Maintenance mode"); added once as off and never rewritten here, so a deploy keeps whatever was chosen.
-add VTT_MAINTENANCE off
+# Maintenance switches (Caddyfile), one per site: "on" makes that site answer 503 except /health. The operator sets them
+# (docs/AWS_EDGE.md, "Maintenance mode"); each is added only when missing and never rewritten, so a deploy keeps whatever
+# was chosen. A box that still has the older single VTT_MAINTENANCE gets its value copied into both, so adding the keys
+# never opens a site; a new box starts off.
+legacy_maintenance=$(sed -n 's/^VTT_MAINTENANCE=//p' "$ENV_FILE" | tail -n 1)
+add VTT_MAINTENANCE_PROD "${legacy_maintenance:-off}"
+add VTT_MAINTENANCE_EDGE "${legacy_maintenance:-off}"
 # Links the server emails and builds. A hostname is served by Caddy over HTTPS (443, no port); a bare IPv4 address has
 # no certificate and port 8000 is closed to the world, so that URL only works through an ssh tunnel to the loopback
 # port: deploy.sh always passes the hostname, so this branch is for hand-run use.
