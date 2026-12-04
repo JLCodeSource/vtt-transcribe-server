@@ -1,6 +1,6 @@
 [project]
 name = "vtt-transcribe-server"
-version = "0.3.0"
+version = "0.4.0"
 description = "FastAPI server (users, OAuth, DB, job API) and web app built on the vtt-transcribe transcription package"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "vtt-transcribe[sherpa]>=0.6.2",  # core transcription/translation, shared speaker logic, sherpa-onnx diarization (CPU, no torch)
+    "vtt-transcribe[sherpa]>=0.7.0",  # core transcription/translation, shared speaker logic, sherpa-onnx diarization (CPU, no torch)
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
     "python-multipart>=0.0.20",  # File upload support
