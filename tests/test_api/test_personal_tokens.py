@@ -2,7 +2,7 @@
 
 import asyncio
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -222,3 +222,46 @@ def test_a_nonsense_expiry_is_refused(client: TestClient, days: int) -> None:
     r = client.post("/api/tokens", json={"name": "x", "expires_in_days": days}, headers=sign_in(client))
     assert r.status_code == 422
     assert client.get("/api/tokens", headers=sign_in(client)).json() == []
+
+
+def set_token(maker: async_sessionmaker[AsyncSession], **fields: object) -> None:
+    async def update() -> None:
+        async with maker() as db:
+            row = (await db.execute(select(PersonalAccessToken))).scalar_one()
+            for name, value in fields.items():
+                setattr(row, name, value)
+            await db.commit()
+
+    asyncio.run(update())
+
+
+def test_an_expired_token_is_refused(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    made = make_token(client)
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
+    set_token(three_users, expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    r = client.get("/api/engines", headers=bearer(made))
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_an_expired_token_is_not_marked_as_used_and_can_still_be_revoked(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    made = make_token(client)
+    set_token(three_users, expires_at=datetime.now(UTC) - timedelta(days=1))
+    client.get("/api/engines", headers=bearer(made))
+    (row,) = client.get("/api/tokens", headers=sign_in(client)).json()
+    assert row["last_used_at"] is None
+    assert client.delete(f"/api/tokens/{made['id']}", headers=sign_in(client)).status_code == 204
+
+
+def test_a_token_with_time_left_keeps_recording_use(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    made = make_token(client)
+    set_token(three_users, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["last_used_at"] is not None
+
+
+def test_a_token_that_never_expires_keeps_working(client: TestClient) -> None:
+    made = make_expiring(client, {"expires_in_days": None})
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
