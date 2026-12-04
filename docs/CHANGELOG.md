@@ -4,6 +4,14 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+## 0.4.0
+
+Accounts for a public server: email-only sign-in, email verification, admin approval of sign-ups, tiers with per-user
+storage and retention, a 1 GB rolling upload buffer, Google and GitHub sign-in, personal API tokens with an MCP server,
+and job audio in S3 with the database on its own volume. Pins core 0.7.0 (bounded ffmpeg calls, no moviepy).
+
+- **Change:** requires `vtt-transcribe` 0.7.0 or later.
+
 - **New:** personal API tokens expire. `POST /api/tokens` takes `expires_in_days` (1 to 3650, default 90, `null` for
   never); an expired token is refused with 401 and is not marked as used. The Profile page lists a user's tokens (name,
   prefix, created, last used, expires), makes one (shown once) and revokes one. Start-up adds `personal_access_tokens.expires_at`;
