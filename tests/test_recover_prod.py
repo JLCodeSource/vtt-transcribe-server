@@ -41,6 +41,7 @@ class Box:
         write_executable(self.dir / "recover-prod.sh", SCRIPT.read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=x\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.4.0\n")
+        (self.dir / "backup-lib.sh").write_text((AWS_TEST_DIR / "backup-lib.sh").read_text())
         (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
         self.bin = root / "bin"
         self.bin.mkdir()
