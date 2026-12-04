@@ -3,7 +3,7 @@
 import secrets
 from datetime import datetime
 
-from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Integer, String, Text, false, func, true
+from sqlalchemy import BigInteger, DateTime, Float, ForeignKey, Index, Integer, String, Text, false, func, text, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from vtt_server.database import Base
@@ -15,6 +15,8 @@ APPROVAL_APPROVED = "approved"
 
 # Tiers: named plans giving a storage allowance and an output retention. Every user is on one (default: below).
 DEFAULT_TIER_NAME = "basic"
+
+OAUTH_SUBJECT_INDEX = "uq_users_oauth_provider_subject"
 
 
 def _unused_login_name() -> str:
@@ -47,6 +49,17 @@ class User(Base):
     """User account model."""
 
     __tablename__ = "users"
+    # One provider account links to one user. Accounts with no subject yet (password accounts, legacy OAuth rows) are exempt.
+    __table_args__ = (
+        Index(
+            OAUTH_SUBJECT_INDEX,
+            "oauth_provider",
+            "oauth_subject",
+            unique=True,
+            sqlite_where=text("oauth_subject IS NOT NULL"),
+            postgresql_where=text("oauth_subject IS NOT NULL"),
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True, index=True)
     email: Mapped[str] = mapped_column(String(255), unique=True, index=True, nullable=False)

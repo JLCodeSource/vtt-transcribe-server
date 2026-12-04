@@ -121,6 +121,41 @@ class OAuthSubjectConflictError(RuntimeError):
     """Two accounts are linked to the same provider account: an operator must unlink or delete one."""
 
 
+def _add_oauth_subject_index(sync_conn: Any) -> None:
+    """Add the unique index on (oauth_provider, oauth_subject) to a database made before it; refuse if it would clash.
+
+    ``create_all`` makes the index with a new table but never adds one to an existing table. On a clash nothing is
+    changed: an operator decides which account keeps the provider account, because choosing would lock someone out.
+    """
+    from sqlalchemy import inspect, text
+
+    from vtt_server.models import OAUTH_SUBJECT_INDEX, User
+
+    inspector = inspect(sync_conn)
+    if "users" not in inspector.get_table_names() or any(
+        i["name"] == OAUTH_SUBJECT_INDEX for i in inspector.get_indexes("users")
+    ):
+        return
+    linked = sync_conn.execute(
+        text("SELECT id, oauth_provider, oauth_subject FROM users WHERE oauth_subject IS NOT NULL ORDER BY id")
+    ).all()
+    by_account: dict[tuple[str | None, str], list[int]] = {}
+    for user_id, provider, subject in linked:
+        by_account.setdefault((provider, subject), []).append(user_id)
+    clashes = {key: ids for key, ids in by_account.items() if len(ids) > 1}
+    if clashes:
+        listed = "; ".join(
+            f"{provider}: accounts {', '.join(map(str, ids))}"
+            for (provider, _), ids in sorted(clashes.items(), key=lambda c: c[1])
+        )
+        msg = (
+            "Cannot start: each of these groups of accounts is linked to the same sign-in provider account, and one "
+            f"provider account may belong to only one user. Delete or unlink all but one of each, then start again. {listed}"
+        )
+        raise OAuthSubjectConflictError(msg)
+    next(i for i in User.__table__.indexes if i.name == OAUTH_SUBJECT_INDEX).create(sync_conn)
+
+
 def _seed_default_tier(sync_conn: Any) -> None:
     """Make sure the default tier exists (all settings NULL: it follows the platform's environment settings)."""
     from sqlalchemy import insert, select
@@ -145,6 +180,7 @@ async def init_db() -> None:
             await conn.run_sync(_add_missing_columns)
             await conn.run_sync(_seed_default_tier)
             await conn.run_sync(_fold_email_case)
+            await conn.run_sync(_add_oauth_subject_index)
     except ImportError:
         # Models not available, skip initialization
         pass
