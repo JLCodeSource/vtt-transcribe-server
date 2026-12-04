@@ -12,6 +12,16 @@ from vtt_server import manage
 from vtt_server.models import User
 
 
+async def _no_init() -> None:
+    return None
+
+
+def point_manage_at(monkeypatch: pytest.MonkeyPatch, opened: async_sessionmaker[AsyncSession]) -> None:
+    """Make the CLI use the in-memory database and skip creating tables on the real engine."""
+    monkeypatch.setattr(manage, "AsyncSessionLocal", opened)
+    monkeypatch.setattr(manage, "init_db", _no_init)
+
+
 @pytest.fixture
 def maker(memory_db: OpenDb, monkeypatch: pytest.MonkeyPatch) -> async_sessionmaker[AsyncSession]:
     async def seed(db: AsyncSession) -> None:
@@ -19,12 +29,8 @@ def maker(memory_db: OpenDb, monkeypatch: pytest.MonkeyPatch) -> async_sessionma
         db.add(User(email="alice@example.com", hashed_password="x"))
         await db.commit()
 
-    async def no_init() -> None:
-        return None
-
     opened = memory_db(seed)
-    monkeypatch.setattr(manage, "AsyncSessionLocal", opened)
-    monkeypatch.setattr(manage, "init_db", no_init)
+    point_manage_at(monkeypatch, opened)
     return opened
 
 
@@ -61,12 +67,14 @@ def test_promote_and_demote_take_the_email_in_any_case(
     assert is_admin(maker, "alice@example.com") is False
 
 
-def test_an_unknown_email_is_reported(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ARG001
+@pytest.mark.usefixtures("maker")
+def test_an_unknown_email_is_reported(capsys: pytest.CaptureFixture[str]) -> None:
     assert manage.main(["promote", "nobody@example.com"]) == 1
     assert capsys.readouterr().err == "No such user: nobody@example.com\n"
 
 
-def test_list_shows_id_email_and_flags(maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]) -> None:  # noqa: ARG001
+@pytest.mark.usefixtures("maker")
+def test_list_shows_id_email_and_flags(capsys: pytest.CaptureFixture[str]) -> None:
     assert manage.main(["list"]) == 0
     assert capsys.readouterr().out.splitlines() == ["1\tadmin@example.com\tadmin", "2\talice@example.com\t"]
 
@@ -125,14 +133,10 @@ def test_list_marks_inactive_and_combined_flags_in_order(
 def test_list_prints_nothing_when_there_are_no_accounts(
     memory_db: OpenDb, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    async def no_init() -> None:
-        return None
-
     async def seed(db: AsyncSession) -> None:  # noqa: ARG001
         return None
 
-    monkeypatch.setattr(manage, "AsyncSessionLocal", memory_db(seed))
-    monkeypatch.setattr(manage, "init_db", no_init)
+    point_manage_at(monkeypatch, memory_db(seed))
     assert manage.main(["list"]) == 0
     assert capsys.readouterr().out == ""
 
@@ -161,21 +165,16 @@ def test_bad_command_lines_exit_2_with_usage(argv: list[str], capsys: pytest.Cap
     assert capsys.readouterr().err.startswith("usage: python -m vtt_server.manage")
 
 
+@pytest.mark.usefixtures("maker")
 def test_running_the_module_exits_with_main_status(
-    maker: async_sessionmaker[AsyncSession],  # noqa: ARG001
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     import runpy
     import sys
 
     monkeypatch.setattr(sys, "argv", ["vtt_server.manage", "list"])
     monkeypatch.setattr("vtt_server.database.AsyncSessionLocal", manage.AsyncSessionLocal)
-
-    async def no_init() -> None:
-        return None
-
-    monkeypatch.setattr("vtt_server.database.init_db", no_init)
+    monkeypatch.setattr("vtt_server.database.init_db", _no_init)
     with pytest.raises(SystemExit) as raised:
         runpy.run_path(manage.__file__, run_name="__main__")
     assert raised.value.code == 0
