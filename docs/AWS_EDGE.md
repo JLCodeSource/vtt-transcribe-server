@@ -14,6 +14,7 @@ Everything is in `deploy/aws-test/`:
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
 | `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"), and the maintenance switch (see "Maintenance mode"). |
+| `smoke.sh`, `smoke-lib.sh` | The live edge smoke test, run from CI or your laptop after an auto-deploy (see "Edge smoke test"). Not copied to the box. |
 | `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use (root and the database volume), backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
@@ -722,6 +723,33 @@ rebuilt box with an empty data volume). On the box, from `~/vtt-edge`:
 
 The script is covered by `tests/test_recover_prod.py` (stubbed docker and aws, like the drill).
 
+## Edge smoke test
+
+```bash
+deploy/aws-test/smoke.sh [base-url]                       # default https://edge.vtt-transcribe.co.uk
+SMOKE_EXPECT_SERVER_SHA=<commit> deploy/aws-test/smoke.sh # also require the server to run that build
+SMOKE_AUDIT_HOST=<ip> [SMOKE_AUDIT_KEY=<key>] deploy/aws-test/smoke.sh   # also run audit.sh
+```
+
+Run it after each auto-deploy to see that the new build is serving. It is read-only (three `GET`s), needs only `curl`
+and `sh`, and runs from anywhere that can reach the public name. It prints one `PASS`/`FAIL` line per probe and exits 1
+if any fails:
+
+| Probe | Passes when |
+| --- | --- |
+| `health` | `GET /health` answers 200 with `"status":"healthy"` and neither `build.server_sha` nor `build.core_sha` is empty or `unknown`. With `SMOKE_EXPECT_SERVER_SHA` set, the reported `server_sha` must be a prefix of it. |
+| `signin` | `GET /` answers 200 with the web UI shell (`id="app"`), which draws the sign-in page in the browser. |
+| `api-auth` | `GET /api/profile` without a token answers 401 or 403. A 200 (open), 404 or 5xx (nothing there to refuse) fails. |
+| `audit` | Only with `SMOKE_AUDIT_HOST`: `audit.sh` is run against the box (it needs ssh from an allow-listed address) and its output shown; any audit `FAIL` fails the smoke test. The audit's checks are not repeated here. |
+
+**Maintenance mode** is recognised from `GET /`: a 503 whose page says "down for maintenance" (Caddy's page, see
+"Maintenance mode") prints `PASS maintenance`. While it is on, `/health` must still pass, and `signin` and `api-auth`
+pass only on 503, so a route that still answers during maintenance fails. A 503 without that page is a crashed upstream
+and fails.
+
+Nothing runs it automatically yet: wiring it into a workflow after the edge image is published is the follow-up bead
+`vtt-edge-smoke-ci`. `tests/test_smoke.py` covers the probes and the runner with a stubbed `curl` and `audit.sh`.
+
 ## Security audit
 
 ```bash
@@ -753,7 +781,7 @@ The audit also fails when the box half cannot run to the end, so a deploy never 
 shell exits non-zero), and `FAIL box: the box checks stopped early (no 'END box' line)` when it exits 0 but
 `audit-box.sh` never reached its final `END box` line. `tests/test_audit_ssh.py` covers both with a stubbed `ssh`.
 
-The edge smoke test (`vtt-p5x`) does not exist yet. When it does, it must call `audit.sh` and fail when any check fails.
+The edge smoke test (`smoke.sh`, see "Edge smoke test") runs `audit.sh` when given a box address and fails when any check fails.
 
 | Check | Passes when |
 | --- | --- |
