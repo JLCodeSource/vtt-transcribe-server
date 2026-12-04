@@ -170,6 +170,8 @@ def test_list_prints_nothing_when_there_are_no_accounts(
 def test_demote_reports_and_keeps_an_admin_approved(
     maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    assert manage.main(["promote", "alice@example.com"]) == 0  # a second administrator, so demoting is allowed
+    capsys.readouterr()
     assert manage.main(["demote", "admin@example.com"]) == 0
     assert capsys.readouterr().out == "admin@example.com: administrator = False\n"
     assert is_admin(maker, "admin@example.com") is False
