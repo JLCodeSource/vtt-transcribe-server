@@ -16,36 +16,22 @@ def assumed_by(role: str) -> list[str]:
     return re.findall(r'Principal\s*=\s*\{\s*Service\s*=\s*"([^"]+)"', block("aws_iam_role", role))
 
 
-def test_the_bucket_name_comes_from_the_account_id_and_the_bucket_cannot_be_destroyed_by_accident() -> None:
-    body = block("aws_s3_bucket", "backups")
-
-    assert 'bucket = "vtt-backups-${data.aws_caller_identity.backups.account_id}"' in body
-    assert "prevent_destroy = true" in body
-
-
-def test_the_bucket_is_versioned_encrypted_and_closed_to_the_public() -> None:
-    assert 'status = "Enabled"' in block("aws_s3_bucket_versioning", "backups")
-    assert 'sse_algorithm = "AES256"' in block("aws_s3_bucket_server_side_encryption_configuration", "backups")
-    access = block("aws_s3_bucket_public_access_block", "backups")
-    for setting in ("block_public_acls", "block_public_policy", "ignore_public_acls", "restrict_public_buckets"):
-        assert re.search(rf"{setting}\s*=\s*true", access)
+def module_call() -> str:
+    call = re.search(r'^module "backups_bucket" \{(.*?)^\}', BACKUPS, flags=re.DOTALL | re.MULTILINE)
+    assert call, "backups.tf does not call the bucket module"
+    return call.group(1)
 
 
-def test_the_bucket_policy_refuses_plain_http() -> None:
-    body = block("aws_s3_bucket_policy", "backups")
-
-    assert '"aws:SecureTransport"' in body
-    assert '"false"' in body
-    assert 'Effect    = "Deny"' in body
+def test_the_bucket_name_comes_from_the_account_id() -> None:
+    """The hardening (private, versioned, encrypted, TLS-only, prevent_destroy) is pinned once, in test_tofu_bucket_module."""
+    assert 'bucket_name = "vtt-backups-${data.aws_caller_identity.backups.account_id}"' in module_call()
 
 
 def test_backups_expire_after_30_days_to_match_the_privacy_wording() -> None:
-    body = block("aws_s3_bucket_lifecycle_configuration", "backups")
+    body = module_call()
 
-    assert re.search(r"days\s*=\s*30\b", body)
-    assert "noncurrent_version_expiration" in body
-    assert "expired_object_delete_marker" in body
-    assert "abort_incomplete_multipart_upload" in body
+    assert re.search(r"current_expiration_days\s*=\s*30\b", body)
+    assert re.search(r"noncurrent_days\s*=\s*1\b", body)
 
 
 def test_the_box_role_can_put_list_and_get_but_never_delete() -> None:

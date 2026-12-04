@@ -56,7 +56,7 @@ def test_each_bucket_calls_the_module_and_keeps_no_bucket_resource_of_its_own() 
     for name, text in CALLERS.items():
         call = re.search(rf'^module "{name}_bucket" \{{(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
         assert call, f"{name}.tf does not call the module"
-        assert 'source = "./modules/private_bucket"' in call.group(1)
+        assert re.search(r'source\s*=\s*"\./modules/private_bucket"', call.group(1))
         for rtype in BUCKET_TYPES:
             assert f'resource "{rtype}" "{name}"' not in text
 
