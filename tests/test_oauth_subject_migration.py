@@ -9,7 +9,7 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import inspect, text
 
-from tests.conftest import BACKENDS, engine_for
+from tests.migration_db import BACKENDS, engine_for
 
 OLD_USERS = """
 CREATE TABLE users (

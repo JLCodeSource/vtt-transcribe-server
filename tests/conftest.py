@@ -9,8 +9,7 @@ from typing import Any
 
 import pytest
 from dotenv import load_dotenv
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.pool import NullPool, StaticPool
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 
@@ -155,23 +154,10 @@ def fake_auth():
 OpenDb = Callable[[Callable[[AsyncSession], Awaitable[None]]], async_sessionmaker[AsyncSession]]
 
 
-POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
-"""An empty scratch PostgreSQL database (``postgresql+asyncpg://user:password@host/db``): its tables are dropped freely."""
-
-
-BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
-"""Parametrize migration tests with these to run them on SQLite always and on the scratch PostgreSQL when named."""
-
-
-def engine_for(backend: str) -> AsyncEngine:
-    """A fresh engine on private in-memory SQLite (``"sqlite"``) or on the scratch PostgreSQL (``"postgresql"``)."""
-    if backend == "postgresql":
-        return create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own event loop
-    return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-
-
-def scratch_engine() -> AsyncEngine:
+def database_engine() -> AsyncEngine:
     """A fresh engine on the test database: the scratch PostgreSQL when one is named, else private in-memory SQLite."""
+    from tests.migration_db import POSTGRES_URL, engine_for  # imported late: the environment above must be set first
+
     return engine_for("postgresql" if POSTGRES_URL else "sqlite")
 
 
@@ -189,7 +175,7 @@ def memory_db() -> Iterator[OpenDb]:
     engines = []
 
     def open_db(seed: Callable[[AsyncSession], Awaitable[None]]) -> async_sessionmaker[AsyncSession]:
-        engine = scratch_engine()
+        engine = database_engine()
         engines.append(engine)
         maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
 
