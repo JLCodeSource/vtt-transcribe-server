@@ -4,6 +4,34 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** email verification. With SMTP configured, a password sign-up gets a single-use, time-limited confirmation link
+  (token stored hashed) and cannot sign in until it is used (`POST /auth/verify-email`; `POST /auth/resend-verification`,
+  rate-limited). Unconfirmed sign-ups expire after `VTT_UNVERIFIED_ACCOUNT_DAYS` (7). An unverified account never blocks the
+  real owner: a new sign-up, or an OAuth sign-in with a provider-verified email, replaces it. Administrators see who is
+  verified and cannot approve (or promote) an unverified account. The "request received" emails now follow confirmation.
+  Without SMTP nothing changes: sign-ups count as verified and approval is the only check.
+- **Upgrade:** start-up adds `users.email_verified` and the token columns; every existing account counts as verified.
+- **New:** tiers. Named plans (storage allowance, output retention, upload-buffer size) that administrators create and edit
+  (`/admin/tiers`), assign per user and can override per user for retention; the Admin page shows each user's tier,
+  usage and retention, and Profile shows the plan. `VTT_USER_STORAGE_QUOTA_BYTES` is now the default tier's allowance.
+  Retention order: administrator override, the job's choice, the user's default, the tier, the platform default.
+- **New:** a rolling upload buffer per user (`VTT_UPLOAD_BUFFER_BYTES`, default 1 GiB, 0 = off; a tier's `buffer_bytes`
+  when smaller wins). Recordings that are queued or processing, plus retained results, count against it; an upload
+  that would pass it gets `413` saying how much is free. Capacity refills as jobs finish and as results expire or are
+  deleted. Profile shows used and free (`buffer` in `GET /api/profile`).
+- **Fix:** storage usage (the cap check, Profile and the Admin list) now counts what the media store holds, including
+  the S3 bucket, instead of summing the sizes recorded in memory, and is measured off the event loop. This replaces
+  `transcription.stored_bytes`.
+- **Upgrade:** start-up adds the `tiers` table with the default tier `basic` (all settings follow the platform) and puts
+  every account on it; nothing changes until an administrator edits a tier.
+- **New:** personal API tokens (`POST/GET/DELETE /api/tokens`): shown once, stored as a SHA-256 hash, revocable, and
+  accepted as a bearer token on every route through the usual approval gate. A token cannot make tokens.
+- **New:** `vtt-mcp`, an MCP server (FastMCP, pinned) that exposes the API to MCP clients: submit a recording (url or
+  upload), list jobs, status, transcripts, versions, translation and diarization. See `docs/MCP.md`.
+- **New:** `engine=local` (and diarization-only) uploads longer than `VTT_LOCAL_MAX_SECONDS` (default 600 s) are refused
+  with `413` before queuing, because a local job needs about 1.1 GB per 10 minutes of audio. `0` disables the limit.
+- **New:** a job that was running when the server died is re-queued at most `VTT_MAX_JOB_RESTARTS` times (default 2),
+  then marked failed with a reason, instead of looping on an out-of-memory crash. The count is stored with the job.
 - **Breaking:** the email is the only login name; usernames are gone from sign-up, sign-in, the API, the web app, the
   admin page, the `manage` CLI (`promote EMAIL`) and emails. The sign-in form's `username` field carries the email.
   Emails are stored trimmed and lower-cased and are unique in any letter case.
@@ -12,6 +40,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 - Tokens now name the account id; tokens issued before the upgrade stop working, so everyone signs in again.
 - **Security:** an OAuth sign-in creates a new account only from an email the provider verified (`email_unverified`
   otherwise, which covers Microsoft); accounts already bound to their provider subject sign in as before.
+- **New:** uploaded audio can live in S3 instead of on the server's disk (`VTT_MEDIA_STORE=s3`, `VTT_MEDIA_BUCKET`;
+  credentials from the instance role, none in config). `VTT_DATA_DIR` then holds only a processing cache that is safe to
+  lose: a job finishing drops its copy, the worker and the speaker tools fetch the audio back when needed, and the
+  sweeper trims what is left. Deleting a job, retention expiry, the orphan sweep and account deletion delete the S3
+  objects. Local storage stays
+  the default.
 
 ## 0.3.0
 

@@ -33,6 +33,7 @@ case "$last" in file://*) cat "${last#file://}" ;; *) exit 22 ;; esac
 ENV = (
     "PROD_SECRET_KEY=a\nPROD_SESSION_SECRET=b\nPROD_ENCRYPTION_KEY=c\nPROD_POSTGRES_PASSWORD=d\n"
     "PROD_SMTP_HOST=smtp.example.test\nPROD_SMTP_FROM=noreply@example.test\n"
+    "PROD_MEDIA_BUCKET=vtt-media-example\n"  # written by migrate-prod-storage.sh once the data has moved
 )
 
 
@@ -65,6 +66,10 @@ class Box:
             **env,
         }
         return subprocess.run([str(self.dir / "update-prod.sh")], capture_output=True, text=True, env=full_env, check=False)
+
+    def apply_tag(self, tag: str) -> None:
+        """Leave the box as an earlier run did: this release tag recorded as applied."""
+        (self.dir / ".release.env").write_text(f"VTT_SERVER_TAG={tag}\n")
 
     @property
     def docker_calls(self) -> list[str]:
@@ -108,7 +113,7 @@ def test_a_new_tag_in_the_repo_is_pulled_recorded_and_brought_up(box: Box) -> No
     ],
 )
 def test_anything_that_is_not_a_plain_release_tag_is_refused_and_nothing_changes(box: Box, bad: str) -> None:
-    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+    box.apply_tag("0.2.1-local")
 
     result = box.run(f"VTT_SERVER_TAG={bad}\n")
 
@@ -118,7 +123,7 @@ def test_anything_that_is_not_a_plain_release_tag_is_refused_and_nothing_changes
 
 
 def test_when_the_repo_cannot_be_fetched_the_last_applied_tag_keeps_running(box: Box) -> None:
-    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+    box.apply_tag("0.2.1-local")
 
     result = box.run(remote=None)
 
@@ -135,7 +140,7 @@ def test_on_a_first_run_without_network_the_tag_deploy_shipped_is_used(box: Box)
 
 
 def test_a_failed_pull_leaves_the_applied_tag_and_the_running_stack_alone(box: Box) -> None:
-    (box.dir / ".release.env").write_text("VTT_SERVER_TAG=0.2.1-local\n")
+    box.apply_tag("0.2.1-local")
 
     result = box.run(STUB_PULL_FAIL="1")
 
@@ -152,6 +157,19 @@ def test_production_waits_until_the_operator_has_filled_in_the_env(box: Box, key
 
     assert result.returncode == 0
     assert key in result.stdout
+    assert box.docker_calls == []
+
+
+def test_production_is_held_back_until_its_storage_has_been_migrated(box: Box) -> None:
+    """The new compose file binds the data volume and stores media in S3: running it before the migration has moved the
+    data would start production empty. migrate-prod-storage.sh writes PROD_MEDIA_BUCKET last, when everything is moved."""
+    (box.dir / ".env").write_text(ENV.replace("PROD_MEDIA_BUCKET=vtt-media-example\n", ""))
+
+    result = box.run()
+
+    assert result.returncode == 0
+    assert "SKIP production: storage not migrated yet" in result.stdout
+    assert "migrate-prod-storage.sh" in result.stdout
     assert box.docker_calls == []
 
 
@@ -207,3 +225,16 @@ def test_deploy_ships_the_production_files_and_makes_the_updater_executable() ->
     for name in ("compose.prod.yml", "update-prod.sh", "prod-release.env"):
         assert name in stack_files[1].split(), name
     assert re.search(r"chmod \+x .*update-prod\.sh", deploy)
+
+
+def test_empty_oauth_settings_never_stop_production_starting(box: Box) -> None:
+    """Characterisation: sign-in with Google or GitHub is optional, so only SMTP, the secrets and storage are required."""
+    (box.dir / ".env").write_text(
+        ENV + "PROD_GOOGLE_CLIENT_ID=\nPROD_GOOGLE_CLIENT_SECRET=\nPROD_GITHUB_CLIENT_ID=\nPROD_GITHUB_CLIENT_SECRET=\n"
+    )
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP" not in result.stdout
+    assert any(" up " in c for c in box.docker_calls)

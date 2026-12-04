@@ -203,19 +203,14 @@ describe('Profile page: translation language', () => {
 
   it('is a dropdown that keeps an earlier free-text choice', async () => {
     (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
-      ok({
-        email: 'u@example.com',
-        retention_mode: 'default',
-        retention_days: null,
-        notify_job_ready: true,
-        default_options: { translate_to: 'Esperanto' },
-        platform_retention: { mode: 'hold', days: 7 },
-        has_openai_key: false,
-        openai_key_hint: null,
-        email_enabled: false,
-        oauth_provider: null,
-        storage: { used_bytes: 0, cap_bytes: null },
-      })
+      ok(
+        makeProfile({
+          email: 'u@example.com',
+          default_options: { translate_to: 'Esperanto' },
+          has_openai_key: false,
+          openai_key_hint: null,
+        })
+      )
     );
     render(Profile, { token: 't' });
     expect((await screen.findByText(/Signed in as/)).textContent).toBe(

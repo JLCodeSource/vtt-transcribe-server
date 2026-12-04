@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import TOFU_DIR
+from tests import TOFU_DIR, write_executable
 
 SCRIPT = TOFU_DIR / "tofu.sh"
 
@@ -24,9 +24,7 @@ def tofu_dir(tmp_path: Path) -> Path:
     shutil.copy(SCRIPT, folder / "tofu.sh")
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    fake = bindir / "docker"
-    fake.write_text(f'#!/bin/sh\necho "$@" > "{tmp_path}/docker-args"\n')
-    fake.chmod(0o755)
+    write_executable(bindir / "docker", f'#!/bin/sh\necho "$@" > "{tmp_path}/docker-args"\n')
     return folder
 
 

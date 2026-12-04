@@ -12,8 +12,8 @@ from pydantic import BaseModel, Field
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer, retention
-from vtt_server.access import storage_cap, storage_used
+from vtt_server import mailer, retention, usage
+from vtt_server.access import buffer_cap, policy_or_422, storage_cap
 from vtt_server.auth import get_current_active_user
 from vtt_server.database import get_db
 from vtt_server.engines import ENGINES
@@ -74,18 +74,27 @@ def _hint(key: APIKey | None) -> str | None:
 
 async def _view(db: AsyncSession, user: User) -> dict[str, Any]:
     key = await _openai_key(db, user)
-    effective = retention.resolve(None, None, user.retention_mode, user.retention_days)
+    effective = retention.resolve_for(user)
+    used = await usage.of_user(user.id)
+    buffer = buffer_cap(user)
     return {
         "email": user.email,
         "oauth_provider": user.oauth_provider,
         "retention_mode": user.retention_mode or "default",
         "retention_days": user.retention_days,
         "effective_retention": effective,
+        "tier_retention": retention.tier_policy(user),
         "platform_retention": retention.platform_policy(),
         "notify_job_ready": bool(user.notify_job_ready),
         "email_enabled": mailer.email_configured(),
         "default_options": _default_options(user),
-        "storage": {"used_bytes": storage_used(user.id), "cap_bytes": storage_cap()},
+        "tier": user.tier_name,
+        "storage": {"used_bytes": used.audio, "cap_bytes": storage_cap(user)},
+        "buffer": {
+            "used_bytes": used.buffered,
+            "cap_bytes": buffer,
+            "free_bytes": None if buffer is None else max(0, buffer - used.buffered),
+        },
         "has_openai_key": key is not None,
         "openai_key_hint": _hint(key),
     }
@@ -127,10 +136,7 @@ async def update_profile(
         if body.retention_mode == "default":
             user.retention_mode, user.retention_days = None, None
         else:
-            try:
-                policy = retention.normalize(body.retention_mode, body.retention_days)
-            except retention.RetentionError as exc:
-                raise HTTPException(status_code=422, detail=str(exc)) from exc
+            policy = policy_or_422(body.retention_mode, body.retention_days)
             user.retention_mode, user.retention_days = policy["mode"], policy["days"]
     if body.notify_job_ready is not None:
         user.notify_job_ready = body.notify_job_ready

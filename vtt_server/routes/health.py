@@ -18,6 +18,14 @@ def _env_or_unknown(name: str) -> str:
     return os.environ.get(name) or "unknown"
 
 
+def build_info() -> dict[str, str]:
+    """The server and core build SHAs ('unknown' when not set), as reported by /health and ``vtt-server --version``."""
+    return {
+        "server_sha": _env_or_unknown("BUILD_SHA"),
+        "core_sha": _env_or_unknown("CORE_SHA"),
+    }
+
+
 @router.get("/health")
 async def health_check() -> dict[str, Any]:
     """Health check endpoint."""
@@ -26,8 +34,5 @@ async def health_check() -> dict[str, Any]:
         "status": "healthy",
         "version": __version__,
         "core_version": core_version,
-        "build": {
-            "server_sha": _env_or_unknown("BUILD_SHA"),
-            "core_sha": _env_or_unknown("CORE_SHA"),
-        },
+        "build": build_info(),
     }

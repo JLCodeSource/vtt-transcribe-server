@@ -20,18 +20,27 @@ pc() { # pc <env file with the tag> <compose args...>
   shift
   docker compose -f compose.prod.yml --env-file .env --env-file "$tagfile" "$@"
 }
+env_value() { sed -n "s/^$1=//p" .env | tail -1; } # the value compose uses: the last one
 tag_in() { sed -n 's/^VTT_SERVER_TAG=//p' | tail -1; }
 is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$'; }
 
 echo "== $(date -u +%FT%TZ) production"
 
-# Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones.
+# Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones. The
+# optional PROD_GOOGLE_* / PROD_GITHUB_* sign-in settings are deliberately not here: empty leaves that provider off.
+required="PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD"
 missing=""
-for key in PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD; do
-  [ -n "$(sed -n "s/^$key=//p" .env | tail -1)" ] || missing="$missing $key"
+for key in $required; do
+  [ -n "$(env_value "$key")" ] || missing="$missing $key"
 done
 if [ -n "$missing" ]; then
   echo "SKIP production: set in .env:$missing"
+  exit 0
+fi
+# The compose file stores media in S3 and binds PostgreSQL to the data volume: until migrate-prod-storage.sh has moved the
+# data there (it writes PROD_MEDIA_BUCKET last), applying it would start production empty. The running stack is left alone.
+if [ -z "$(env_value PROD_MEDIA_BUCKET)" ]; then
+  echo "SKIP production: storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
   exit 0
 fi
 
@@ -65,14 +74,13 @@ mv .release.env.next .release.env
 
 # The server runs as uid 1000: let it write fresh volumes. Uses the pinned image itself (as root, once), no third image.
 fresh=""
-for v in data models jobs uploads; do
+for v in models jobs; do
   docker volume inspect "vtt-prod_$v" >/dev/null 2>&1 || fresh=1
 done
 if [ -n "$fresh" ]; then
   pc .release.env create >/dev/null
-  docker run --rm --user 0 --entrypoint chown \
-    -v vtt-prod_data:/data -v vtt-prod_models:/m -v vtt-prod_jobs:/j -v vtt-prod_uploads:/u \
-    "$IMAGE:$want" -R 1000:1000 /data /m /j /u
+  docker run --rm --user 0 --entrypoint chown -v vtt-prod_models:/m -v vtt-prod_jobs:/j \
+    "$IMAGE:$want" -R 1000:1000 /m /j
 fi
 
 pc .release.env up -d --remove-orphans --wait --wait-timeout 300 db server

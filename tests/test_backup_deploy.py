@@ -19,6 +19,7 @@ def unit(name: str) -> str:
     [
         "backup-prod.sh",
         "restore-prod-backup.sh",
+        "recover-prod.sh",
         "compose.restore.yml",
         "table-counts.sql",
         "vtt-edge-backup.service",
@@ -35,6 +36,7 @@ def test_deploy_ships_every_backup_file(name: str) -> None:
 def test_deploy_makes_the_backup_scripts_executable_and_enables_the_timer() -> None:
     assert re.search(r"chmod \+x .*backup-prod\.sh", DEPLOY)
     assert re.search(r"chmod \+x .*restore-prod-backup\.sh", DEPLOY)
+    assert re.search(r"chmod \+x .*recover-prod\.sh", DEPLOY)
     assert "vtt-edge-backup.service vtt-edge-backup.timer /etc/systemd/system/" in DEPLOY
     assert "systemctl enable --now vtt-edge-backup.timer" in DEPLOY
 

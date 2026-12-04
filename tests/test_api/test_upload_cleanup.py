@@ -32,7 +32,8 @@ def data_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 def _store(tx: ModuleType, content: bytes, filename: str, job_id: str = "j1") -> int:
     upload = UploadFile(io.BytesIO(content), filename=filename)
-    return asyncio.run(tx._store_upload(upload, {"job_id": job_id}))
+    user = importlib.import_module("vtt_server.models").User(id=1, email="u@example.com", hashed_password="x")
+    return asyncio.run(tx._store_upload(upload, {"job_id": job_id}, user))
 
 
 def test_upload_over_the_limit_leaves_no_folder(data_dir: Path, monkeypatch: pytest.MonkeyPatch, tx: ModuleType) -> None:

@@ -327,6 +327,43 @@ def test_prod_smtp_fails_when_the_variable_is_absent_altogether() -> None:
     assert "not set" in out
 
 
+def test_prod_oauth_passes_when_no_provider_is_configured() -> None:
+    """OAuth is optional: both providers off is a valid production."""
+    status, out = check("check_prod_oauth", "google unset unset\ngithub unset unset\n")
+
+    assert status == 0, out
+    assert out.startswith("PASS prod-oauth")
+    assert "google off" in out
+    assert "github off" in out
+
+
+def test_prod_oauth_passes_when_a_provider_has_its_id_and_secret() -> None:
+    status, out = check("check_prod_oauth", "google set set\ngithub unset unset\n")
+
+    assert status == 0, out
+    assert "google on" in out
+    assert "github off" in out
+
+
+@pytest.mark.parametrize("provider", ["google", "github"])
+def test_prod_oauth_fails_when_a_provider_has_an_id_but_no_secret(provider: str) -> None:
+    """The server then leaves the provider off without a word: the maintainer thinks sign-in works and it does not."""
+    status, out = check("check_prod_oauth", f"{provider} set unset\n")
+
+    assert status == 1
+    assert out.startswith("FAIL prod-oauth")
+    assert provider in out
+    assert "secret" in out
+
+
+def test_prod_oauth_names_every_incomplete_provider() -> None:
+    status, out = check("check_prod_oauth", "google set unset\ngithub set unset\n")
+
+    assert status == 1
+    assert "google" in out
+    assert "github" in out
+
+
 MODES_OK = """600 /home/ubuntu/vtt-edge/.env
 664 /home/ubuntu/vtt-edge/compose.yml
 775 /home/ubuntu/vtt-edge/update.sh
@@ -634,6 +671,29 @@ def test_plain_http_fails_when_it_serves_content_or_does_not_answer(headers: str
     assert out.startswith("FAIL http-redirect")
 
 
+@pytest.mark.parametrize("host", ["vtt-transcribe.co.uk", "www.vtt-transcribe.co.uk"])
+def test_the_redirect_verdict_names_the_host_it_probed(host: str) -> None:
+    ok_status, ok = check("check_http_redirect", "HTTP/1.1 308 Permanent Redirect\r\nLocation: https://x.test/\r\n\r\n", host)
+    bad_status, bad = check("check_http_redirect", "HTTP/1.1 200 OK\r\n\r\n", host)
+
+    assert ok_status == 0
+    assert host in ok
+    assert bad_status == 1
+    assert bad.startswith("FAIL http-redirect")
+    assert host in bad
+
+
+def test_the_laptop_audit_checks_the_redirect_for_the_apex_www_and_edge() -> None:
+    """Production's apex and www are redirected by Caddy like edge; each is probed, not only the edge name."""
+    audit = (AWS_TEST_DIR / "audit.sh").read_text()
+
+    default = re.search(r"AUDIT_REDIRECT_HOSTS:-([^}]+)\}", audit)
+    assert default
+    # the first entry is the edge host variable; the others are the literal production hostnames
+    assert default.group(1).split()[1:] == ["vtt-transcribe.co.uk", "www.vtt-transcribe.co.uk"]
+    assert re.search(r'check_http_redirect "\$\w+"', audit)
+
+
 def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() -> None:
     """The banner and redirect probes use the public name through Caddy; :8000 is closed."""
     audit = (AWS_TEST_DIR / "audit.sh").read_text()
@@ -681,3 +741,63 @@ def test_maintenance_fails_for_a_value_that_is_neither_on_nor_off(value: str) ->
     assert status == 1
     assert out.startswith("FAIL maintenance")
     assert value in out
+
+
+# ---- user-data-off-root (vtt-storage-capacity): no user data on the box's OS drive ----
+
+OFF_ROOT = "pgdata-mount /srv/vtt-pgdata\ndb-source bind:/srv/vtt-pgdata/pgdata\nmedia-store s3\nold-volumes \nstale-cache 0\n"
+
+
+def test_user_data_off_root_passes_when_the_database_is_on_its_volume_and_media_in_s3() -> None:
+    status, out = check("check_user_data_off_root", OFF_ROOT)
+
+    assert status == 0, out
+    assert out.startswith("PASS user-data-off-root")
+
+
+@pytest.mark.parametrize(
+    ("line", "replacement", "reason"),
+    [
+        ("pgdata-mount /srv/vtt-pgdata", "pgdata-mount /", "the root disk"),
+        ("pgdata-mount /srv/vtt-pgdata", "pgdata-mount missing", "not mounted"),
+        ("db-source bind:/srv/vtt-pgdata/pgdata", "db-source volume:/var/lib/docker/volumes/x/_data", "Docker volume"),
+        ("media-store s3", "media-store local", "local"),
+        ("old-volumes ", "old-volumes vtt-prod_pgdata vtt-prod_uploads", "vtt-prod_pgdata"),
+        ("stale-cache 0", "stale-cache 3", "3 cached file"),
+    ],
+)  # fmt: skip
+def test_user_data_off_root_fails_and_says_why(line: str, replacement: str, reason: str) -> None:
+    status, out = check("check_user_data_off_root", OFF_ROOT.replace(line, replacement))
+
+    assert status == 1
+    assert out.startswith("FAIL user-data-off-root")
+    assert reason in out
+
+
+GUARD = "-N DOCKER-USER\n-A DOCKER-USER -d 169.254.169.254/32 -j VTT-IMDS\n-A DOCKER-USER -j RETURN\n"
+GUARD_CHAIN = (
+    "-N VTT-IMDS\n-A VTT-IMDS -s 172.31.41.20/32 -j RETURN\n-A VTT-IMDS -s 172.31.42.20/32 -j RETURN\n-A VTT-IMDS -j DROP\n"
+)
+
+
+def test_imds_guard_passes_when_docker_user_jumps_to_a_chain_ending_in_drop() -> None:
+    status, out = check("check_imds_guard", GUARD + GUARD_CHAIN)
+
+    assert status == 0, out
+    assert out.startswith("PASS imds-guard")
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        GUARD_CHAIN,  # no jump: every container reaches the role
+        GUARD,  # jump into a missing chain
+        GUARD + GUARD_CHAIN.replace("-A VTT-IMDS -j DROP\n", ""),  # nothing dropped
+        GUARD + GUARD_CHAIN.replace("172.31.42.20/32 -j RETURN", "172.31.40.0/24 -j RETURN"),  # edge let through
+    ],
+)
+def test_imds_guard_fails_when_any_other_container_could_reach_the_role(rules: str) -> None:
+    status, out = check("check_imds_guard", rules)
+
+    assert status == 1
+    assert out.startswith("FAIL imds-guard")

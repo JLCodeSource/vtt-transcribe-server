@@ -11,11 +11,23 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
-from vtt_server import jobqueue, retention
+from vtt_server import database, email_verification, jobqueue, retention
 from vtt_server._version import __version__
 from vtt_server.database import EmailCaseConflictError, init_db
-from vtt_server.routes import admin, api_keys, auth, health, jobs, profile, speakers, transcription, websockets
-from vtt_server.upload_limit import UploadSizeLimit
+from vtt_server.routes import (
+    admin,
+    admin_tiers,
+    api_keys,
+    auth,
+    health,
+    jobs,
+    profile,
+    speakers,
+    tokens,
+    transcription,
+    websockets,
+)
+from vtt_server.upload_limit import BodySizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
 try:
@@ -48,6 +60,15 @@ async def lifespan(_app: FastAPI):  # type: ignore
     await jobqueue.queue.stop()
 
 
+async def _expire_unverified() -> None:
+    """Delete sign-ups nobody confirmed in time (see ``email_verification.purge_unverified``)."""
+    if database.AsyncSessionLocal is None:
+        return
+    async with database.AsyncSessionLocal() as db:
+        if removed := await email_verification.purge_unverified(db):
+            logger.info("Removed %d unverified account(s) past their deadline", removed)
+
+
 async def _sweep_loop() -> None:
     """Delete jobs whose retention has run out, every ``VTT_SWEEP_INTERVAL_SECONDS`` (default 300)."""
     interval = max(1.0, retention.float_env("VTT_SWEEP_INTERVAL_SECONDS", 300.0))
@@ -59,6 +80,7 @@ async def _sweep_loop() -> None:
             orphans = await transcription.sweep_orphans()
             if orphans:
                 logger.info("Orphan sweep removed %d leftover folder(s)", len(orphans))
+            await _expire_unverified()
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -73,12 +95,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-# Upload bodies over MAX_UPLOAD_SIZE are refused before the multipart parser spools them to disk (and before auth runs).
-app.add_middleware(
-    UploadSizeLimit,
-    limit=lambda: transcription.MAX_FILE_SIZE,
-    paths=frozenset({"/api/transcribe", "/api/diarize", "/api/detect-language"}),
-)
+# Upload bodies (every route with an UploadFile) over MAX_UPLOAD_SIZE, and every other POST/PUT/PATCH body over
+# VTT_MAX_BODY_SIZE, are refused before they are parsed or spooled to disk (and before auth runs).
+app.add_middleware(BodySizeLimit, limit=lambda: transcription.MAX_FILE_SIZE)
 
 # Session middleware for OAuth state management (CSRF protection)
 # Generate secure secret with: python -c "import secrets; print(secrets.token_hex(32))"
@@ -116,6 +135,7 @@ app.add_middleware(
 app.include_router(health.router)
 app.include_router(auth.router)
 app.include_router(admin.router)
+app.include_router(admin_tiers.router)
 
 # OAuth routes (optional - only if dependencies installed)
 if OAUTH_AVAILABLE and oauth is not None:
@@ -126,6 +146,7 @@ else:
 
 # API routes (authentication handled per-endpoint via dependencies)
 app.include_router(api_keys.router)
+app.include_router(tokens.router)
 app.include_router(jobs.router)
 app.include_router(transcription.router)
 app.include_router(speakers.router)

@@ -15,7 +15,9 @@ This repo was extracted (with full git history) from
 
 ## Install and run
 
-Pick one. All three serve the web app and the API from one address; sign up in the browser to create the first account.
+Pick one. All three serve the web app and the API from one address. Sign up in the browser to create the first account,
+then make it the administrator on the server (`python -m vtt_server.manage promote you@example.com`), which also approves
+it: every new sign-up waits for an administrator's approval (see [Account approval](#account-approval)).
 
 ### With pip (Python 3.11+)
 
@@ -129,12 +131,11 @@ cd frontend && npm ci && npm run test        # frontend unit tests (Vitest)
 cd frontend && npm run test:e2e              # Playwright E2E (needs the backend running)
 ```
 
-No make/uv/node on the host? Use containers:
+No make/uv/node on the host? One command runs every check (format, lint, pytest with warnings as errors, svelte-check, ESLint,
+Prettier, Vitest) in containers, as your user, and names any step that failed:
 
 ```bash
-docker run --rm -v "$PWD":/w -w /w -e UV_PROJECT_ENVIRONMENT=/opt/venv python:3.12-slim bash -c \
-  'pip install -q uv && uv sync --frozen && /opt/venv/bin/pytest -q -p no:cacheprovider && /opt/venv/bin/ruff check .'
-docker run --rm -v "$PWD/frontend":/w -w /w node:22-slim bash -c 'npm ci && npm run test'
+scripts/check.sh
 ```
 
 ## CI
@@ -172,6 +173,10 @@ default, keeps the locked PyPI core). `GET /health` reports `build.server_sha` a
 `CORE_SHA` build args, `unknown` otherwise) so you can see exactly what runs. These are moving, untested-by-release snapshots for
 the test environment: **not for production**; use the versioned tags. Edge never publishes to PyPI or creates tags or releases.
 
+## MCP server
+
+`vtt-mcp` lets an MCP client such as Claude Desktop use your account through a personal API token: see [docs/MCP.md](docs/MCP.md).
+
 ## Versions: nothing is thrown away
 
 The original-language text of every job is stored and always exportable, whether or not it is translated. On top of it the
@@ -196,13 +201,15 @@ restart; anything that was waiting or running is re-queued on startup. Run **one
 Results stay downloadable and reviewable until their retention runs out (see the table below). Each user sets a default
 under **Profile**, can override it per file and later per job; the Jobs page shows the expiry date. The Profile page also holds
 your OpenAI key (stored encrypted, shown only as its last four characters, used when a request has none), the email opt-out,
-password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, new users get a welcome email and job owners
-get a "ready / failed" email linking to the job unless they opt out. There is no email verification step.
+password change and account deletion. Email is optional (compose runs a local Postfix relay for it): with `SMTP_HOST` set, people
+who sign up get a link to confirm their address (see [Email verification](#email-verification)), then are told their request is
+waiting and the administrators are told about it; approvals and refusals are emailed, and job owners get a "ready / failed"
+email linking to the job unless they opt out.
 
 ## Retention, deletion and backups
 
 What is stored: accounts (hashed passwords; an OpenAI key only if the user saves one, encrypted), uploaded audio under
-`VTT_DATA_DIR`, and each job's transcript with every version (translations, speaker runs) in the database. The web app
+`VTT_DATA_DIR` (or in an S3 bucket with `VTT_MEDIA_STORE=s3`), and each job's transcript with every version (translations, speaker runs) in the database. The web app
 carries a short privacy notice (linked from the sign-in page and the footer) that says the same to users.
 
 - **Retention** applies to a finished (completed, failed or cancelled) job with its audio and all its versions together.
@@ -229,11 +236,73 @@ created it (others get `404`; administrators can see all). A user whose password
 before the API will serve them. Administrators manage users on the **Admin** page or under `/admin`
 ([docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
+### Tiers
+
+A **tier** is a named plan with a storage allowance, an output retention (days, keep or delete) and an upload-buffer size.
+Every user is on one; new accounts and every account from before tiers are on `basic`, the default tier, which cannot be
+deleted. A setting a tier leaves empty follows the platform: `basic` therefore keeps using `VTT_USER_STORAGE_QUOTA_BYTES`
+and `VTT_DEFAULT_RETENTION_DAYS` until an administrator edits it. A storage allowance of `0` means no limit.
+
+Administrators manage tiers under `/admin/tiers` (list, `POST` to create, `PATCH /{name}` to edit, `DELETE /{name}`; a tier
+with users cannot be deleted, and names never change), move a user with `PUT /admin/users/{id}/tier`, and force a user's
+retention with `PUT /admin/users/{id}/retention` (`{"mode": "default"}` clears it). The Admin page shows each user's tier,
+storage used against the allowance and retention in force, and offers **Change tier** and **Override retention**. Profile
+shows the user's tier and what it keeps.
+
+Retention is resolved highest first: the administrator's **override**, the job's own choice, the user's profile default, the
+**tier's** retention, the platform default. Changes reach existing jobs at once: a job whose retention the user did not
+choose follows a tier change or edit; a chosen one keeps its choice until an override (which beats it) is set, and comes back
+when the override is cleared. While an override is set a user cannot change a job's retention (`409`).
+
+### Email verification
+
+A password sign-up must prove it can read mail sent to its address before the account can be used. With `SMTP_HOST` set, sign-up
+emails a single-use link (`<VTT_PUBLIC_URL>/#verify-email=<token>`); only the token's SHA-256 is stored. Until the link is used,
+sign-in answers `403 Check your email: ...` (after the right password, so it does not reveal who is registered). A link works
+for `VTT_EMAIL_VERIFY_HOURS` (default 24); an expired or lost one is replaced from the sign-in page ("Send the link again",
+`POST /auth/resend-verification`, always `202`, limited per address by `VTT_VERIFY_RESEND_LIMIT`, default 3 an hour). A sign-up
+nobody confirms is deleted after `VTT_UNVERIFIED_ACCOUNT_DAYS` days (default 7; `0` keeps them).
+
+- **Squatting:** an unverified account never blocks the real owner. Signing up again with the same email replaces the unverified
+  account (new password, new link, the old link dies), and an OAuth sign-in whose provider vouches for the email takes it over.
+  A verified account is never displaced.
+- **OAuth:** the email is trusted only when the provider says it is verified (Google `email_verified`; GitHub's primary verified
+  address from `/user/emails`; never Microsoft's, which is the nOAuth problem). Such accounts count as verified.
+- **With approval:** the two gates are separate and verification comes first. The Admin page shows whether each request and user
+  is verified, and approving an unverified account (or promoting it) is refused with `409`; rejecting or blocking is allowed.
+  The administrators are emailed about a request once its address is confirmed.
+- **Without SMTP** no link can be delivered, so sign-ups are recorded as verified and administrator approval is the only check.
+- **Existing accounts** were marked verified on upgrade, so nobody is locked out.
+
+### Account approval
+
+Every new account, by password or through an OAuth provider, starts **pending**. A pending account can sign in, and the web
+app shows it a "waiting for approval" screen, but every `/api` route, `/user/jobs`, `/api-keys` and the job WebSocket answer
+`403 {"detail": "Your account is waiting for an administrator's approval."}` until an administrator approves it. Accounts that
+existed before approvals were added were marked approved on upgrade, and administrators are always approved (promoting a
+pending account approves it).
+
+The **Admin** page lists pending requests (email, how they signed up, when) with their count. For each one:
+
+- **Approve** activates the account and emails the user.
+- **Reject** deletes the request and sends a short notice; the person may sign up again.
+- **Block** does the same, and also records the email (trimmed and lower-cased) and the OAuth provider and subject, so a
+  new sign-up with either is refused: `403 This email cannot register here.` for a password sign-up,
+  `#error=registration_blocked` for OAuth.
+
+Each new request also emails every active administrator. All of these emails need `SMTP_HOST`; without it, check the
+Admin page for new requests. The registration rate limits (`VTT_REGISTER_RATE_LIMIT`, `VTT_OAUTH_RATE_LIMIT`) and the mail
+caps apply as before. Endpoints: [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md#registration-requests).
+
+### Login names
+
 The email is the login name; there are no usernames. Emails are trimmed and lower-cased, so they are unique in any letter
 case. On upgrading from 0.3, start-up folds the stored emails and refuses to start if two accounts' emails differ only in
 case, naming them so an administrator can resolve them (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
-Uploads are limited to 100 MB. Environment settings (all optional):
+### Settings
+
+Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MAX_BODY_SIZE` (see below). Environment settings (all optional):
 
 | Variable | Default | Effect |
 |---|---|---|
@@ -245,19 +314,27 @@ Uploads are limited to 100 MB. Environment settings (all optional):
 | `VTT_MAIL_RECIPIENT_RATE_LIMIT` / `VTT_MAIL_RATE_LIMIT` | `5` / `200` | emails per recipient address / per server per hour; sign-up accepts any address, so this stops the server being used to flood a stranger. Over the cap a message is dropped and logged (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS_PER_USER` | `10` | queued + running jobs per user before `429` (`0` disables) |
 | `VTT_MAX_ACTIVE_JOBS` | `50` | queued + running jobs on the whole server before `503` (`0` disables) |
-| `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart |
+| `VTT_LOCAL_MAX_SECONDS` | `600` (10 minutes) | longest audio accepted for `engine=local` and diarization-only jobs, in seconds; over it the upload is refused with `413` before queuing. A local job with diarization needs about 1.1 GB per 10 minutes of audio and memory grows with length, so 10 minutes is what a 2 GB server holds. Not applied to `engine=openai`; `0` disables the limit (see `docs/AWS_EDGE.md`, "What fits in 2 GB") |
+| `VTT_MAX_JOB_RESTARTS` | `2` | how many times a job that was running when the server died is re-queued at start-up; the next time it is found running it is marked failed instead of looping (typically a job that runs the server out of memory). The count is stored with the job. `0` never re-queues a running job |
+| `VTT_DATA_DIR` | system temp | where uploaded audio is stored; **use a persistent volume** so queued jobs survive a restart. With `VTT_MEDIA_STORE=s3` it is only a cache that is safe to lose |
+| `VTT_MEDIA_STORE` | `local` | where uploaded audio lives: `local` (in `VTT_DATA_DIR`) or `s3` (a private bucket; `VTT_DATA_DIR` becomes a short-lived processing cache, emptied when a job finishes and trimmed by the sweeper). Anything else is refused |
+| `VTT_MEDIA_BUCKET` | _(empty)_ | the bucket for `VTT_MEDIA_STORE=s3` (required then). Objects are `users/<user id>/jobs/<job id>/input.<ext>`; deleting a job, its expiry, the orphan sweep and account deletion delete them. Credentials are never configured: boto3 finds them (an instance role on AWS; `AWS_REGION` sets the region) |
+| `VTT_MEDIA_ENDPOINT_URL` | _(empty)_ | another S3-compatible service for `VTT_MEDIA_STORE=s3` (for example a local MinIO while developing) |
 | `VTT_STATIC_DIR` | unset | folder with the built web app to serve at `/`. Unset: the copy packaged in the wheel (if present); empty: no web UI, API only |
 | `MAX_UPLOAD_SIZE` | `4294967296` (4 GiB) | largest accepted upload in bytes. Uploads are streamed to disk and refused as soon as they pass the limit; the web app reads the limit from the server. Behind your own reverse proxy, raise its body limit too (nginx: `client_max_body_size`; the bundled frontend nginx has none) |
+| `VTT_MAX_BODY_SIZE` | `1048576` (1 MiB) | largest accepted body, in bytes, for every `POST`, `PUT` and `PATCH` that is not a file upload (JSON and form routes, including a pasted transcript to translate). Over it the request is refused with `413` before it is parsed, chunked bodies with no `Content-Length` included. Upload routes (any route with a file field) use `MAX_UPLOAD_SIZE` instead and are found automatically |
 | `VTT_SERVER_DATA_DIR` | `~/.local/share/vtt-transcribe-server` | `vtt-server` only: parent of the SQLite database, `jobs/` and `models/` (same as `--data-dir`) |
 | `DATABASE_URL` | SQLite file (`vtt-server`: in the data dir) | `postgresql://user:pass@host/db` for PostgreSQL |
 | `API_HOST` / `API_PORT` | `127.0.0.1` / `8000` | `vtt-server` listen address (`--host` / `--port`) |
 | `VTT_DEFAULT_RETENTION_DAYS` | `7` | platform default: finished jobs are kept this many days (users can choose keep / delete / hold N days in their profile, per upload, or later on the job) |
 | `VTT_DELETE_GRACE_MINUTES` / `VTT_DELETE_UNDOWNLOADED_HOURS` | `15` / `24` | policy "delete": removed 15 minutes after the first download, or 24 h after finishing if never downloaded |
 | `VTT_SWEEP_INTERVAL_SECONDS` | `300` | how often expired jobs and their files are deleted |
-| `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
-| `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes job folders in `VTT_DATA_DIR` that no job points at (left by a crash between saving the upload and the job), once older than this |
-| `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`) |
-| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (welcome message, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
+| `VTT_UPLOAD_BUFFER_BYTES` | `1073741824` (1 GiB) | each user's rolling upload buffer, in bytes: recordings that are queued or processing plus retained results count against it (see [DESIGN](docs/DESIGN.md#upload-buffer)). A tier's `buffer_bytes` applies when smaller. An upload that would pass it is refused with `413`; space refills as jobs finish and results expire or are deleted. `0` turns the platform size off |
+| `VTT_USER_STORAGE_QUOTA_BYTES` | _(unset = no cap)_ | the **default tier's** storage allowance: most audio one user may keep stored, in bytes (all their jobs, until deleted or expired). Other tiers set their own (see [Tiers](#tiers)). An upload that would pass it is refused with `413` and a clear message; the Profile page shows usage and the cap |
+| `VTT_ORPHAN_GRACE_MINUTES` | `60` | the sweeper also deletes stored audio that no job points at (left by a crash between saving the upload and the job: folders in `VTT_DATA_DIR`, or objects in the S3 bucket), once older than this; in S3 mode it also clears cached audio of jobs not queued or running after this long |
+| `VTT_PUBLIC_URL` | _(empty)_ | base URL used for links in emails (`<url>/?job=<id>`, `<url>/#verify-email=<token>`) |
+| `VTT_EMAIL_VERIFY_HOURS` `VTT_VERIFY_RESEND_LIMIT` `VTT_UNVERIFIED_ACCOUNT_DAYS` | `24` / `3` an hour per address / `7` | how long a confirmation link works; how often one may be re-sent to an address (`0` disables the limit); how long an unconfirmed sign-up is kept (`0` keeps it) |
+| `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (sign-up and approval notices, new-request alerts to administrators, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
 | `VTT_MAIL_DOMAIN` `VTT_MAIL_HOSTNAME` `RELAYHOST` `RELAYHOST_USERNAME` `RELAYHOST_PASSWORD` | `localhost` / `mail.$VTT_MAIL_DOMAIN` / _(empty)_ | the bundled Postfix `mail` service (compose only, not published on the host): sender domain, its HELO name, and an optional smarthost to send through. With no `RELAYHOST` it delivers directly; without SPF/DKIM/reverse DNS for your domain such mail is often filtered as spam |
 | `ENVIRONMENT` | `development` | set `production` only when served over HTTPS (it makes session cookies HTTPS-only) |
 

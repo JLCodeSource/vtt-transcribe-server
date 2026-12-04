@@ -1,19 +1,17 @@
 """Start-up folds every stored email to its login form, keeps every account and job, and refuses case duplicates.
 
-Runs on SQLite always, and on PostgreSQL too when ``VTT_TEST_POSTGRES_URL`` names an empty scratch database
-(``postgresql+asyncpg://user:password@host/db``): the tables are created and dropped again.
+Runs on SQLite always, and on PostgreSQL too when ``VTT_TEST_POSTGRES_URL`` is set (see ``tests/migration_db.py``).
 """
 
 import asyncio
 from collections.abc import Iterator
-from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker
 
-from tests.conftest import BACKENDS, engine_for
+from tests.migration_db import BACKENDS, insert_old_account, scratch_engine
 from vtt_server import database
 from vtt_server.models import User
 
@@ -28,23 +26,8 @@ OLD_ACCOUNTS = [
 
 @pytest.fixture(params=BACKENDS)
 def engine(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncEngine]:
-    monkeypatch.setattr(database, "Base", SimpleNamespace(metadata=User.metadata))  # other tests reload the module
-    made = engine_for(request.param)
-
-    async def create() -> None:
-        async with made.begin() as conn:
-            await conn.run_sync(User.metadata.drop_all)
-            await conn.run_sync(User.metadata.create_all)
-
-    async def drop() -> None:
-        async with made.begin() as conn:
-            await conn.run_sync(User.metadata.drop_all)
-        await made.dispose()
-
-    asyncio.run(create())
-    monkeypatch.setattr(database, "engine", made)
-    yield made
-    asyncio.run(drop())
+    with scratch_engine(request.param, monkeypatch) as made:
+        yield made
 
 
 def seed(engine: AsyncEngine, accounts: list[tuple[int, str, str]]) -> None:
@@ -53,14 +36,7 @@ def seed(engine: AsyncEngine, accounts: list[tuple[int, str, str]]) -> None:
     async def write() -> None:
         async with engine.begin() as conn:
             for user_id, email, username in accounts:
-                await conn.execute(
-                    text(
-                        "INSERT INTO users (email, username, hashed_password, is_active, is_superuser, "
-                        "must_change_password, notify_job_ready) VALUES (:email, :username, 'x', true, false, "
-                        "false, true)"
-                    ),
-                    {"email": email, "username": username},
-                )
+                await insert_old_account(conn, email, username=username)
                 await conn.execute(
                     text(
                         "INSERT INTO transcription_jobs (job_id, user_id, filename, status, with_diarization) "

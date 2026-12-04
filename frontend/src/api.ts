@@ -1,6 +1,7 @@
 import type {
   AdminUser,
   AdminUserList,
+  RegistrationRequestList,
   EnginesResponse,
   JobList,
   JobSummary,
@@ -194,5 +195,34 @@ export const adminResetPassword = (token: string, id: number) =>
     `${adminUser(id)}/reset-password`,
     authed(token, { method: 'POST' })
   );
+export const adminSetTier = (token: string, id: number, tier: string) =>
+  request<AdminUser>(`${adminUser(id)}/tier`, authed(token, json('PUT', { tier })));
+/** mode: keep | delete | hold, or "default" to clear the override */
+export const adminSetRetention = (
+  token: string,
+  id: number,
+  mode: string,
+  days: number | null = null
+) => request<AdminUser>(`${adminUser(id)}/retention`, authed(token, json('PUT', { mode, days })));
 export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
+
+export const adminListRequests = (token: string) =>
+  request<RegistrationRequestList>('/admin/requests', authed(token));
+/** Approve, reject or block a pending sign-up (reject and block delete the request). */
+export const adminDecideRequest = (
+  token: string,
+  id: number,
+  decision: 'approve' | 'reject' | 'block'
+) =>
+  decision === 'approve'
+    ? request<AdminUser>(`/admin/requests/${id}/approve`, authed(token, { method: 'POST' }))
+    : requestNoBody(`/admin/requests/${id}/${decision}`, authed(token, { method: 'POST' }));
+
+/** Confirm an email address with the token from its link; resolves to the account. */
+export const verifyEmail = (token: string) =>
+  request<Me>('/auth/verify-email', json('POST', { token }));
+
+/** Ask for a new confirmation link (the answer is the same whether or not the address has an account). */
+export const resendVerification = (email: string) =>
+  request<{ detail: string }>('/auth/resend-verification', json('POST', { email }));

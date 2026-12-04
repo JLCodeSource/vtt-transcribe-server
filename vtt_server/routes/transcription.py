@@ -21,8 +21,16 @@ from vtt_transcribe.logging_config import get_logger
 from vtt_transcribe.transcriber import VideoTranscriber
 from vtt_transcribe.translator import AudioTranslator
 
-from vtt_server import mailer, retention, versions
-from vtt_server.access import check_capacity, limit_job_submission, owned_job, public_view, storage_cap, storage_used
+from vtt_server import duration, mailer, media, retention, usage, versions
+from vtt_server.access import (
+    buffer_cap,
+    check_capacity,
+    limit_job_submission,
+    owned_job,
+    policy_or_422,
+    public_view,
+    storage_cap,
+)
 from vtt_server.auth import get_current_active_user
 from vtt_server.engines import (
     EngineUnavailableError,
@@ -35,6 +43,7 @@ from vtt_server.engines import (
 )
 from vtt_server.errors import friendly_error
 from vtt_server.jobqueue import (
+    ACTIVE,
     JobCancelled,
     attach_progress,
     checkpoint,
@@ -46,7 +55,8 @@ from vtt_server.jobqueue import (
 )
 from vtt_server.jobqueue import queue as job_queue  # noqa: F401
 from vtt_server.jobstore import store
-from vtt_server.models import User
+from vtt_server.models import MAX_FILENAME_LENGTH, User
+from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
 router = APIRouter(prefix="/api", tags=["transcription"], dependencies=[Depends(get_current_active_user)])
@@ -96,11 +106,7 @@ DEFAULT_MAX_UPLOAD = 4 * 1024**3
 
 
 def _configured_max_upload() -> int:
-    try:
-        value = int(os.environ.get("MAX_UPLOAD_SIZE") or DEFAULT_MAX_UPLOAD)
-    except ValueError:
-        return DEFAULT_MAX_UPLOAD
-    return value if value > 0 else DEFAULT_MAX_UPLOAD
+    return positive_int_env("MAX_UPLOAD_SIZE", DEFAULT_MAX_UPLOAD)
 
 
 MAX_FILE_SIZE = _configured_max_upload()
@@ -130,42 +136,53 @@ MAX_SPEAKERS = 12
 SUPPORTED_EXTENSIONS = {".mp3", ".mp4", ".wav", ".m4a", ".ogg", ".mpeg", ".mpga", ".webm"}
 
 
-def _data_root() -> Path:
-    """The folder holding one sub-folder per job (``VTT_DATA_DIR``)."""
-    return Path(os.environ.get("VTT_DATA_DIR") or Path(tempfile.gettempdir()) / "vtt-jobs")
-
-
 def _job_dir(job_id: str) -> Path:
     """Directory holding a job's uploaded audio (kept so speaker sample clips and re-diarization work)."""
-    return _data_root() / job_id
+    return media.data_root() / job_id
+
+
+def _input_path(job_id: str, extension: str) -> Path:
+    """Where a job's upload is written (``<job folder>/input<ext>``), with its folder created."""
+    directory = _job_dir(job_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    return directory / f"input{extension.lower()}"
 
 
 def _save_audio(job_id: str, content: bytes, filename: str) -> Path:
-    directory = _job_dir(job_id)
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{Path(filename).suffix.lower()}"
+    path = _input_path(job_id, Path(filename).suffix)
     path.write_bytes(content)
     jobs[job_id]["audio_path"] = str(path)
     return path
 
 
-def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
-    """The job's audio: save the upload when given (direct calls), else use what the queue stored at submission."""
-    return _save_audio(job["job_id"], content, filename) if content is not None else Path(job["audio_path"])
+async def _audio_for(job: dict[str, Any], content: bytes | None, filename: str) -> Path:
+    """The job's audio as a local file: save the upload when given (direct calls), else what the queue stored at
+    submission (fetched back into the cache when the media store keeps it elsewhere)."""
+    if content is not None:
+        path = _save_audio(job["job_id"], content, filename)
+        await asyncio.to_thread(media.current().commit, job)
+        return path
+    return await asyncio.to_thread(media.current().local_path, job)
 
 
 def purge_job(job_id: str) -> None:
-    """Forget a job in memory and delete its stored audio and files."""
+    """Delete a job's stored audio (local folder, or S3 objects and cache), then forget it in memory.
+
+    The media goes first: if the store cannot be reached the error propagates and the job is still there to retry.
+    """
+    owner = (jobs.get(job_id) or {}).get("user_id")
+    media.current().delete_job({"job_id": job_id, "user_id": owner})
     jobs.pop(job_id, None)
-    shutil.rmtree(_job_dir(job_id), ignore_errors=True)
 
 
 def purge_user_jobs(user_id: int) -> None:
-    """Forget all of a user's jobs in memory and on disk (account deletion). Running jobs are told to stop."""
+    """Forget all of a user's jobs in memory and in the media store (account deletion), including stored files no
+    job points at. Running jobs are told to stop."""
     for job_id, job in list(jobs.items()):
         if job.get("user_id") == user_id:
             job["cancel_requested"] = True
             purge_job(job_id)
+    media.current().delete_user(user_id)
 
 
 async def remove_job(job_id: str) -> None:
@@ -204,23 +221,12 @@ def _orphan_grace() -> timedelta:
     return timedelta(minutes=max(0.0, retention.float_env("VTT_ORPHAN_GRACE_MINUTES", 60.0)))
 
 
-def _remove_orphans(cutoff: float, known: set[str]) -> list[str]:
-    root = _data_root()
-    if not root.is_dir():
-        return []
-    removed = []
-    for entry in sorted(root.iterdir()):
-        if entry.is_dir() and entry.name not in known and entry.stat().st_mtime < cutoff:
-            shutil.rmtree(entry, ignore_errors=True)
-            removed.append(entry.name)
-    return removed
-
-
 async def sweep_orphans(now: Any = None) -> list[str]:
-    """Delete job folders no job points at (a crash between saving the audio and the row), once older than the grace.
+    """Delete stored audio no job points at (a crash between saving the audio and the row), once older than the grace,
+    and trim the cache of jobs that are not queued or running (S3 mode). Returns the orphaned job ids.
 
-    A folder is an orphan only if it is in neither the database nor memory; if the database cannot be read, nothing
-    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps folders of uploads still in progress safe.
+    Audio is an orphan only if its job is in neither the database nor memory; if the database cannot be read, nothing
+    is deleted. The grace period (``VTT_ORPHAN_GRACE_MINUTES``, default 60) keeps uploads still in progress safe.
     """
     now = now or retention.utcnow()
     cutoff = (now - _orphan_grace()).timestamp()
@@ -230,7 +236,11 @@ async def sweep_orphans(now: Any = None) -> list[str]:
         # Memory alone is not enough: after a boot with the database down it is empty while the audio is real.
         logger.warning("Orphan sweep skipped: the job store could not be read", exc_info=True)
         return []
-    return await asyncio.to_thread(_remove_orphans, cutoff, known)
+    media_store = media.current()
+    removed = await asyncio.to_thread(media_store.sweep_orphans, cutoff, known)
+    active = {job_id for job_id, job in jobs.items() if job.get("status") in ACTIVE}
+    await asyncio.to_thread(media_store.trim_cache, cutoff, active)
+    return removed
 
 
 def _check_engine(engine: str, api_key: str | None) -> None:
@@ -240,6 +250,21 @@ def _check_engine(engine: str, api_key: str | None) -> None:
         raise HTTPException(status_code=501, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422 if "api_key" in str(exc) else 400, detail=str(exc)) from exc
+
+
+def _require_filename(file: UploadFile) -> None:
+    """Refuse (422) an upload with no file name, or one too long for the database column (PostgreSQL would 500)."""
+    if not file.filename:
+        logger.warning("Job creation failed: missing filename")
+        raise HTTPException(status_code=422, detail="File must have a filename")
+    if len(file.filename) > MAX_FILENAME_LENGTH:
+        logger.warning("Job creation failed: filename too long", extra={"length": len(file.filename)})
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"The file name is {len(file.filename)} characters long; the limit is {MAX_FILENAME_LENGTH}. Rename the file."
+            ),
+        )
 
 
 def validate_num_speakers(num_speakers: int | None) -> None:
@@ -258,11 +283,36 @@ async def list_engines() -> dict[str, Any]:
     }
 
 
-def _retention_for(user: User, mode: str | None, days: int | None) -> dict[str, Any]:
+def _retention_fields(user: User, mode: str | None, days: int | None) -> dict[str, Any]:
+    """The retention entries of a new job: the policy in force, and what the submitter chose (``None`` if nothing)."""
     try:
-        return retention.resolve(mode, days, user.retention_mode, user.retention_days)
+        policy = retention.resolve_for(user, mode, days)
     except retention.RetentionError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {
+        "retention_mode": policy["mode"],
+        "retention_days": policy["days"],
+        "chosen_retention": [mode, days] if mode else None,
+    }
+
+
+async def reapply_retention(user: User) -> None:
+    """Recompute the retention of all the user's jobs after their tier or override changed.
+
+    A job keeps the retention its owner chose (``chosen_retention``) unless an override beats it; any other job follows
+    the user's default, tier and platform. Jobs from before ``chosen_retention`` existed count as chosen as they stand.
+    """
+    for job in [j for j in jobs.values() if j.get("user_id") == user.id]:
+        if "chosen_retention" not in job:
+            job["chosen_retention"] = [job.get("retention_mode"), job.get("retention_days")]
+        mode, days = job["chosen_retention"] or (None, None)
+        try:
+            policy = retention.resolve_for(user, mode, days)
+        except retention.RetentionError:
+            continue
+        job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+        retention.apply_expiry(job)
+        await store.save(job)
 
 
 def _supported_extension(filename: str | None) -> str:
@@ -291,10 +341,22 @@ def _over_quota(used: int, cap: int) -> HTTPException:
     )
 
 
+def _over_buffer(used: int, cap: int) -> HTTPException:
+    free = max(0, cap - used)
+    return HTTPException(
+        status_code=413,
+        detail=(
+            f"Upload buffer full: {_size_label(free)} free of {_size_label(cap)} ({free} of {cap} bytes). "
+            "It holds your queued and processing recordings and your retained results; capacity refills as jobs finish "
+            "and as results expire or are deleted."
+        ),
+    )
+
+
 async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = None) -> int:
     """Stream an upload to ``path`` in chunks (never all in memory), refusing it as soon as it passes a limit.
 
-    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap).
+    The limits are the per-file size and, when set, ``quota_left`` (what is left of the user's storage cap and upload buffer).
     """
     size = 0
     with path.open("wb") as out:
@@ -310,27 +372,88 @@ async def _copy_upload(file: UploadFile, path: Path, quota_left: int | None = No
     return size
 
 
-async def _store_upload(file: UploadFile, job: dict[str, Any]) -> int:
+def _minutes(seconds: float) -> str:
+    return f"{round(seconds / 60, 1):g} minutes"
+
+
+async def _probe_upload(path: Path) -> duration.MediaInfo | None:
+    """The one ffmpeg probe of an upload; a hung probe refuses it (422)."""
+    try:
+        return await asyncio.to_thread(duration.probe, path)
+    except duration.ProbeTimeoutError:
+        raise HTTPException(
+            status_code=422, detail="Could not read the length of the audio in time. Try another file."
+        ) from None
+
+
+def _check_media(info: duration.MediaInfo | None) -> None:
+    """Refuse (422) a file that is not audio or video, or has no audio stream. Unknown (no ffmpeg) is let through."""
+    if info is None:
+        return
+    if not info.is_media:
+        raise HTTPException(
+            status_code=422, detail="This file is not recognised as audio or video, whatever its name says. Try another file."
+        )
+    if not info.has_audio:
+        raise HTTPException(status_code=422, detail="This file has no audio track to transcribe. Try another file.")
+
+
+def _check_local_length(info: duration.MediaInfo | None) -> None:
+    """Refuse audio too long for the box's memory (see :func:`vtt_server.duration.local_max_seconds`)."""
+    limit = duration.local_max_seconds()
+    length = info.seconds if info else None
+    if limit and length is not None and length > limit:
+        raise HTTPException(
+            status_code=413,
+            detail=(
+                f"This recording is {_minutes(length)} long, but this server's local engine accepts up to {_minutes(limit)} "
+                "(longer files need more memory than it has). Use the OpenAI engine, or split the file."
+            ),
+        )
+
+
+async def _upload_room(user: User) -> tuple[int | None, Callable[[], HTTPException] | None]:
+    """How many more bytes the user may upload, and the refusal to give when it runs out.
+
+    The tighter of what is left under the storage cap and under the upload buffer applies; ``(None, None)`` when the
+    user has neither limit (nothing is measured then).
+    """
+    cap, buffer = storage_cap(user), buffer_cap(user)
+    if cap is None and buffer is None:
+        return None, None
+    used = await usage.of_user(user.id)
+    rooms: list[tuple[int, Callable[[], HTTPException]]] = []
+    if cap is not None:
+        rooms.append((max(0, cap - used.audio), lambda: _over_quota(used.audio, cap)))
+    if buffer is not None:
+        rooms.append((max(0, buffer - used.buffered), lambda: _over_buffer(used.buffered, buffer)))
+    return min(rooms, key=lambda room: room[0])
+
+
+async def _store_upload(file: UploadFile, job: dict[str, Any], user: User) -> int:
     """Validate the type, then stream the upload to the job's folder in chunks, enforcing the size limit as it goes.
 
     Sets ``job["audio_path"]`` and returns the size in bytes. A refused or failed upload leaves nothing behind.
     """
-    file_ext = _supported_extension(file.filename)
-    directory = _job_dir(job["job_id"])
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / f"input{file_ext}"
-    cap = storage_cap()
-    used = storage_used(job.get("user_id")) if cap is not None else 0
+    path = _input_path(job["job_id"], _supported_extension(file.filename))
+    directory = path.parent
+    left, refusal = await _upload_room(user)
     try:
-        size = await _copy_upload(file, path, None if cap is None else max(0, cap - used))
+        size = await _copy_upload(file, path, left)
         if size == 0:
             raise HTTPException(status_code=422, detail="The uploaded file is empty")
+        info = await _probe_upload(path)  # the only ffmpeg call: the media check and the length check share it
+        _check_media(info)
+        if job.get("engine") == "local" or job.get("diarize_only"):  # these run on the box
+            _check_local_length(info)
+        job["audio_path"] = str(path)
+        await asyncio.to_thread(media.current().commit, job)  # S3: in the bucket before the job is queued
     except BaseException as exc:
+        job.pop("audio_path", None)
         shutil.rmtree(directory, ignore_errors=True)
-        if isinstance(exc, _OverQuota):
-            raise _over_quota(used, cap or 0) from None
+        if isinstance(exc, _OverQuota) and refusal is not None:
+            raise refusal() from None
         raise
-    job["audio_path"] = str(path)
     return size
 
 
@@ -352,7 +475,7 @@ async def _enqueue(job: dict[str, Any], size: int) -> dict[str, str]:
         await store.save(job)
     except BaseException:
         jobs.pop(job_id, None)
-        await asyncio.to_thread(shutil.rmtree, _job_dir(job_id), ignore_errors=True)
+        await asyncio.to_thread(media.current().delete_job, job)  # S3: the upload is already in the bucket
         raise
     queue.ensure_running()
     return {"job_id": job_id, "status": "pending", "message": "Job queued"}
@@ -387,15 +510,13 @@ async def create_transcription_job(
     """
     logger.info("Creating transcription job", extra={"file_name": file.filename, "diarize": diarize, "engine": engine})
 
-    if not file.filename:
-        logger.warning("Job creation failed: missing filename")
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     stored_key = await resolve_openai_key(user.id, api_key) if engine == "openai" else api_key
     _check_engine(engine, stored_key)
     validate_num_speakers(num_speakers)
-    policy = _retention_for(user, retention_mode, retention_days)
+    retention_fields = _retention_fields(user, retention_mode, retention_days)
 
     job: dict[str, Any] = {
         "job_id": str(uuid.uuid4()),
@@ -405,14 +526,13 @@ async def create_transcription_job(
         "diarize": diarize,
         "num_speakers": num_speakers if diarize else None,
         "translate_to": translate_to,
-        "retention_mode": policy["mode"],
-        "retention_days": policy["days"],
+        **retention_fields,
     }
     if api_key:  # a key typed into the request is kept (encrypted) only until this job ends
         from vtt_server.routes.api_keys import encrypt_key
 
         job["secret"] = encrypt_key(api_key)
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     logger.info("Transcription job queued", extra={"job_id": job["job_id"], "file_name": file.filename})
     return await _enqueue(job, size)
 
@@ -442,7 +562,7 @@ class RetentionBody(BaseModel):
 @router.post("/jobs/{job_id}/cancel")
 async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
     """Cancel a waiting job immediately, or ask a running one to stop at its next checkpoint."""
-    if job.get("status") not in {"pending", "processing"}:
+    if job.get("status") not in ACTIVE:
         raise HTTPException(status_code=409, detail=f"Job already {job.get('status')}")
     queue.cancel(job)
     await store.save(job)
@@ -450,13 +570,17 @@ async def cancel_job(job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]
 
 
 @router.put("/jobs/{job_id}/retention")
-async def set_job_retention(body: RetentionBody, job: dict[str, Any] = Depends(owned_job)) -> dict[str, Any]:
-    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated."""
-    try:
-        policy = retention.normalize(body.mode, body.days)
-    except retention.RetentionError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    job.update(retention_mode=policy["mode"], retention_days=policy["days"])
+async def set_job_retention(
+    body: RetentionBody, job: dict[str, Any] = Depends(owned_job), user: User = Depends(get_current_active_user)
+) -> dict[str, Any]:
+    """Change a job's retention (keep / delete / hold N days); ``expires_at`` is recalculated.
+
+    Refused (409) while an administrator's retention override is set on the account: it decides for every job.
+    """
+    if user.override_retention_mode is not None:
+        raise HTTPException(status_code=409, detail="An administrator sets how long your jobs are kept")
+    policy = policy_or_422(body.mode, body.days)
+    job.update(retention_mode=policy["mode"], retention_days=policy["days"], chosen_retention=[body.mode, body.days])
     retention.apply_expiry(job)
     await store.save(job)
     return public_view(job)
@@ -491,8 +615,7 @@ async def detect_language(
     Returns:
         Detected language code and original filename
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     file_ext = _supported_extension(file.filename)
 
@@ -568,22 +691,20 @@ async def create_diarization_job(
     Returns:
         Job ID and status
     """
-    if not file.filename:
-        raise HTTPException(status_code=422, detail="File must have a filename")
+    _require_filename(file)
 
     check_capacity(user)
     validate_num_speakers(num_speakers)
-    policy = _retention_for(user, retention_mode, retention_days)
+    retention_fields = _retention_fields(user, retention_mode, retention_days)
     job: dict[str, Any] = {
         "job_id": str(uuid.uuid4()),
         "user_id": user.id,
         "filename": file.filename,
         "diarize_only": True,
         "num_speakers": num_speakers,
-        "retention_mode": policy["mode"],
-        "retention_days": policy["days"],
+        **retention_fields,
     }
-    size = await _store_upload(file, job)
+    size = await _store_upload(file, job, user)
     result = await _enqueue(job, size)
     result["message"] = "Diarization job queued"
     return result
@@ -631,7 +752,7 @@ async def run_job(job: dict[str, Any]) -> None:
     )
 
 
-async def _finish(job: dict[str, Any], status: str, error: str | None = None) -> None:
+async def finish_job(job: dict[str, Any], status: str, error: str | None = None) -> None:
     """Common end of a job: final status, timestamps, expiry, secrets dropped, persisted, owner notified."""
     job["status"] = status
     job["step"] = {"completed": "done", "failed": "failed", "cancelled": "cancelled"}[status]
@@ -646,6 +767,11 @@ async def _finish(job: dict[str, Any], status: str, error: str | None = None) ->
     job.pop("cancel_requested", None)
     retention.apply_expiry(job)
     await persist(job["job_id"])
+    if job.get("audio_path"):
+        try:
+            await asyncio.to_thread(media.current().release, job)  # S3: drop the cached copy; local: nothing
+        except Exception:
+            logger.warning("Could not drop the cached audio", extra={"job_id": job["job_id"]}, exc_info=True)
     if status != "cancelled":
         mailer.notify_job_finished(job)
 
@@ -662,7 +788,7 @@ async def _process_diarization(
         job["status"] = "processing"
         set_step(job, "diarizing", "Identifying speakers")
         _emit_progress(job_id, "Starting diarization", "diarization")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         _emit_progress(job_id, "Processing audio for speaker segments", "diarization")
         turns = await asyncio.to_thread(run_diarizer, audio_path, num_speakers, _step_cb(job, "diarizing"))
@@ -671,15 +797,15 @@ async def _process_diarization(
         versions.set_original(job, speakers.turns_to_segments(turns))  # text-less: the turns are the segments
         versions.add_diarization(job, turns, num_speakers, labels=[t[2] for t in turns])
         _emit_progress(job_id, "Diarization complete", "diarization")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
     except JobCancelled:
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception("Diarization job failed", extra={"job_id": job_id})
         reason = friendly_error(e)
         _emit_progress(job_id, f"Diarization failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 async def _process_transcription(
@@ -708,7 +834,7 @@ async def _process_transcription(
         job["status"] = "processing"
         set_step(job, "detecting", "Starting transcription")
         _emit_progress(job_id, "Starting transcription", "info")
-        audio_path = _audio_for(job, content, filename)
+        audio_path = await _audio_for(job, content, filename)
 
         if engine == "openai" and not api_key:
             api_key = await resolve_openai_key(job.get("user_id"), None)  # profile key when the request carried none
@@ -755,7 +881,7 @@ async def _process_transcription(
             _emit_progress(job_id, f"Translation to {translate_to} complete", "translation")
 
         _emit_progress(job_id, "Job completed successfully", "info")
-        await _finish(job, "completed")
+        await finish_job(job, "completed")
 
         logger.info(
             "Transcription job completed successfully",
@@ -769,7 +895,7 @@ async def _process_transcription(
     except JobCancelled:
         logger.info("Transcription job cancelled", extra={"job_id": job_id})
         _emit_progress(job_id, "Cancelled", "error")
-        await _finish(job, "cancelled")
+        await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception(
             "Transcription job failed",
@@ -777,7 +903,7 @@ async def _process_transcription(
         )
         reason = friendly_error(e)
         _emit_progress(job_id, f"Transcription failed: {reason}", "error")
-        await _finish(job, "failed", reason)
+        await finish_job(job, "failed", reason)
 
 
 def make_transcriber(engine: str, api_key: str | None) -> Any:

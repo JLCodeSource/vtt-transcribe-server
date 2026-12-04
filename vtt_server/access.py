@@ -7,7 +7,9 @@ from typing import Any
 
 from fastapi import Depends, HTTPException, Request, status
 
+from vtt_server import retention
 from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
+from vtt_server.jobqueue import ACTIVE
 from vtt_server.models import User
 
 
@@ -24,15 +26,34 @@ def _jobs() -> dict[str, dict[str, Any]]:
     return jobs
 
 
-def storage_cap() -> int | None:
-    """Per-user limit on stored audio in bytes (``VTT_USER_STORAGE_QUOTA_BYTES``); ``None`` (unset or 0) means no limit."""
-    cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0)
+def storage_cap(user: User) -> int | None:
+    """The user's storage allowance in bytes, from their tier; ``None`` means no limit.
+
+    A tier's ``storage_bytes`` of NULL follows ``VTT_USER_STORAGE_QUOTA_BYTES`` (unset or 0: no limit), so the default
+    tier keeps the old global setting; 0 on a tier is an explicit "no limit", whatever the platform sets.
+    """
+    stored = user.tier.storage_bytes if user.tier is not None else None
+    cap = _int_env("VTT_USER_STORAGE_QUOTA_BYTES", 0) if stored is None else stored
     return cap if cap > 0 else None
 
 
-def storage_used(user_id: int | None) -> int:
-    """Bytes of audio the user's jobs currently hold on disk."""
-    return sum(int(j.get("file_size") or 0) for j in _jobs().values() if j.get("user_id") == user_id)
+def buffer_cap(user: User) -> int | None:
+    """The user's rolling upload buffer in bytes: ``VTT_UPLOAD_BUFFER_BYTES`` (default 1 GiB) or their tier's
+    ``buffer_bytes`` when set, whichever is smaller. ``None`` means no limit: the platform setting is 0 and the tier sets none.
+
+    The buffer holds recordings that are queued or processing plus retained outputs (see :mod:`vtt_server.usage`).
+    """
+    tier = user.tier.buffer_bytes if user.tier is not None else None
+    limits = [limit for limit in (_int_env("VTT_UPLOAD_BUFFER_BYTES", 1024**3), tier) if limit and limit > 0]
+    return min(limits) if limits else None
+
+
+def policy_or_422(mode: str | None, days: int | None) -> dict[str, Any]:
+    """A validated retention policy (see :func:`vtt_server.retention.normalize`); an invalid one is a 422."""
+    try:
+        return retention.normalize(mode, days)
+    except retention.RetentionError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
 # Internals that are bulky, secret or not JSON-serialisable; speaker data has its own endpoints.
@@ -80,7 +101,7 @@ def check_capacity(user: User) -> None:
     total = _int_env("VTT_MAX_ACTIVE_JOBS", 50)
     if not per_user and not total:
         return
-    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in {"pending", "processing"}]
+    active = [j for j in _jobs().values() if isinstance(j, dict) and j.get("status") in ACTIVE]
     if per_user and sum(1 for j in active if j.get("user_id") == user.id) >= per_user:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,

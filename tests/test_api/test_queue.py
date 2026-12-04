@@ -14,7 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
-from vtt_server import jobqueue, mailer, retention, versions
+from tests.test_api.conftest import put_audio
+from tests.test_duration import fake_ffmpeg
+from vtt_server import duration, jobqueue, mailer, retention, versions
 from vtt_server.app import app
 from vtt_server.auth import get_password_hash
 from vtt_server.database import get_db
@@ -63,22 +65,23 @@ def db(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]:
 def test_worker_runs_jobs_one_at_a_time_in_submission_order(clean_jobs: dict[str, dict[str, Any]]) -> None:
     events: list[str] = []
 
+    all_done = asyncio.Event()
+
     async def fake_run(job: dict[str, Any]) -> None:
         events.append(f"start {job['job_id']}")
         job["status"] = "processing"
-        await asyncio.sleep(0.02)
+        await asyncio.sleep(0)  # yield: a second concurrent job would start here
         job["status"] = "completed"
         events.append(f"end {job['job_id']}")
+        if all(j["status"] == "completed" for j in clean_jobs.values()):
+            all_done.set()
 
     async def scenario() -> None:
         for name in ("a", "b", "c"):
             clean_jobs[name] = make_job(name)
         with patch.object(tx, "run_job", fake_run):
             jobqueue.queue.ensure_running()
-            for _ in range(200):
-                if all(j["status"] == "completed" for j in clean_jobs.values()):
-                    break
-                await asyncio.sleep(0.01)
+            await asyncio.wait_for(all_done.wait(), timeout=10)  # a deadline, not a delay: returns when the last job ends
         await jobqueue.queue.stop()
 
     asyncio.run(scenario())
@@ -180,6 +183,80 @@ def test_jobs_survive_a_restart_and_unfinished_ones_are_requeued(
     assert clean_jobs["running"]["status"] == "pending"
     assert clean_jobs["running"]["secret"] == "enc"  # the encrypted per-job key is kept until it ends
     assert [j["job_id"] for j in jobqueue.waiting(clean_jobs)] == ["running", "waiting"]  # FIFO preserved
+
+
+def restart(clean_jobs: dict[str, dict[str, Any]]) -> int:
+    """Simulate the server dying and starting again: forget memory, recover from the database."""
+
+    async def scenario() -> int:
+        clean_jobs.clear()
+        with patch.object(jobqueue.queue, "ensure_running"):
+            return await jobqueue.recover(clean_jobs)
+
+    return asyncio.run(scenario())
+
+
+def start_running(clean_jobs: dict[str, dict[str, Any]], job_id: str) -> None:
+    """What the worker does when it picks a job up: mark it processing and persist that."""
+    clean_jobs[job_id].update(status="processing", step="transcribing")
+    asyncio.run(store.save(clean_jobs[job_id]))
+
+
+def test_a_job_that_was_running_when_the_server_died_counts_the_restart(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VTT_MAX_JOB_RESTARTS", raising=False)
+    asyncio.run(store.save(make_job("running", status="processing", step="transcribing")))
+    asyncio.run(store.save(make_job("waiting")))
+
+    assert restart(clean_jobs) == 2
+
+    assert clean_jobs["running"]["restarts"] == 1
+    assert "restarts" not in clean_jobs["waiting"]  # it never ran, so nothing to count
+    assert restart(clean_jobs) == 2  # the pending job runs, the count is read back from the database
+    assert clean_jobs["running"]["restarts"] == 1
+
+
+def test_a_job_that_keeps_killing_the_server_is_failed_after_n_restarts(
+    clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", "2")
+    asyncio.run(store.save(make_job("loop", status="processing", step="transcribing", secret="enc")))
+
+    for expected in (1, 2):  # re-queued twice, each time it starts and the server dies again
+        assert restart(clean_jobs) == 1
+        assert clean_jobs["loop"]["restarts"] == expected
+        start_running(clean_jobs, "loop")
+
+    assert restart(clean_jobs) == 0  # the third crash: no more tries
+    job = clean_jobs["loop"]
+    assert job["status"] == "failed"
+    assert job["step"] == "failed"
+    assert "stopped" in job["error"] and "memory" in job["error"]
+    assert job["completed_at"]
+    assert "secret" not in job
+    assert asyncio.run(store.load_all())[0]["status"] == "failed"  # persisted: stays failed after another restart
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["loop"]["status"] == "failed"
+
+
+@pytest.mark.parametrize(("setting", "tries"), [("0", 0), ("1", 1), ("5", 5), ("abc", 2), ("-1", 2), ("", 2)])
+def test_the_restart_limit_is_configurable_and_defaults_to_two(
+    clean_jobs: dict[str, dict[str, Any]],
+    db: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
+    setting: str,
+    tries: int,
+) -> None:
+    monkeypatch.setenv("VTT_MAX_JOB_RESTARTS", setting)
+    asyncio.run(store.save(make_job("j", status="processing")))
+
+    for _ in range(tries):
+        assert restart(clean_jobs) == 1
+        start_running(clean_jobs, "j")
+
+    assert restart(clean_jobs) == 0
+    assert clean_jobs["j"]["status"] == "failed"
 
 
 def test_removing_a_job_deletes_its_row(clean_jobs: dict[str, dict[str, Any]], db: async_sessionmaker[AsyncSession]) -> None:
@@ -486,7 +563,7 @@ def test_email_is_skipped_without_smtp_and_never_fails(monkeypatch: pytest.Monke
     monkeypatch.delenv("SMTP_HOST", raising=False)
     assert mailer.email_configured() is False
     assert mailer.send_email_sync("a@example.com", "Hi", "text", "<p>html</p>") is False
-    mailer.notify_welcome("a@example.com")  # no error, nothing sent
+    asyncio.run(mailer.send_request_received("a@example.com", "password", ["admin@example.com"]))  # no error, nothing sent
     mailer.notify_job_finished({"job_id": "j", "user_id": 1})
 
 
@@ -533,7 +610,7 @@ def test_finished_job_emails_the_owner_unless_opted_out(
                 await session.commit()
         job = make_job("n", user_id=1, status="processing")
         clean_jobs["n"] = job
-        await tx._finish(job, "completed")
+        await tx.finish_job(job, "completed")
         await asyncio.gather(*list(mailer._tasks))
 
     asyncio.run(scenario(opt_out=False))
@@ -590,7 +667,8 @@ def test_storage_cap_refuses_a_submit_that_would_pass_it_and_allows_exactly_the_
 def test_storage_cap_message_names_usage_and_cap_in_mb(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     mib = 1024 * 1024
     monkeypatch.setenv("VTT_USER_STORAGE_QUOTA_BYTES", str(10 * mib))
-    tx.jobs["big"] = make_job("big", user_id=1, status="completed", file_size=10 * mib)
+    tx.jobs["big"] = make_job("big", user_id=1, status="completed")
+    put_audio(tx.jobs["big"], 10 * mib)
     with patch("vtt_server.engines.local_engine_available", return_value=True):
         refused = client.post(
             "/api/transcribe",
@@ -658,3 +736,203 @@ def test_engines_reports_the_upload_limit(client: TestClient, db: Any, monkeypat
     monkeypatch.setattr("vtt_server.routes.transcription.MAX_FILE_SIZE", 777)
     h = login(client, "alice")
     assert client.get("/api/engines", headers=h).json()["max_upload_bytes"] == 777
+
+
+# ---- local jobs are refused when the audio is too long for the box ----
+
+
+def probe_says(monkeypatch: pytest.MonkeyPatch, seconds: float | None) -> list[Path]:
+    """Make every probe report ``seconds``; returns the list of probed paths."""
+    probed: list[Path] = []
+
+    def fake(path: Path) -> duration.MediaInfo:
+        probed.append(path)
+        return duration.MediaInfo(seconds=seconds, has_audio=True, is_media=True)
+
+    monkeypatch.setattr(duration, "probe", fake)
+    return probed
+
+
+def post_job(client: TestClient, headers: dict[str, str], url: str = "/api/transcribe", **data: str) -> Any:
+    with patch("vtt_server.engines.local_engine_available", return_value=True):
+        return client.post(url, headers=headers, files={"file": ("a.mp3", b"audio", "audio/mpeg")}, data=data)
+
+
+def test_a_local_job_over_the_length_limit_is_refused_before_queuing(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probe_says(monkeypatch, 750)
+
+    refused = post_job(client, login(client, "alice"), engine="local")
+
+    assert refused.status_code == 413
+    detail = refused.json()["detail"]
+    assert "12.5 minutes" in detail
+    assert "10 minutes" in detail
+    assert "openai" in detail.lower()
+    assert tx.jobs == {}
+    assert list(tmp_path.iterdir()) == []  # the refused upload left nothing behind
+
+
+def test_a_local_job_at_the_limit_is_accepted(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "600")
+    probe_says(monkeypatch, 600)
+
+    assert post_job(client, login(client, "alice"), engine="local").status_code == 200
+
+
+def test_the_limit_is_configurable(client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "1800")
+    probe_says(monkeypatch, 1500)
+    alice = login(client, "alice")
+    assert post_job(client, alice, engine="local").status_code == 200
+
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "1200")
+    assert post_job(client, alice, engine="local").status_code == 413
+
+
+def test_zero_turns_the_limit_off_but_the_upload_is_still_probed_once(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("VTT_LOCAL_MAX_SECONDS", "0")
+    probed = probe_says(monkeypatch, 99999)
+
+    assert post_job(client, login(client, "alice"), engine="local").status_code == 200
+    assert len(probed) == 1  # the media check still needs the probe, so it is made once
+
+
+def test_the_openai_engine_is_probed_once_but_not_length_limited(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probed = probe_says(monkeypatch, 99999)
+
+    assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
+    assert len(probed) == 1
+
+
+def test_diarization_only_jobs_run_on_the_box_so_they_are_limited_too(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    probe_says(monkeypatch, 3600)
+
+    refused = post_job(client, login(client, "alice"), url="/api/diarize")
+
+    assert refused.status_code == 413
+    assert "60 minutes" in refused.json()["detail"]
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_unknown_length_is_let_through_and_a_hung_probe_is_refused(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    alice = login(client, "alice")
+    probe_says(monkeypatch, None)  # not told by ffmpeg: the job itself reports an unreadable file
+    assert post_job(client, alice, engine="local").status_code == 200
+
+    def hung(_path: Path) -> duration.MediaInfo:
+        raise duration.ProbeTimeoutError
+
+    monkeypatch.setattr(duration, "probe", hung)
+    refused = post_job(client, alice, engine="local")
+
+    assert refused.status_code == 422
+    assert "length" in refused.json()["detail"].lower()
+    assert len(list(tmp_path.iterdir())) == 1  # only the accepted job's folder
+
+
+# ---- uploads must be audio or video: one ffmpeg probe per upload (bead vtt-security-upload-media-sniff) ----
+
+MP3_OUTPUT = "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
+SILENT_VIDEO_OUTPUT = (
+    "Input #0, mov,mp4, from 'a.mp4':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Video: h264, 64x64"
+)
+NOT_MEDIA_OUTPUT = "a.mp3: Invalid data found when processing input"
+
+
+def fake_probe_binary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, output: str) -> Path:
+    """A fake ``ffmpeg`` on PATH that prints ``output`` and appends a line to the returned file on every call."""
+    bin_dir = tmp_path / "fake"
+    bin_dir.mkdir()
+    calls = bin_dir / "calls"
+    fake_ffmpeg(bin_dir, f"echo call >> {calls}\ncat >&2 <<'EOF'\n{output}\nEOF\nexit 1")
+    monkeypatch.setenv("PATH", f"{bin_dir}:/usr/bin:/bin")
+    return calls
+
+
+def upload_dirs(data_dir: Path) -> list[Path]:
+    return [p for p in data_dir.iterdir() if p.name != "fake"]
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_non_media_file_with_a_media_extension_is_refused_and_leaves_nothing(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, url: str
+) -> None:
+    fake_probe_binary(tmp_path, monkeypatch, NOT_MEDIA_OUTPUT)
+
+    refused = post_job(client, login(client, "alice"), url=url, engine="openai", api_key="sk-test")
+
+    assert refused.status_code == 422
+    assert "audio or video" in refused.json()["detail"]
+    assert tx.jobs == {}
+    assert upload_dirs(tmp_path) == []
+
+
+def test_media_with_no_audio_stream_is_refused(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    fake_probe_binary(tmp_path, monkeypatch, SILENT_VIDEO_OUTPUT)
+
+    refused = post_job(client, login(client, "alice"), engine="openai", api_key="sk-test")
+
+    assert refused.status_code == 422
+    assert "no audio" in refused.json()["detail"].lower()
+    assert upload_dirs(tmp_path) == []
+
+
+def test_media_with_audio_is_accepted_after_exactly_one_ffmpeg_call(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.delenv("VTT_LOCAL_MAX_SECONDS", raising=False)
+    calls = fake_probe_binary(tmp_path, monkeypatch, MP3_OUTPUT)
+
+    accepted = post_job(client, login(client, "alice"), engine="local")  # local: the length check shares the probe
+
+    assert accepted.status_code == 200
+    assert calls.read_text().splitlines() == ["call"]
+
+
+def test_without_ffmpeg_the_media_check_is_skipped_like_the_length_check(
+    client: TestClient, db: Any, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("PATH", str(tmp_path / "empty"))  # no ffmpeg anywhere; the job itself will report the file
+
+    assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
+
+
+# ---- job file names fit the 255-character database column (bead vtt-security-upload-filename-length) ----
+
+
+def post_named(client: TestClient, url: str, name: str) -> Any:
+    data = {"engine": "openai", "api_key": "sk-test"} if url == "/api/transcribe" else {}
+    return client.post(url, headers=login(client, "alice"), files={"file": (name, b"audio", "audio/mpeg")}, data=data)
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_file_name_over_255_characters_is_refused_with_422_and_stores_nothing(
+    client: TestClient, db: Any, tmp_path: Path, url: str
+) -> None:
+    refused = post_named(client, url, "x" * 252 + ".mp3")  # 256 characters
+
+    assert refused.status_code == 422
+    assert "255" in refused.json()["detail"]
+    assert tx.jobs == {}
+    assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("url", ["/api/transcribe", "/api/diarize"])
+def test_a_file_name_of_exactly_255_characters_is_accepted(client: TestClient, db: Any, url: str) -> None:
+    assert post_named(client, url, "x" * 251 + ".mp3").status_code == 200

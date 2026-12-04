@@ -39,14 +39,24 @@ export interface JobList {
   running: string | null;
 }
 
+/** How long a finished job is kept: for `days` days (hold), until deleted (keep), or after download (delete). */
+export interface RetentionPolicy {
+  mode: RetentionMode;
+  days: number | null;
+}
+
 export interface Profile {
   email: string;
   oauth_provider: string | null;
   /** keep | delete | hold | default (platform default) */
   retention_mode: RetentionMode | 'default';
   retention_days: number | null;
-  effective_retention: { mode: RetentionMode; days: number | null };
-  platform_retention: { mode: RetentionMode; days: number | null };
+  effective_retention: RetentionPolicy;
+  /** name of the user's tier (plan) */
+  tier: string;
+  /** what the tier alone gives (the platform default when it sets none) */
+  tier_retention: RetentionPolicy;
+  platform_retention: RetentionPolicy;
   notify_job_ready: boolean;
   email_enabled: boolean;
   default_options: {
@@ -60,6 +70,8 @@ export interface Profile {
   openai_key_hint: string | null;
   /** stored audio of this user and the server's per-user cap (null = no cap) */
   storage: { used_bytes: number; cap_bytes: number | null };
+  /** the rolling upload buffer: queued and processing recordings plus kept results (cap null = no limit) */
+  buffer: { used_bytes: number; cap_bytes: number | null; free_bytes: number | null };
 }
 
 export interface TranscriptSegment {
@@ -83,17 +95,6 @@ export interface UploadOptions {
   /** keep | delete | hold; '' = your profile default */
   retentionMode?: RetentionMode | '';
   retentionDays?: string;
-}
-
-export interface WebSocketMessage {
-  job_id: string;
-  status: JobStatus;
-  filename: string;
-  result?: string;
-  error?: string;
-  progress?: number;
-  detected_language?: string;
-  translated_to?: string;
 }
 
 /** One speaker as returned by GET /api/jobs/{id}/speakers. */
@@ -174,15 +175,42 @@ export interface Me {
   is_active: boolean;
   is_superuser: boolean;
   must_change_password: boolean;
+  /** "pending" until an administrator approves the sign-up, then "approved" */
+  approval?: string;
+  /** false until the owner confirms the address with the link we email (absent on older servers: treat as true) */
+  email_verified?: boolean;
 }
 
 export interface AdminUser extends Me {
   oauth_provider: string | null;
   created_at: string;
   job_count: number;
+  tier: string;
+  storage_used_bytes: number;
+  /** bytes the tier allows; null = no limit */
+  storage_cap_bytes: number | null;
+  /** the policy new jobs get, with the override and the tier applied */
+  retention: RetentionPolicy;
+  /** set by an administrator; beats the user's own choices and the tier */
+  retention_override: RetentionPolicy | null;
 }
 
 export interface AdminUserList {
   total: number;
   users: AdminUser[];
+}
+
+/** A sign-up waiting for an administrator (provider is "password" or the OAuth provider). */
+export interface RegistrationRequest {
+  id: number;
+  email: string;
+  provider: string;
+  /** whether the address is confirmed; an administrator can only approve a verified one */
+  email_verified: boolean;
+  requested_at: string;
+}
+
+export interface RegistrationRequestList {
+  count: number;
+  requests: RegistrationRequest[];
 }

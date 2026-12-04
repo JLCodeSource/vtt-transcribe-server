@@ -6,7 +6,10 @@
     adminResetPassword,
     adminSetActive,
     adminSetAdmin,
+    adminSetRetention,
+    adminSetTier,
   } from '../api';
+  import { parseRetentionAnswer, sizeLabel, errorText } from '../format';
   import type { AdminUser } from '../types';
 
   interface Props {
@@ -31,7 +34,7 @@
       users = page.users;
       total = page.total;
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not load users.';
+      error = errorText(e, 'Could not load users.');
     } finally {
       loading = false;
     }
@@ -43,12 +46,30 @@
       await fn();
       await load();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed.';
+      error = errorText(e, 'Action failed.');
     }
   }
 
   const toggleActive = (u: AdminUser) => act(() => adminSetActive(token, u.id, !u.is_active));
   const toggleAdmin = (u: AdminUser) => act(() => adminSetAdmin(token, u.id, !u.is_superuser));
+
+  function changeTier(u: AdminUser) {
+    const tier = prompt(`Tier for ${u.email} (a tier name, such as basic)`, u.tier)?.trim();
+    if (tier && tier !== u.tier) return act(() => adminSetTier(token, u.id, tier));
+  }
+
+  function overrideRetention(u: AdminUser) {
+    const answer = prompt(
+      `How long to keep ${u.email}'s results: keep, delete, "hold 30" (days), or default to remove the override`
+    );
+    if (answer === null) return;
+    const parsed = parseRetentionAnswer(answer);
+    if (!parsed) {
+      error = 'Type keep, delete, hold followed by a number of days, or default.';
+      return;
+    }
+    return act(() => adminSetRetention(token, u.id, parsed.mode, parsed.days));
+  }
 
   async function resetPassword(u: AdminUser) {
     if (!confirm(`Reset the password for ${u.email}? They must choose a new one at next sign-in.`))
@@ -59,7 +80,7 @@
       temp = { email: u.email, password: r.temporary_password };
       await load();
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed.';
+      error = errorText(e, 'Action failed.');
     }
   }
 
@@ -100,10 +121,12 @@
   {/if}
 
   <div class="table-wrap">
-    <table>
+    <table class="data-table">
       <thead>
         <tr>
-          <th>Email</th><th>Status</th><th>Jobs</th><th>Joined</th><th>Actions</th>
+          <th>Email</th><th>Status</th><th>Tier</th><th>Storage</th><th>Retention</th><th>
+            Jobs
+          </th><th>Joined</th><th>Actions</th>
         </tr>
       </thead>
       <tbody>
@@ -123,11 +146,27 @@
                 <span class="chip pending">must reset</span>{/if}
               {#if u.oauth_provider}
                 <span class="chip">{u.oauth_provider}</span>{/if}
+              {#if u.email_verified === false}
+                <span class="chip pending">unverified</span>{/if}
+            </td>
+            <td>{u.tier}</td>
+            <td>
+              {sizeLabel(u.storage_used_bytes)}{u.storage_cap_bytes === null
+                ? ', no limit'
+                : ` of ${sizeLabel(u.storage_cap_bytes)}`}
+            </td>
+            <td>
+              {u.retention.mode === 'hold' ? `${u.retention.days} days` : u.retention.mode}
+              {#if u.retention_override}<span class="chip pending">override</span>{/if}
             </td>
             <td>{u.job_count}</td>
             <td>{u.created_at.slice(0, 10)}</td>
             <td>
-              <div class="actions">
+              <div class="row-actions">
+                <button type="button" class="sm" onclick={() => changeTier(u)}>Change tier</button>
+                <button type="button" class="sm" onclick={() => overrideRetention(u)}>
+                  Override retention
+                </button>
                 {#if u.email !== currentEmail}
                   <button type="button" class="sm" onclick={() => toggleActive(u)}>
                     {u.is_active ? 'Deactivate' : 'Activate'}
@@ -150,7 +189,7 @@
             </td>
           </tr>
         {:else}
-          <tr><td colspan="6">{loading ? 'Loading…' : 'No users found.'}</td></tr>
+          <tr><td colspan="8">{loading ? 'Loading…' : 'No users found.'}</td></tr>
         {/each}
       </tbody>
     </table>
@@ -183,43 +222,8 @@
     font-size: var(--text-sm);
   }
 
-  .table-wrap {
-    overflow-x: auto;
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-
   table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: var(--text-sm);
     min-width: 40rem;
-  }
-
-  th {
-    background: var(--surface-2);
-    color: var(--text-muted);
-    font-size: var(--text-xs);
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-  }
-
-  th,
-  td {
-    text-align: left;
-    padding: var(--space-3);
-    border-bottom: 1px solid var(--border);
-    vertical-align: middle;
-  }
-
-  tbody tr:last-child td {
-    border-bottom: 0;
-  }
-
-  .actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1);
   }
 
   .temp {

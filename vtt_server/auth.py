@@ -17,7 +17,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
-from vtt_server.models import User
+from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
+from vtt_server.personal_tokens import TOKEN_PREFIX, user_for_token
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -113,6 +114,12 @@ async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
     return result.scalar_one_or_none()
 
 
+async def active_admin_emails(db: AsyncSession) -> list[str]:
+    """The email of every active administrator, to tell about new registration requests."""
+    query = select(User.email).where(User.is_superuser.is_(True), User.is_active.is_(True)).order_by(User.id)
+    return list((await db.execute(query)).scalars())
+
+
 @functools.cache
 def _stand_in_hash() -> str:
     """A hash of a password nobody knows, to check against when there is no real hash to check."""
@@ -134,19 +141,28 @@ async def authenticate_user(db: AsyncSession, email: str, password: str) -> User
     return user
 
 
-async def user_from_token(token: str | None, db: AsyncSession) -> User:
-    """Resolve a JWT to its user, or raise 401."""
-    credentials_exception = HTTPException(
+def _invalid_credentials() -> HTTPException:
+    return HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
         headers={"WWW-Authenticate": "Bearer"},
     )
+
+
+async def user_from_token(token: str | None, db: AsyncSession) -> User:
+    """Resolve a JWT to its user, or raise 401."""
+    credentials_exception = _invalid_credentials()
 
     if not token:
         raise credentials_exception
 
     if SECRET_KEY is None:
         raise credentials_exception
+
+    if token.startswith(TOKEN_PREFIX):  # a personal API token, not a JWT
+        if (user := await user_for_token(db, token)) is None:
+            raise credentials_exception
+        return user
 
     try:
         payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
@@ -183,10 +199,24 @@ async def get_current_user_allow_reset(current_user: User = Depends(get_current_
     return current_user
 
 
+WAITING_FOR_APPROVAL = "Your account is waiting for an administrator's approval."
+
+
+async def approve_pending(db: AsyncSession, user: User) -> bool:
+    """Approve an account that is waiting for approval and save it; False when it was not waiting. Sends no email."""
+    if user.approval != APPROVAL_PENDING:
+        return False
+    user.approval = APPROVAL_APPROVED
+    await db.commit()
+    return True
+
+
 def _require_usable(user: User) -> User:
-    """The user, if their account is active and they are not waiting to change a password (else 400 / 403)."""
+    """The user, if their account is active and approved and not waiting to change a password (else 400 / 403)."""
     if not user.is_active:
         raise HTTPException(status_code=400, detail="Inactive user")
+    if user.approval == APPROVAL_PENDING and not user.is_superuser:
+        raise HTTPException(status_code=403, detail=WAITING_FOR_APPROVAL)
     if user.must_change_password:
         raise HTTPException(status_code=403, detail="Password change required")
     return user
@@ -202,7 +232,12 @@ async def get_current_active_user_header_or_query(
     access_token: str | None = Query(None, description="Bearer token for <audio src> and WebSocket URLs"),
     db: AsyncSession = Depends(get_db),
 ) -> User:
-    """Like get_current_active_user, but the token may also arrive as ``?access_token=`` (media elements, WebSockets)."""
+    """Like get_current_active_user, but a session token may also arrive as ``?access_token=`` (media elements, WebSockets).
+
+    Personal API tokens are long-lived and URLs are logged, so they are accepted in the Authorization header only.
+    """
+    if not token and access_token and access_token.startswith(TOKEN_PREFIX):
+        raise _invalid_credentials()
     return _require_usable(await user_from_token(token or access_token, db))
 
 

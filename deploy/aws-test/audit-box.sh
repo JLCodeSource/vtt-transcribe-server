@@ -1,6 +1,6 @@
 #!/bin/sh
 # The box half of the exposure audit. Not run directly: audit.sh pipes audit-lib.sh and this file into `sh -s` over ssh.
-# Prints one "PASS|FAIL <id>: <detail>" line per check. Secret values are read but never printed.
+# Prints one "PASS|FAIL <id>: <detail>" line per check, then "END box". Secret values are read but never printed.
 DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
 cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 
@@ -24,6 +24,14 @@ RELEASE_ENV=.release.env
 docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images | check_prod_images "$AUDIT_PINNED_IMAGES"
 env_value PROD_SMTP_HOST | check_prod_smtp
 
+# Optional sign-in: when a provider's client ID is set its secret must be too. Only "set" or "unset" is passed on, never a value.
+for name in google github; do
+  upper=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
+  [ -n "$(env_value "PROD_${upper}_CLIENT_ID")" ] && id_state=set || id_state=unset
+  [ -n "$(env_value "PROD_${upper}_CLIENT_SECRET")" ] && secret_state=set || secret_state=unset
+  printf '%s %s %s\n' "$name" "$id_state" "$secret_state"
+done | check_prod_oauth
+
 # Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
 docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE </dev/null 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
 
@@ -36,7 +44,18 @@ caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_dat
 } | check_modes
 
 # Secrets live only on the host: none of the .env secret values may be baked into an image or its history.
-secret_keys="SECRET_KEY SESSION_SECRET ENCRYPTION_KEY PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD PROD_SMTP_PASSWORD"
+secret_keys="
+  SECRET_KEY
+  SESSION_SECRET
+  ENCRYPTION_KEY
+  PROD_SECRET_KEY
+  PROD_SESSION_SECRET
+  PROD_ENCRYPTION_KEY
+  PROD_POSTGRES_PASSWORD
+  PROD_SMTP_PASSWORD
+  PROD_GOOGLE_CLIENT_SECRET
+  PROD_GITHUB_CLIENT_SECRET
+"
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do
   dump=$(docker image inspect "$image"; docker history --no-trunc "$image")
@@ -59,6 +78,20 @@ verdict backup-timer "$([ "$state" = active ] || echo "vtt-edge-backup.timer is 
 code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/meta-data/)
 verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"
 
+# No user data on the OS drive (vtt-storage-capacity): PostgreSQL on its volume, media in S3, the old volumes gone, and
+# nothing older than a day in the processing cache. Each probe prints one "<key> <value>" line.
+jobs_volume=$(docker volume inspect --format '{{.Mountpoint}}' vtt-prod_jobs 2>/dev/null)
+{
+  echo "pgdata-mount $(findmnt -n -o TARGET --target /srv/vtt-pgdata/pgdata 2>/dev/null || echo missing)"
+  echo "db-source $(docker inspect vtt-prod-db-1 --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Source}}{{end}}{{end}}' 2>/dev/null)"
+  echo "media-store $(docker inspect vtt-prod-server-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VTT_MEDIA_STORE=//p')"
+  echo "old-volumes $(docker volume ls -q | grep -xE 'vtt-prod_(pgdata|data|uploads)' | tr '\n' ' ')"
+  echo "stale-cache $([ -n "$jobs_volume" ] && sudo find "$jobs_volume" -type f -mmin +1440 | wc -l)"
+} | check_user_data_off_root
+
+# Only production's server container may reach the instance role (imds-guard.sh); iptables needs root.
+{ sudo iptables -S DOCKER-USER; sudo iptables -S VTT-IMDS; } 2>/dev/null | check_imds_guard
+
 # Host hardening (harden-host.sh): firewall, automatic security updates, brute-force protection, swap, log rotation.
 sudo ufw status verbose | check_ufw "$AUDIT_UFW_PORTS"
 {
@@ -69,3 +102,6 @@ sudo ufw status verbose | check_ufw "$AUDIT_UFW_PORTS"
 sudo fail2ban-client status | check_fail2ban
 swapon --show --noheadings --bytes | check_swap
 sudo cat /etc/docker/daemon.json | check_docker_logs
+
+# audit.sh treats a run without this line as a failure: it proves the script was read and run to the end.
+echo "END box"

@@ -14,22 +14,26 @@ Everything is in `deploy/aws-test/`:
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
 | `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"), and the maintenance switch (see "Maintenance mode"). |
-| `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use, backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
+| `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use (root and the database volume), backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
 | `update-prod.sh` | Brings production to the tag in `prod-release.env` on `main`; run by `update.sh` (see "Production"). |
-| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
+| `make-env.sh` | Creates/tops up `.env` **on the box**: secrets (edge's and, as `PROD_*`, production's) are generated there and never leave it, empty `PROD_SMTP_*` and `PROD_GOOGLE_*` / `PROD_GITHUB_*` placeholders for the operator, and `ACME_EMAIL` (Let's Encrypt's contact address, default `admin@vtt-transcribe.co.uk`; pass `ACME_EMAIL=...` on first run or edit `.env` to change it). Idempotent. |
 | `update.sh` | The poller: pull edge's `server`, recreate only what changed, print the running image digests, run `update-prod.sh`, then `prune-images.sh`. One run at a time: it holds a lock (`.update.lock`), so the timer, `deploy.sh` and a hand-run update wait for each other (up to 10 minutes, then fail). |
 | `prune-images.sh` | Run last by `update.sh`, inside its lock: removes every Docker image nothing uses, keeping the pins and the previous production release (see "Image clean-up"). |
 | `vtt-edge-update.service` / `.timer` | Run `update.sh` 2 min after boot and every 5 min after that. |
 | `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
+| `recover-prod.sh` | The recovery: a named backup restored into the live production stack behind an explicit confirmation (see "Recovering production"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
 | `deploy.sh` | Installs or refreshes all of the above on the box (safe to re-run). |
 | `memory-budget.yml` | The 2 GB memory budget: a cap per container, the measured peak and the swap it assumes (see "What fits in 2 GB"). Not copied to the box; `tests/test_memory_budget.py` keeps it in step with `compose.yml`. |
-| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, and in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
+| `migrate-prod-storage.sh` | The one-off, re-runnable move of production onto the storage layout with no user data on the OS drive (see "Storage: no user data on the OS drive"). |
+| `mount-data-volume.sh` | Formats (once, only a blank disk) and mounts PostgreSQL's EBS volume by label at `/srv/vtt-pgdata`; run by `harden-host.sh`. |
+| `imds-guard.sh`, `vtt-imds-guard.service` | Only production's server container may reach the instance metadata service (the box role); installed by `harden-host.sh`, applied at every boot before Docker. |
+| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy, and in `media.tf` the media bucket, the role's media policy and PostgreSQL's data volume) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
 it is limited to our own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
@@ -77,7 +81,8 @@ config or the state. Don't print or copy that file.
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
-4. Run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH).
+4. `deploy.sh` has already run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH); with DNS and
+   certificates in, re-run it by hand if you deployed with `DEPLOY_SKIP_AUDIT=1`.
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
    Caddy's certificates are real, so Full (strict) works. Set `proxied = true` in `main.tf` and apply. Beware that
    the server then sees Cloudflare's addresses, not the visitor's, unless Caddy is told to trust Cloudflare's ranges
@@ -343,24 +348,160 @@ re-runs there). It is idempotent and the only way these are set (never by hand).
 ## Production
 
 The production stack runs **beside** edge on the same box, from `deploy/aws-test/`: its own compose project (`vtt-prod`,
-`compose.prod.yml`), its own volumes (`vtt-prod_pgdata`, `_data`, `_models`, `_jobs`, `_uploads`), its own generated secrets
+`compose.prod.yml`), its own storage (PostgreSQL on its own EBS volume, uploads in the S3 media bucket, and Docker volumes
+`vtt-prod_models` and `vtt-prod_jobs`, the processing cache; see "Storage: no user data on the OS drive"), its own generated secrets
 and a pinned **release** image, not `edge`. `https://vtt-transcribe.co.uk` goes to it through the same Caddy; `www`
 redirects there. Edge and its data are untouched.
 
 - **PostgreSQL, not SQLite.** The server supports it (asyncpg is a dependency, and the main `docker-compose.yml` runs the
-  same URL), it keeps the data off the application volume, and it is what the nightly backup dumps. It sits on the
-  stack's default network, publishes no port, and is capped at 192m (`memory-budget.yml`).
+  same URL), its data lives on its own encrypted volume (not the root disk), and it is what the nightly backup dumps. It sits
+  on the stack's default network (`172.31.42.0/24`), publishes no port, and is capped at 192m (`memory-budget.yml`).
 - **Image:** `ghcr.io/jlcodesource/vtt-transcribe-server:<version>-local` (the `-local` variant carries the transcription
   model; model `base`, server capped at 1100m). The tag is `VTT_SERVER_TAG` in `prod-release.env`, the only place it is written.
 - **Secrets and mail:** `make-env.sh` generates `PROD_SECRET_KEY`, `PROD_SESSION_SECRET`, `PROD_ENCRYPTION_KEY` and
   `PROD_POSTGRES_PASSWORD` in the box's `.env`, different from edge's, and adds empty placeholders `PROD_SMTP_HOST`,
   `PROD_SMTP_USER`, `PROD_SMTP_PASSWORD`, `PROD_SMTP_FROM` (port 587 and STARTTLS preset). The container gets only these `PROD_*`
   values (no `env_file`), never edge's secrets or Mailpit.
+  The optional `PROD_GOOGLE_*` and `PROD_GITHUB_*` sign-in settings are added empty the same way (see "Sign-in with Google and GitHub").
 - **Network:** Caddy has a second fixed address (`172.31.41.10` on the `prod` network, subnet `172.31.41.0/24`); the
   production server is the only other member, under the alias `prod-server`, and its `FORWARDED_ALLOW_IPS` is exactly that
-  address. Edge's server is not on this network, so it cannot reach production's.
+  address. Edge's server is not on this network, so it cannot reach production's. The server has fixed addresses
+  (`172.31.41.20` there, `172.31.42.20` on the default network): the only containers the IMDS guard lets reach the role.
 - **Not started until configured.** `update-prod.sh` prints `SKIP production: set in .env: ...` (and exits 0) while
   `PROD_SMTP_HOST` or `PROD_SMTP_FROM` is empty, so Caddy answers 502 for the apex and nothing runs on made-up mail settings.
+  It also prints `SKIP production: storage not migrated yet` until `migrate-prod-storage.sh` has written `PROD_MEDIA_BUCKET`
+  (the running stack is left alone).
+
+### Sign-in with Google and GitHub
+
+Optional. Production can offer "Sign in with Google" and "Sign in with GitHub" beside email and password. Each provider is
+off until **both** its client ID and secret are set; the sign-in page (`GET /oauth/providers`) lists only the providers that
+are on, so with none set it shows email and password only. Production starts either way: `update-prod.sh` does not require
+these settings. A person who signs in with a provider for the first time gets an account **waiting for approval**, like any
+registration; only an email the provider has verified is accepted. **Edge stays password-only:** it reads no `GOOGLE_*` or
+`GITHUB_*` variable (the `PROD_*` ones in the shared `.env` are read by production alone) and the apps below are registered for
+production's address alone.
+
+**The URLs to register** (the server builds them from the public address Caddy forwards, plus the route
+`/oauth/callback/<provider>`):
+
+| Provider | Field | Value |
+| --- | --- | --- |
+| Google | Authorised redirect URI | `https://vtt-transcribe.co.uk/oauth/callback/google` |
+| GitHub | Authorization callback URL | `https://vtt-transcribe.co.uk/oauth/callback/github` |
+
+They must match character for character: `https`, no `www`, no trailing slash.
+
+**1. Create the Google app** (Google Cloud console, <https://console.cloud.google.com/>):
+
+1. Pick or create a project for vtt-transcribe.
+2. Open "APIs & Services" > "OAuth consent screen" (or "Google Auth Platform"). Choose user type "External", name the app
+   `vtt-transcribe`, set a support email and a developer contact email, and add `vtt-transcribe.co.uk` as an authorised
+   domain. The scopes are the defaults (`openid`, `email`, `profile`): the server asks for nothing else.
+3. Publish the app ("Publish app" / publishing status "In production"). While it is "Testing", only the test users you list
+   can sign in.
+4. Open "APIs & Services" > "Credentials" > "Create credentials" > "OAuth client ID". Application type "Web application",
+   name `vtt-transcribe production`. Leave "Authorised JavaScript origins" empty. Under "Authorised redirect URIs" add
+   `https://vtt-transcribe.co.uk/oauth/callback/google`, then "Create".
+5. Copy the client ID and the client secret from the dialog (the ID also stays in the console; copy the secret now).
+
+**2. Create the GitHub app** (an OAuth App, <https://github.com/settings/developers>; use an organisation's settings instead if
+the organisation should own it):
+
+1. "OAuth Apps" > "New OAuth App".
+2. Application name `vtt-transcribe`, Homepage URL `https://vtt-transcribe.co.uk`, Authorization callback URL
+   `https://vtt-transcribe.co.uk/oauth/callback/github` (GitHub accepts one URL per app). Leave "Enable Device Flow" off.
+3. "Register application". Copy the Client ID, then "Generate a new client secret" and copy it at once (GitHub shows it once).
+
+**3. Put the values on the box** (you run this; nothing goes in the repo, in chat or in shell history). It prompts for each
+value on the box (`read -rsp` does not echo the secrets), appends the lines to `~/vtt-edge/.env`, and applies them. Run it
+once per provider you want; leave a provider out to keep it off:
+
+```bash
+ssh -t ubuntu@<ip> 'cd ~/vtt-edge && read -rp "Google client ID: " id && read -rsp "Google client secret: " secret && echo \
+  && printf "PROD_GOOGLE_CLIENT_ID=%s\nPROD_GOOGLE_CLIENT_SECRET=%s\n" "$id" "$secret" >> .env && unset id secret && ./update.sh'
+ssh -t ubuntu@<ip> 'cd ~/vtt-edge && read -rp "GitHub client ID: " id && read -rsp "GitHub client secret: " secret && echo \
+  && printf "PROD_GITHUB_CLIENT_ID=%s\nPROD_GITHUB_CLIENT_SECRET=%s\n" "$id" "$secret" >> .env && unset id secret && ./update.sh'
+```
+
+`make-env.sh` left empty `PROD_GOOGLE_*` and `PROD_GITHUB_*` lines; the appended line wins, as docker compose and the audit
+both use the last value, and later runs of `make-env.sh` never overwrite it. `./update.sh` recreates the server with the new
+settings. To turn a provider off again, append an empty `PROD_GOOGLE_CLIENT_ID=` (or the GitHub one) and run `./update.sh`.
+
+**4. Check:** `curl -s https://vtt-transcribe.co.uk/oauth/providers` lists the providers that are on, then try each sign-in
+in a private window: a new person arrives in the admin list as pending. `deploy/aws-test/audit.sh <ip>` runs `prod-oauth`,
+which fails if a client ID is set without its secret (the server would leave that provider off without a word). It reads the
+values but prints only whether each is set, and the two secrets are part of the check that none is baked into an image.
+
+## Storage: no user data on the OS drive
+
+Decided 2026-12-02 (bead `vtt-storage-capacity`): production keeps no user data on the box's root volume. The root disk
+holds the OS, Docker images, the model download and a short-lived processing cache, nothing else.
+
+| Data | Where | Kept |
+| --- | --- | --- |
+| Uploaded audio (the only file a job keeps) | S3 bucket `vtt-media-<account id>` (`tofu/media.tf`), `users/<user id>/jobs/<job id>/input.<ext>` | until the job is deleted, expires or its account is deleted (the app deletes it); the noncurrent copy then 7 more days |
+| Transcripts, every version, accounts, keys | PostgreSQL on its own encrypted gp3 EBS volume (5 GB, `pg_volume_gb`), mounted at `/srv/vtt-pgdata` | as the app's retention says |
+| Processing cache | Docker volume `vtt-prod_jobs` (root disk), `VTT_DATA_DIR` | a finished job drops its copy; the server's sweep trims the rest after an hour |
+
+- **Media bucket:** private, SSE-S3, versioned, ACLs off, TLS-only, `prevent_destroy`. Noncurrent versions expire after 7 days,
+  expired delete markers are removed and stray multipart uploads aborted after a day; current objects never expire by rule
+  (the app's retention decides). The server (`VTT_MEDIA_STORE=s3`, `VTT_MEDIA_BUCKET`) reads, writes and deletes them with
+  the box role: the inline policy `vtt-box-media` allows list, get, put and delete under `users/` and nothing else. Without
+  `s3:DeleteObjectVersion` the box can never destroy the noncurrent copies, so a bug or a compromised box loses at most what
+  7 days would.
+- **Data volume:** `aws_ebs_volume.pgdata`, encrypted with the account's AWS-managed EBS key, tagged `vtt-backup = daily`
+  (so the snapshot policy covers it too), `prevent_destroy`. `mount-data-volume.sh` finds it by its label `vtt-pgdata`,
+  formats it only when it is the one blank disk (no partitions, no filesystem, no signature; two blank disks are refused),
+  mounts it from `/etc/fstab` (`nofail`) and creates `/srv/vtt-pgdata/pgdata` only on the mounted volume.
+  `compose.prod.yml` binds that folder with `create_host_path: false`, so an unmounted volume stops the database instead
+  of starting an empty one on the root disk. To grow it: raise `pg_volume_gb`, apply, then `sudo resize2fs` on the box.
+- **The role and containers (IMDS guard):** the box's metadata service answers up to 2 network hops (the Ubuntu AMI's
+  default, pinned in `main.tf`), so every bridged container could otherwise fetch the role's credentials. `imds-guard.sh`
+  (installed by `harden-host.sh` as `/usr/local/sbin/vtt-imds-guard`, reapplied at every boot by `vtt-imds-guard.service`
+  before Docker starts) sends container traffic to `169.254.169.254` through a `VTT-IMDS` chain in `DOCKER-USER` that
+  returns only for the production server's two fixed addresses and drops the rest: edge, Caddy, Mailpit and both databases
+  cannot reach the role. The host's own AWS CLI runs (backup, monitor) use the host network and are untouched.
+- **Backups** hold the database only (see "Backups and restore"): the audio is already off the box, versioned, and deleted
+  with its job; copying it into 30-day backups would keep a deleted user's audio a month longer than the bucket does.
+- **Audit:** `user-data-off-root` and `imds-guard` (see "Security audit").
+- **Cost (London, 2026):** the 5 GB gp3 volume about USD 0.46 a month, its incremental snapshots cents; S3 Standard about
+  USD 0.024 per GB-month (cents at today's size); requests, IAM and the AWS-managed key free. About **USD 0.5 a month** now.
+
+### Moving production onto it (you run these, in order; nothing here was applied)
+
+Production has no real users yet and is in maintenance. Each step says what to check before the next.
+
+1. **Back up first**, with the scripts the box runs today (they still archive the old volumes):
+   `ssh ubuntu@<ip> 'sudo systemctl start vtt-edge-backup.service && cat ~/vtt-edge/backup-state/last-success'`.
+   The daily EBS snapshot of the root volume is a second copy.
+2. **Release the server code** (the S3 media store, PR 1 of this bead): tag `v0.4.0` (the maintainer's approval) and wait for
+   `ghcr.io/jlcodesource/vtt-transcribe-server:0.4.0-local`. Then merge a PR that sets `VTT_SERVER_TAG=0.4.0-local` in
+   `prod-release.env`. Production does not move yet: the new `update-prod.sh` holds it back until step 5 (after step 4),
+   and the box still runs the old `update-prod.sh`, which only upgrades the image on the old layout until then.
+3. **OpenTofu** (spends money: approval): `cd deploy/aws-test/tofu && ./tofu.sh init -backend-config=backend.hcl && ./tofu.sh plan`.
+   Read it: exactly **10 to add, 0 to change, 0 to destroy** (the media bucket and its 6 settings, the role policy
+   `vtt-box-media`, the data volume and its attachment). Anything else: stop. Then `./tofu.sh apply`, and
+   `./tofu.sh output media_bucket`.
+4. **`deploy/aws-test/deploy.sh <ip>`**: ships the new scripts; `harden-host.sh` installs the IMDS guard and formats and mounts
+   the data volume. `update-prod.sh` now prints `SKIP production: storage not migrated yet` and leaves the running stack alone.
+   Check: `ssh ubuntu@<ip> 'findmnt /srv/vtt-pgdata && sudo iptables -S VTT-IMDS'`, then `deploy/aws-test/audit.sh <ip>`:
+   `imds-guard` passes, `user-data-off-root` fails (not migrated yet), everything else as before.
+5. **Migrate** on the box: `ssh ubuntu@<ip>`, then `cd ~/vtt-edge && ./migrate-prod-storage.sh`. It holds the update lock,
+   stops the server, records every table's row count, syncs each job folder to the bucket and verifies every file and size,
+   copies PostgreSQL's data directory onto the volume, writes `PROD_MEDIA_BUCKET`, brings production up on the new layout
+   with `update-prod.sh` and compares the row counts. It ends with `MIGRATED`. If it stops anywhere, read the message and
+   run it again: every step is skipped or redone safely, and the old volumes are untouched.
+6. **Check:** `curl -s https://vtt-transcribe.co.uk/health` (`version` 0.4.0; `/health` answers through maintenance),
+   `deploy/aws-test/audit.sh <ip>` (`user-data-off-root` now fails only on `old volumes still hold data`), and a backup
+   plus the drill: `sudo systemctl start vtt-edge-backup.service && ./restore-prod-backup.sh` (`RESTORE OK`).
+7. **Clean up** (permanently deletes the old `vtt-prod_pgdata`, `vtt-prod_data` and `vtt-prod_uploads` volumes; the root
+   volume's snapshots keep them 7 more days): `./migrate-prod-storage.sh --cleanup`, then `audit.sh` again: all pass.
+
+**Rolling back before step 7:** the old volumes are intact. Stop production (`docker compose -p vtt-prod down`), deploy the
+previous `deploy/aws-test` (check out the commit before this change, run its `deploy.sh`), revert the `prod-release.env`
+PR, delete `PROD_MEDIA_BUCKET` from `.env` and run `./update.sh`: production comes back on the old volumes as it was at
+step 5 (uploads made since then are only in the bucket).
 
 ### First time (you run these)
 
@@ -408,6 +549,7 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 | `vtt-edge-down` | `https://edge.vtt-transcribe.co.uk/health` fails for ~2 minutes | Route 53 health check (every 30 s) + alarm in us-east-1 |
 | `vtt-production-down` | `https://vtt-transcribe.co.uk/health` fails likewise | same; on by default (`monitor_production`, set false while production is deliberately down) |
 | `vtt-box-disk-high` | the root filesystem is at 80% or more | `monitor.sh` metric `DiskUsedPercent` |
+| `vtt-box-data-volume-high` | PostgreSQL's data volume (`/srv/vtt-pgdata`) is at 80% or more: a full volume stops the database | metric `DataVolumeUsedPercent`, published only while the volume is mounted |
 | `vtt-box-backup-stale` | `backup-state/last-success` is older than 26 hours or missing, or `backup-state/last-failure` exists | metric `BackupAgeHours` |
 | `vtt-box-update-failed` | `vtt-edge-update.service` (updates edge and production every 5 minutes) is in the failed state | metric `UpdateFailed` |
 | `vtt-box-silent` | no heartbeat for 15 minutes: the box is down or `vtt-monitor.timer` stopped | metric `Heartbeat`, missing data counts as breaching |
@@ -415,13 +557,20 @@ Everything emails the address in `alert_email` through Amazon SNS: no third-part
 Each alarm also emails when it returns to OK. There is no nightly edge smoke test on the box, so none is monitored: the
 `edge` health check covers "edge is up", and a failed update shows as `vtt-box-update-failed`.
 
-**How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes four custom
+**How the on-box part works.** `monitor.sh` (run by `vtt-monitor.timer`, installed by `deploy.sh`) publishes up to five custom
 metrics into the CloudWatch namespace `VTT/Box` in `eu-west-2`. It runs the AWS CLI from the pinned image
-`amazon/aws-cli:2.22.35 (the image the backup uses)` with `--network host` (IMDSv2 allows one hop, so a bridged container could not read the instance
+`amazon/aws-cli:2.22.35 (the image the backup uses)` with `--network host` (the host's own access to the instance
 role). The box's role (`vtt-box`, made in `backups.tf`) gets one more permission, `cloudwatch:PutMetricData` limited to that
 namespace, as the inline policy `vtt-box-monitor` in `monitoring.tf`: nothing to fill in. The backup state is read from
 `~/vtt-edge/backup-state/` (next to the script), where `backup-prod.sh` writes `last-success` and, after a failed run,
-`last-failure`. Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
+`last-failure`. `DataVolumeUsedPercent` is the used percentage of `/srv/vtt-pgdata` (`df` on it, only when `mountpoint` says it is mounted).
+Before the database migration nothing is mounted there, so `monitor.sh` leaves the metric out: no made-up 0 (it would
+read as a healthy, empty volume), and the alarm treats missing data as fine, so it does not fire for good before the
+volume exists. The trade-off: once the volume is mounted, a volume that later disappears also goes quiet instead of
+alarming. That is caught elsewhere: PostgreSQL fails its health check (`vtt-production-down`) and the nightly dump fails
+(`vtt-box-backup-stale`). To grow a volume that is filling up, see "Storage: no user data on the OS drive" below.
+
+Until a first backup succeeds there is no `last-success`, so `vtt-box-backup-stale` fires: that is correct,
 not a fault in the monitor.
 
 **Production before it runs.** The apex answers 502 until production starts, so its health check would alarm at once.
@@ -458,30 +607,36 @@ Each command makes one alarm go to ALARM, send its email, and clear again (a sec
 | Alert | Command |
 | --- | --- |
 | Disk | `./monitor.sh --fire disk` (publishes 100%; the next 5-minute run restores the real value) |
+| Data volume | `./monitor.sh --fire data` (publishes 100% even before the volume is mounted; the next run restores the real value, or none) |
 | Backup | `./monitor.sh --fire backup` |
 | Update | `./monitor.sh --fire update` |
 | Heartbeat | `sudo systemctl stop vtt-monitor.timer`, wait 15 minutes for the alarm, then `sudo systemctl start vtt-monitor.timer` |
 | Edge or production down | from your own machine: `aws cloudwatch set-alarm-state --region us-east-1 --alarm-name vtt-edge-down --state-value ALARM --state-reason test` (it returns to OK within a minute, because the check is healthy) |
 | Budget | lower `monthly_budget_usd` to 1 and apply: the 50% actual alert arrives within a day (AWS bills lag); put it back to 25 after |
 
-The tests behind this: `tests/test_monitor.py` (stubbed `aws`, `df` and `systemctl`: every metric and every `--fire`),
+The tests behind this: `tests/test_monitor.py` (stubbed `aws`, `df`, `mountpoint` and `systemctl`: every metric and every `--fire`),
 `tests/test_tofu_monitoring.py` (thresholds, health checks, topics, the policy) and `tests/test_tofu_budget.py`.
 ## Backups and restore
 
-Production only (edge is test data). Three layers, all set up by `deploy/aws-test/tofu/backups.tf` and `backup-prod.sh`:
+Production only (edge is test data). Set up by `deploy/aws-test/tofu/backups.tf` and `backup-prod.sh`:
 
 | What | Where | Kept |
 | --- | --- | --- |
-| `pg_dump -Fc` of the `vtt` database, a tar of the production `data`, `jobs` and `uploads` volumes (not `models`: a download), per-table row counts, checksums | S3 bucket `vtt-backups-<your AWS account id>`, under `prod/<UTC timestamp>/` | **30 days** (lifecycle rule), matching the privacy notice in the README |
-| EBS snapshot of the whole root volume (a safety net: both stacks, the OS, certificates) | DLM policy, daily 03:00 UTC | **7 days** |
+| `pg_dump -Fc` of the `vtt` database (accounts, jobs, every transcript version), per-table row counts, checksums | S3 bucket `vtt-backups-<your AWS account id>`, under `prod/<UTC timestamp>/` | **30 days** (lifecycle rule), matching the privacy notice in the README |
+| EBS snapshots of the root volume (the OS, both stacks' Docker volumes, certificates) and of PostgreSQL's data volume | DLM policy, daily 03:00 UTC (every volume tagged `vtt-backup = daily`) | **7 days** |
+
+**Job audio is not copied into backups.** It lives in the versioned media bucket (see "Storage: no user data on the OS
+drive"), off the box already, and is deleted with its job; a copy in 30-day backups would keep a deleted user's audio a
+month longer than the bucket does. Backups taken before the move also hold `files.tar.gz` (the old volumes); they expire
+with the rest, and the restore drill still verifies them.
 
 - **Bucket:** private, versioned, SSE-S3, all public access blocked, TLS-only policy, ACLs off, `prevent_destroy`. The 30-day rule expires
   current objects, then removes the noncurrent versions and delete markers a day later, so a backup is gone about 32 days
   after it was written. A deleted job or account therefore leaves the backups within about 32 days (and the snapshots within 7).
 - **Who writes:** the box's instance role `vtt-box` may put, list and get objects in that bucket and nothing else, so a compromised
-  box cannot delete backups. Other AWS work from the box adds its own policy to this role. The AWS CLI is the pinned
-  `amazon/aws-cli` image, run as your user on the host network (IMDSv2 allows one network hop, so the container shares the host's
-  to reach the role's credentials). No long-lived keys exist anywhere.
+  box cannot delete backups. Other AWS work from the box adds its own policy to this role (`vtt-box-media` for the media bucket,
+  `vtt-box-monitor`). The AWS CLI is the pinned `amazon/aws-cli` image, run as your user on the host network, so it reads the
+  role as the host does (the IMDS guard only filters containers on Docker's bridges). No long-lived keys exist anywhere.
 - **Schedule:** `vtt-edge-backup.timer` runs `backup-prod.sh` at 03:30 UTC (with up to 10 minutes of jitter; `Persistent` catches up a
   missed run). It prints `SKIP backup: production is not running` and exits 0 while production has not started. A backup is
   complete once `SHA256SUMS` is in its prefix (uploaded last).
@@ -513,16 +668,58 @@ Run it after the first backup and then every few months, and before relying on a
 It lists the bucket, downloads the backup (the latest one that has `SHA256SUMS`), checks the checksums, starts a scratch
 PostgreSQL (`compose.restore.yml`, project `vtt-restore`, its own volume, no published port, about 100 MB of RAM), runs
 `pg_restore`, compares **every table's row count** with `tables.txt` taken from production at backup time (and requires
-`users`, `transcription_jobs` and `api_keys`), unpacks the files archive and checks it holds `data`, `jobs` and `uploads`,
-then removes the scratch stack and its downloads. It prints `RESTORE OK prod/<id>`, or `RESTORE FAILED while <step>` and
+`users`, `transcription_jobs` and `api_keys`), then removes the scratch stack and its downloads. It reads `SHA256SUMS` first
+and downloads exactly the files it lists (`db.dump`, `tables.txt`, and `files.tar.gz` in backups from before the storage
+move, which is verified but not unpacked). It prints `RESTORE OK prod/<id>`, or `RESTORE FAILED while <step>` and
 exits 1. It never uses the `vtt-prod` project or its volumes. `KEEP=1 ./restore-prod-backup.sh` leaves the scratch database up to
 look at (`docker compose -p vtt-restore -f compose.restore.yml exec db psql -U vtt vtt`); the next run removes it. Disk: the
 downloads need as much space as the backup.
 
-**A real recovery** (production lost): `tofu apply` and `deploy.sh` rebuild the box, and `KEEP=1 ./restore-prod-backup.sh` leaves the
-verified `db.dump` and `files.tar.gz` in `restore-work/`; stop `vtt-prod`, restore the dump into `vtt-prod_pgdata`'s database with
-`pg_restore --clean --if-exists --no-owner -U vtt -d vtt`, unpack the archive into the `data`, `jobs` and `uploads` volumes as
-uid 1000, and start production. Rehearse the first half with the drill; the second half touches production, so do it by hand.
+### Recovering production
+
+The drill never touches production. `recover-prod.sh` does: it restores a named backup into the **live** production
+stack. Use it when the live database is lost or wrong (a bad migration, a deleted account's data you must bring back, a
+rebuilt box with an empty data volume). On the box, from `~/vtt-edge`:
+
+```bash
+./recover-prod.sh 20261202T030000Z          # asks you to type vtt-transcribe.co.uk before it does anything
+./recover-prod.sh 20261202T030000Z --yes    # no prompt: the backup id is still required
+```
+
+- **It refuses without confirmation.** The backup id must be a full id (`latest` is not accepted: a recovery is always
+  a choice; list them with the `s3 ls` command under "Backups and restore"). Without `--yes` you must type the
+  production domain; anything else (or no terminal) exits 1 with nothing changed, not even a download.
+- **Order:** it downloads the backup and verifies its checksums and that the core tables are in it, all while production
+  keeps running; then makes sure PostgreSQL is up, **stops the server**, dumps the live database (see below), runs `pg_restore --clean --if-exists --no-owner
+  --single-transaction` into the live `vtt` database, compares every table's row count with `tables.txt`, starts db and
+  server (`up -d --wait`) and health-checks the server (`/health` from inside its container, retried). It prints
+  `RECOVERY OK prod/<id>`, or `RECOVERY FAILED while <step>` and exits 1. Downtime is the length of the restore.
+- **If it fails before the stop** (bad id, no such backup, checksum, missing tables) production was not touched. **If it
+  fails after the stop** the server stays **stopped** and the message says so, with the command to start it. The restore
+  is one transaction, so a failed `pg_restore` leaves the database unchanged and you can start the server again;
+  after a failed row-count check or health check the database holds the backup's data, so fix the cause and re-run.
+- **Safety dump:** after the stop and before the restore it runs `pg_dump -Fc` of the live database to
+  `~/vtt-edge/recovery/pre-recovery-<UTC timestamp>.dump` (directory mode 700, file mode 600, on the host, outside any
+  container) and prints the path. It holds the live users' data, so **delete it once the recovery is checked**: it is
+  not covered by the backups' 30-day expiry. If the dump fails, `--yes` stops with `RECOVERY FAILED` and the server
+  stopped; interactively you are asked to type the domain a second time to restore anyway. Restore it, if you must go
+  back, with `pg_restore --clean --if-exists --no-owner --single-transaction -U vtt -d vtt` inside the db container.
+- A table that exists live but not in the backup (a later release) is left alone, not dropped.
+- **Lost box:** `tofu apply` and `deploy.sh` rebuild it and mount a data volume (restore that volume's latest EBS snapshot
+  first if only the box was lost: it is usually newer than the nightly dump); once production has been applied once
+  (`update-prod.sh` writes `.release.env`), run `recover-prod.sh` into the new, empty database.
+
+**What a backup does not cover, and so a recovery does not restore:**
+
+| Not in a backup | Where it lives instead |
+| --- | --- |
+| Uploaded audio and files (`VTT_MEDIA_STORE=s3`) | The versioned media bucket (`tofu/media.tf`), outside the backup on purpose: it is deleted with its job. A recovered database points at whatever the bucket holds now: a job deleted since the backup has no audio, an upload made since has audio but no row. |
+| `files.tar.gz` in backups from before the storage move | Verified, never unpacked: those paths are not where uploads live now. The script says so. |
+| The models cache and the jobs cache volumes | Rebuilt by the server (`jobs` is only a processing cache). |
+| Secrets (`.env`: the JWT, session and encryption keys, the database password) | Not backed up. Without the same `PROD_ENCRYPTION_KEY` anything encrypted with it cannot be read; keep `.env` safely elsewhere. |
+| Caddy certificates, the host, Docker images, the OpenTofu state | Re-created by `deploy.sh` and `tofu apply`; the state has its own bucket. |
+
+The script is covered by `tests/test_recover_prod.py` (stubbed docker and aws, like the drill).
 
 ## Security audit
 
@@ -531,14 +728,37 @@ deploy/aws-test/audit.sh <ip> [path-to-ssh-key]
 ```
 
 Read-only; prints `PASS`/`FAIL` per check and exits 1 if any fails. Run it from your allow-listed address (then the
-port scan sees 22 as well as 80/443) and re-run it after every `deploy.sh`, `tofu apply` or change of
-the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py`.
+port scan sees 22 as well as 80/443) and re-run it after every `tofu apply` or change of the stack. The parsing is in
+`audit-lib.sh`, covered by `tests/test_aws_audit.py`.
+
+**`deploy.sh` runs the audit itself** (`vtt-edge-audit-in-smoke`), against the same host and key, after `update.sh`. The
+audit's output is printed as usual; if any check fails, `deploy.sh` exits 1 and its last lines repeat the `FAIL` lines. The
+stack is already deployed by then: fix the cause and re-run `deploy.sh` or `audit.sh`. Run it from the allow-listed
+address (from elsewhere `ssh` and the box checks cannot connect).
+
+A box that is correct but not finished fails some checks on purpose, and the audit is not weakened for it:
+
+- `prod-smtp` until `PROD_SMTP_HOST` is set in `.env`; `user-data-off-root` until production's database is on the data
+  volume (and `--cleanup` is done); `prod-images` if the release tag is not a `<version>-local` yet.
+- `banner` and `http-redirect` until DNS points at the box and Caddy has its certificate (they read the public name).
+
+For those runs set `DEPLOY_SKIP_AUDIT=1 deploy/aws-test/deploy.sh <ip>`: the audit is **not run**, `deploy.sh` prints a
+`WARNING` that the box is unchecked and the command to run it by hand, and exits 0. Only the exact value `1` skips (`0`,
+empty and `yes` do not). Run `audit.sh` yourself as soon as the box is configured: `maintenance` mode on or off passes
+either way, so it never needs the opt-out.
+
+The audit also fails when the box half cannot run to the end, so a deploy never passes on a box it did not check:
+`FAIL box: could not run the box checks (ssh exit N)` when ssh fails (connection refused, authentication, or the remote
+shell exits non-zero), and `FAIL box: the box checks stopped early (no 'END box' line)` when it exits 0 but
+`audit-box.sh` never reached its final `END box` line. `tests/test_audit_ssh.py` covers both with a stubbed `ssh`.
+
+The edge smoke test (`vtt-p5x`) does not exist yet. When it does, it must call `audit.sh` and fail when any check fails.
 
 | Check | Passes when |
 | --- | --- |
 | `ports` (laptop) | Of ports 1-1024 and a list of common service ports, only 22, 80 and 443 answer (8000 and 8080 must not). Mailpit (8025, 1025) and Docker (2375) must not. |
 | `banner` (laptop) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data". The banner is in the server UI's initial HTML. |
-| `http-redirect` (laptop) | Plain `http://edge.vtt-transcribe.co.uk/` answers 301/308 to an `https://` location and serves no content. |
+| `http-redirect` (laptop) | Plain `http://` to each of the edge host, the apex `vtt-transcribe.co.uk` and `www.vtt-transcribe.co.uk` (`AUDIT_REDIRECT_HOSTS` overrides) answers 301/308 to an `https://` location and serves no content. One line per host. |
 | `repo-secrets` (laptop) | `deploy/aws-test/.env` is git-ignored and no tracked file assigns a long `SECRET_KEY`/`SESSION_SECRET`/`ENCRYPTION_KEY`. |
 | `ssh` (box) | `sshd -T` shows password and keyboard-interactive logins off, root login off, public keys on. |
 | `listeners` (box) | Beyond loopback, only the documented ports listen, so Mailpit's UI is on `127.0.0.1` only; and 80 and 443 **do** listen (a stopped Caddy fails). |
@@ -554,8 +774,11 @@ the stack. The parsing is in `audit-lib.sh`, covered by `tests/test_aws_audit.py
 | `prod-images` (box) | The images production would run: the server is `<version>-local` (or a digest), never `edge`, `latest` or the lean image; the database is the pinned `postgres:16.9-alpine`. |
 | `maintenance` (box) | Informational: says whether maintenance is `on` or `off`, and passes either way. Fails only if `VTT_MAINTENANCE` in `.env` differs from what the running Caddy was created with (run `./update.sh`), or is neither `on` nor `off`. |
 | `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
+| `prod-oauth` (box) | Optional sign-in ("Sign-in with Google and GitHub" under Production): passes with no provider set, and fails when `PROD_GOOGLE_CLIENT_ID` or `PROD_GITHUB_CLIENT_ID` is set without its secret. Prints only set or unset, never a value. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `backup-timer` (box) | `vtt-edge-backup.timer` is active. (That a backup actually succeeded is `backup-state/last-success`, below.) |
+| `user-data-off-root` (box) | No user data on the OS drive: `/srv/vtt-pgdata/pgdata` is on the mounted data volume (not `/`), the production database container binds exactly that folder (not a Docker volume), production's media store is `s3`, the old `vtt-prod_pgdata`, `_data` and `_uploads` volumes are gone, and `vtt-prod_jobs` holds no file older than a day. Fails until the migration and its `--cleanup` are done. |
+| `imds-guard` (box) | `DOCKER-USER` sends traffic to the metadata service to `VTT-IMDS`, which returns only for production's server (`AUDIT_IMDS_ALLOWED`, `172.31.41.20 172.31.42.20`) and ends by dropping: no other container can get the box role. |
 | `imds` (box) | A request to the metadata service without a token is refused (IMDSv2 only). |
 
 **What changed with HTTPS (`vtt-c7f`) and what closing 8000 changes (`vtt-edge-close-ports`):**
@@ -603,13 +826,20 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
 - **Production model: `base`** (what was measured). `small` and larger were not measured and are bigger: don't use them
   here. Diarization, not the model, is most of the memory.
 - **About 10 minutes of audio is what 2 GB is known to handle** for a local+diarization job. Longer files need
-  proportionally more, so past ~20 minutes they will swap and may be OOM-killed at the container's cap. For longer
-  recordings use `engine=openai` (no local memory) or a bigger instance; bead `vtt-local-duration-cap` tracks refusing long
-  local jobs up front.
+  proportionally more, so past ~20 minutes they swap and may be OOM-killed at the container's cap. The server therefore
+  **refuses a local job longer than `VTT_LOCAL_MAX_SECONDS`** (default **600**, ten minutes, the measured size) with a
+  `413` that names the length, the limit and the OpenAI alternative, before the job is queued. It applies to
+  `engine=local` and to diarization-only jobs (also on-box), not to `engine=openai`. The length is read with a bounded
+  `ffmpeg -i` call (argument list, 10 s timeout; a hung probe is refused with `422`, an unreadable length is let through
+  and the job reports the bad file itself). Set `0` to switch the limit off, or raise it on a bigger instance (about 1.1 GB
+  per 10 minutes with diarization). For longer recordings use `engine=openai` or a bigger instance.
 - **Swap: 2 GB** (the box already has a 2 GB file). It is what absorbs the ~550 MB overshoot above, plus bursts. Less than
   ~1 GB breaks the budget (`tests/test_memory_budget.py` checks that the caps fit RAM plus the swap in the file).
-- **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running. A job that always
-  runs the container out of memory therefore loops; cancel it or restart without it.
+- **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running, but only
+  `VTT_MAX_JOB_RESTARTS` times (default **2**). The count is stored with the job, so it survives restarts; the next
+  time the server starts and finds the job still running, the job is marked `failed` with the reason (it probably needs
+  more memory than the server has) and the owner is notified, instead of looping. A restart for any reason while a job
+  runs (a deploy included) uses one of the tries. `0` never re-queues a running job.
 - What the box can't do: serve several local jobs in parallel, transcribe long recordings locally, or keep both stacks
   fast while edge runs local jobs. What it can: production plus edge idle together, one 10-minute local job at a time, any
   number of `engine=openai` jobs.
@@ -621,3 +851,5 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
   Add `-v` to `docker compose down` to delete the edge volumes too. The timer also applies production's release, so disabling
   it stops production upgrades (production keeps running).
 - **Everything** (box, Elastic IP, security group, budget): `deploy/aws-test/tofu/tofu.sh destroy`. This deletes all data on the box.
+  The backup and media buckets and the PostgreSQL data volume have `prevent_destroy`: remove that first if you really mean
+  to delete production's data too.

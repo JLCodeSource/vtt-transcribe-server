@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from fastapi import HTTPException
+from fastapi import BackgroundTasks, HTTPException
 from fastapi.testclient import TestClient
 
 from tests import TEST_SECRET_KEY
@@ -593,7 +593,7 @@ class TestAuthRoutes:
         with patch("vtt_server.routes.auth.get_password_hash") as mock_hash:
             mock_hash.return_value = "hashed_password"
 
-            await register(user_data, mock_db)
+            await register(user_data, background=BackgroundTasks(), db=mock_db)
 
             assert mock_db.add.called
             assert mock_db.commit.called
@@ -607,14 +607,14 @@ class TestAuthRoutes:
         mock_db = AsyncMock()
 
         mock_result_email = MagicMock()
-        existing_user = User(id=1, email="existing@example.com", hashed_password="hash")
+        existing_user = User(id=1, email="existing@example.com", hashed_password="hash", email_verified=True)
         mock_result_email.scalar_one_or_none.return_value = existing_user
         mock_db.execute = AsyncMock(return_value=mock_result_email)
 
         user_data = UserCreate(email="existing@example.com", password="password123")
 
         with pytest.raises(HTTPException) as exc_info:
-            await register(user_data, mock_db)
+            await register(user_data, background=BackgroundTasks(), db=mock_db)
 
         assert exc_info.value.status_code == 400
         assert exc_info.value.detail == "Email is already registered"
@@ -630,7 +630,7 @@ class TestAuthRoutes:
         mock_form.username = "test@example.com"
         mock_form.password = "password123"
 
-        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True)
+        mock_user = User(id=1, email="test@example.com", hashed_password="hash", is_active=True, email_verified=True)
 
         with patch("vtt_server.routes.auth.authenticate_user") as mock_auth:
             with patch("vtt_server.routes.auth.issue_token") as mock_token:

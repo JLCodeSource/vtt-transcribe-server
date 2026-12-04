@@ -2,25 +2,27 @@
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordRequestForm
 from pydantic import BaseModel, EmailStr, field_validator
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server import mailer
+from vtt_server import email_verification, mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
+    active_admin_emails,
     authenticate_user,
     get_current_user_allow_reset,
     get_password_hash,
     get_user_by_email,
     issue_token,
-    normalize_email,
     password_problem,
     verify_password,
 )
 from vtt_server.database import get_db
-from vtt_server.models import User
+from vtt_server.email_address import normalize_email
+from vtt_server.models import APPROVAL_PENDING, User
+from vtt_server.registration_blocks import BLOCKED_DETAIL, is_blocked
 
 router = APIRouter(prefix="/auth", tags=["authentication"])
 
@@ -30,6 +32,8 @@ login_limiter = RateLimiter("VTT_LOGIN_RATE_LIMIT", 10, 300)
 register_limiter = RateLimiter("VTT_REGISTER_RATE_LIMIT", 5, 300)
 # ... and failed sign-ins per account, from anywhere (VTT_LOGIN_ACCOUNT_RATE_LIMIT per 15 minutes; a good sign-in clears it)
 account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)
+# ... and verification emails per address (VTT_VERIFY_RESEND_LIMIT per hour), so resend cannot be used to flood someone
+resend_limiter = RateLimiter("VTT_VERIFY_RESEND_LIMIT", 3, 3600)
 
 
 # Request/Response models
@@ -57,6 +61,8 @@ class UserResponse(BaseModel):
     is_active: bool
     is_superuser: bool
     must_change_password: bool = False
+    approval: str
+    email_verified: bool = True
 
 
 class Token(BaseModel):
@@ -67,11 +73,28 @@ class Token(BaseModel):
     must_change_password: bool = False
 
 
+class EmailToken(BaseModel):
+    """The token from a verification link."""
+
+    token: str
+
+
+class EmailAddress(BaseModel):
+    """An address to send a new verification link to."""
+
+    email: EmailStr
+
+
 class PasswordChange(BaseModel):
     """Change-password request."""
 
     current_password: str
     new_password: str
+
+
+async def _announce_request(background: BackgroundTasks, db: AsyncSession, user: User) -> None:
+    """After the response: tell a password sign-up its request waits, and tell the administrators about it."""
+    background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
 
 
 @router.post(
@@ -80,13 +103,22 @@ class PasswordChange(BaseModel):
     status_code=status.HTTP_201_CREATED,
     dependencies=[Depends(register_limiter)],
 )
-async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) -> User:
+async def register(user_data: UserCreate, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
     """Register a new user (unless an administrator has switched sign-ups off with VTT_ALLOW_REGISTRATION=false)."""
     if not registration_open():
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Registration is closed")
     email = normalize_email(user_data.email)
-    if await get_user_by_email(db, email):
+    existing = await get_user_by_email(db, email)
+    if existing is not None and not email_verification.is_unclaimed(existing):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email is already registered")
+    if await is_blocked(db, email):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=BLOCKED_DETAIL)
+    if existing is not None:
+        # Nobody has proved this address is theirs, so the latest sign-up wins; the old password and link die with it.
+        resend_limiter.check(email)
+        resend_limiter.hit(email)
+        await db.delete(existing)
+        await db.flush()
 
     hashed_password = get_password_hash(user_data.password)
     new_user = User(
@@ -94,14 +126,26 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)) ->
         hashed_password=hashed_password,
         is_active=True,
         is_superuser=False,
+        approval=APPROVAL_PENDING,
     )
+    token = email_verification.issue_link_token(new_user) if email_verification.verification_required() else None
 
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
-    mailer.notify_welcome(new_user.email)  # background; skipped when SMTP is not configured
+    # After the response; each send is skipped when SMTP is not configured. With a link to confirm, the person and the
+    # administrators are told once the address is confirmed (see verify_email), not before.
+    if token is not None:
+        background.add_task(mailer.send_verification, new_user.email, token)
+    else:
+        await _announce_request(background, db, new_user)
 
     return new_user
+
+
+def _bearer(user: User) -> Token:
+    """A fresh access token for ``user``, saying whether they still have to change their password."""
+    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
 
 
 @router.post("/token", response_model=Token, dependencies=[Depends(login_limiter)])
@@ -124,8 +168,40 @@ async def login(
     account_limiter.reset(email)
     if not user.is_active:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Account is deactivated")
+    if not user.email_verified:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=email_verification.CHECK_YOUR_EMAIL)
 
-    return Token(access_token=issue_token(user), token_type="bearer", must_change_password=bool(user.must_change_password))  # noqa: S106 -- "bearer" is the OAuth token type, not a password
+    return _bearer(user)
+
+
+@router.post("/verify-email", response_model=UserResponse)
+async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
+    """Confirm an email address with the token from its link (single use; 400 when unknown, used or expired)."""
+    user = await email_verification.confirm_token(db, data.token)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=email_verification.BAD_LINK)
+    if user.approval == APPROVAL_PENDING:
+        await _announce_request(background, db, user)
+    return user
+
+
+@router.post("/resend-verification", status_code=status.HTTP_202_ACCEPTED, dependencies=[Depends(register_limiter)])
+async def resend_verification(
+    data: EmailAddress, background: BackgroundTasks, db: AsyncSession = Depends(get_db)
+) -> dict[str, str]:
+    """Send a new verification link to an unverified password account. The answer is the same for every address.
+
+    The old link stops working. Attempts are counted per address, known or not, so a refusal reveals nothing.
+    """
+    email = normalize_email(data.email)
+    resend_limiter.check(email)
+    resend_limiter.hit(email)
+    user = await get_user_by_email(db, email)
+    if user is not None and email_verification.is_unclaimed(user) and email_verification.verification_required():
+        token = email_verification.issue_link_token(user)
+        await db.commit()
+        background.add_task(mailer.send_verification, user.email, token)
+    return {"detail": "If that address has an account waiting to be confirmed, we sent it a new link."}
 
 
 @router.get("/me", response_model=UserResponse)
@@ -167,4 +243,4 @@ async def change_password(
     current_user.must_change_password = False
     db.add(current_user)
     await db.commit()
-    return Token(access_token=issue_token(current_user), token_type="bearer")  # noqa: S106 -- "bearer" is the OAuth token type, not a password
+    return _bearer(current_user)

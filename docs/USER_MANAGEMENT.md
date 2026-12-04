@@ -37,8 +37,18 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 - hashed_password: Bcrypt-hashed password
 - is_active: Account status flag
 - is_superuser: Admin privileges flag
+- approval: "pending" (a sign-up waiting for an administrator) or "approved"; databases from before approvals get the
+  column with every existing account approved
 - created_at: Account creation timestamp
 - updated_at: Last modification timestamp
+```
+
+### Blocked Registrations Table
+```sql
+- id: Primary key
+- email: Blocked email, trimmed and lower-cased
+- oauth_provider, oauth_subject: Blocked OAuth identity (null for a password account)
+- created_at: When the administrator blocked it
 ```
 
 ### API Keys Table
@@ -72,12 +82,15 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 
 ### Authentication
 - `POST /auth/register` - Create an account: `{"email", "password"}`. `400 Email is already registered` when the email
-  exists in any letter case. Answers `{id, email, is_active, is_superuser, must_change_password}`.
+  exists in any letter case; `403 This email cannot register here.` when an administrator blocked it. Answers
+  `{id, email, is_active, is_superuser, must_change_password, approval}`; a new account's `approval` is `"pending"`.
 - `POST /auth/token` - Sign in (OAuth2 password form). The form's `username` field carries the **email**, in any letter
   case; a wrong email or password is `401 Incorrect email or password`. The token's `sub` is the account id.
-- `GET /auth/me` - The signed-in account, the same fields as registration (no username)
+- `GET /auth/me` - The signed-in account, the same fields as registration (no username). It answers for a pending account
+  too, so the web app can show its waiting screen.
 - `GET /oauth/callback/{provider}` - Redirects to the web app with `#token=…&email=…`, or `#error=…`. A new account is
-  created only from an email the provider verified (Google, GitHub); otherwise `#error=email_unverified`.
+  created only from an email the provider verified (Google, GitHub); otherwise `#error=email_unverified`. New accounts
+  start pending, like password sign-ups; a blocked email or subject gets `#error=registration_blocked`.
 
 ### API Key Management
 - `POST /api-keys/` - Create encrypted API key
@@ -286,14 +299,28 @@ Administrators (`is_superuser`) get an **Admin** page in the UI and these endpoi
 
 | Endpoint | What it does |
 |---|---|
+| `GET /admin/requests` | pending registration requests, oldest first: `{count, requests: [{id, email, provider, email_verified, requested_at}]}` (`provider` is `password` or the OAuth provider) |
+| `POST /admin/requests/{id}/approve` | approve a pending account and email the user |
+| `POST /admin/requests/{id}/reject` | delete a pending account and email a short notice (`204`) |
+| `POST /admin/requests/{id}/block` | as reject, and refuse that email and OAuth subject from now on (`204`) |
 | `GET /admin/users?q=&limit=&offset=` | list users (never includes password hashes), with job counts |
 | `GET /admin/users/{id}` | one user |
 | `POST /admin/users/{id}/deactivate` / `activate` | block or re-enable sign-in and API use (data is kept) |
 | `POST /admin/users/{id}/reset-password` | set a temporary password (generated unless `temporary_password` is given), returned once; the user must change it at next sign-in |
-| `POST /admin/users/{id}/make-admin` / `remove-admin` | grant or revoke admin rights |
+| `POST /admin/users/{id}/make-admin` / `remove-admin` | grant or revoke admin rights (granting also approves a pending account) |
 | `DELETE /admin/users/{id}` | permanently delete the user, their API keys, jobs and stored job files |
 
 Guards: you cannot deactivate, delete or demote yourself, and the last active administrator cannot be deactivated, deleted or demoted.
+
+### Registration requests
+
+New sign-ups are pending until approved. A pending account can sign in and read `GET /auth/me`, but every other signed-in
+endpoint and the WebSocket answer `403 Your account is waiting for an administrator's approval.` The request routes above
+answer `404` for an account that is not pending, so each request is decided once. Each new request emails every active
+administrator (when `SMTP_HOST` is set). A rejected person may sign up again; a blocked one may not, by password or by any
+provider.
+
+### Other guards
 
 A user flagged for a reset can sign in but every endpoint except `GET /auth/me` and `POST /auth/change-password` answers
 `403 Password change required` until they change it. Deactivated users get `403` at sign-in and `400` on existing tokens.
@@ -301,7 +328,7 @@ Accounts that sign in through OAuth have no password to reset.
 
 ### Making the first administrator
 
-Register normally, then promote the account on the server:
+Register normally (the account starts pending), then promote it on the server, which also approves it:
 
 ```bash
 docker compose exec <service> python -m vtt_server.manage promote you@example.com

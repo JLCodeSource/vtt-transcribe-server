@@ -52,7 +52,7 @@ FROM python:3.12-slim@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0
 ARG USER_UID=1000
 
 # Runtime system dependencies: curl for healthchecks only. ffmpeg is NOT installed from apt (Debian's pulls in
-# ~450 MB of codec/GPU libraries); the static build bundled with imageio-ffmpeg (a moviepy dependency) is
+# ~450 MB of codec/GPU libraries); the static build bundled with imageio-ffmpeg (a direct dependency in pyproject.toml) is
 # linked onto PATH in the api stage instead.
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl \

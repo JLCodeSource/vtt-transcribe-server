@@ -6,6 +6,7 @@
 : "${AUDIT_ALLOWED_PORTS:=22 80 443}" # edge (8000) is reachable only through Caddy: a listener or open port there fails
 : "${AUDIT_PINNED_IMAGES:=axllent/mailpit:v1.21 caddy:2.8.4-alpine postgres:16.9-alpine}" # keep in step with compose.yml (tests check)
 : "${AUDIT_UFW_PORTS:=22 80 443}" # the same list; kept apart so a ufw rule for any other port still fails on its own
+: "${AUDIT_IMDS_ALLOWED:=172.31.41.20 172.31.42.20}" # production's server addresses: as ALLOWED in imds-guard.sh
 
 # verdict <id> <problems> <fail text> <pass text>: print FAIL (and return 1) when <problems> is not empty, else PASS.
 verdict() {
@@ -50,15 +51,16 @@ check_banner() {
     "the edge page does not say it is test data:" "$passed"
 }
 
-# check_http_redirect: stdin is the response headers of a plain-http request to the edge hostname. Caddy must answer
-# 301/308 with a Location on https, never serve content over http.
+# check_http_redirect [host]: stdin is the response headers of a plain-http request to the host (edge, apex or www).
+# Caddy must answer 301/308 with a Location on https, never serve content over http.
 check_http_redirect() {
+  host=${1:+ for $1}
   headers=$(cat)
   code=$(printf '%s\n' "$headers" | awk 'NR == 1 { print $2 }')
-  verdict http-redirect "$(
-    { { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://'; } ||
-      echo " status ${code:-none}, not a redirect to https"
-  )" "plain http is not redirected to https:" "plain http only redirects to https"
+  redirects=no
+  { [ "$code" = 301 ] || [ "$code" = 308 ]; } && printf '%s\n' "$headers" | grep -qi '^location: https://' && redirects=yes
+  verdict http-redirect "$([ "$redirects" = yes ] || echo " status ${code:-none}, not a redirect to https")" \
+    "plain http is not redirected to https$host:" "plain http$host only redirects to https"
 }
 
 # check_sshd: stdin is `sshd -T` (effective settings, lower-case "key value" lines).
@@ -215,6 +217,23 @@ check_prod_smtp() {
   verdict prod-smtp "$problem" "production would not send real mail:" "production uses a real SMTP server, not a local sink"
 }
 
+# check_prod_oauth: stdin has one line per provider, "<provider> <id: set|unset> <secret: set|unset>" (the box passes only whether
+# each value is set, never the value). Sign-in is optional, so no provider at all passes; a provider with an ID but no secret
+# fails, because the server then leaves it off silently and the sign-in page just never offers it.
+check_prod_oauth() {
+  problems=""
+  summary=""
+  while read -r name id_state secret_state; do
+    if [ "$id_state" = set ] && [ "$secret_state" != set ]; then
+      problems="$problems $name has a client ID but no client secret (PROD_$(printf '%s' "$name" | tr 'a-z' 'A-Z')_CLIENT_SECRET);"
+    fi
+    if [ "$id_state" = set ] && [ "$secret_state" = set ]; then state=on; else state=off; fi
+    summary="$summary $name $state,"
+  done
+  summary="${summary%,})"
+  verdict prod-oauth "$problems" "sign-in is half configured:" "every provider with a client ID has its secret (${summary# }"
+}
+
 # check_maintenance "<VTT_MAINTENANCE in .env>": stdin is VTT_MAINTENANCE inside the running Caddy. Informational when the
 # two agree (either state passes); fails when .env was changed but Caddy not yet recreated, or the value is not on/off.
 check_maintenance() {
@@ -234,4 +253,52 @@ check_maintenance() {
     problem=""
   fi
   verdict maintenance "$problem" "switch not applied:" "$wanted ($meaning)"
+}
+
+# check_user_data_off_root: stdin is "<key> <value>" lines from the box (audit-box.sh). No user data on the OS drive:
+# PostgreSQL's folder on the mounted data volume and bound into the database container, uploads in S3, the old Docker
+# volumes deleted (migrate-prod-storage.sh --cleanup) and nothing older than a day in the processing cache.
+check_user_data_off_root() {
+  mount=missing source="" store="" old="" stale=0
+  while read -r key value; do
+    case "$key" in
+      pgdata-mount) mount=${value:-missing} ;;
+      db-source) source=$value ;;
+      media-store) store=$value ;;
+      old-volumes) old=$value ;;
+      stale-cache) stale=${value:-0} ;;
+    esac
+  done
+  problems=""
+  case "$mount" in
+    /srv/vtt-pgdata) ;;
+    missing) problems="$problems the data volume is not mounted at /srv/vtt-pgdata;" ;;
+    /) problems="$problems /srv/vtt-pgdata/pgdata is on the root disk;" ;;
+    *) problems="$problems /srv/vtt-pgdata/pgdata is on $mount, not the data volume;" ;;
+  esac
+  [ "$source" = bind:/srv/vtt-pgdata/pgdata ] ||
+    problems="$problems the database's data is ${source:-unknown}, not the data volume (a Docker volume is on the root disk);"
+  [ "$store" = s3 ] || problems="$problems production's media store is ${store:-unknown}, not s3;"
+  [ -z "$old" ] || problems="$problems old volumes still hold data: $old (run migrate-prod-storage.sh --cleanup);"
+  [ "$stale" -eq 0 ] || problems="$problems $stale cached file(s) older than a day in vtt-prod_jobs;"
+  verdict user-data-off-root "$problems" "user data on the root disk:" \
+    "PostgreSQL on its own volume, media in S3, no old volumes, no stale cache"
+}
+
+# check_imds_guard ["<allowed addresses>", default AUDIT_IMDS_ALLOWED]: stdin is `iptables -S DOCKER-USER` and `iptables -S VTT-IMDS` (imds-guard.sh).
+# DOCKER-USER must send metadata traffic to VTT-IMDS, which returns for production's server only and drops the rest.
+check_imds_guard() {
+  allowed=${1:-$AUDIT_IMDS_ALLOWED}
+  rules=$(cat)
+  problems=""
+  has_line "$rules" -qxF -- "-A DOCKER-USER -d 169.254.169.254/32 -j VTT-IMDS" ||
+    problems="$problems DOCKER-USER does not send metadata traffic to VTT-IMDS;"
+  [ "$(printf '%s\n' "$rules" | grep -- '^-A VTT-IMDS ' | tail -n 1)" = "-A VTT-IMDS -j DROP" ] ||
+    problems="$problems VTT-IMDS does not end by dropping;"
+  # every source the chain lets through, a single address shown bare (a wider range keeps its /length and fails)
+  for source in $(printf '%s\n' "$rules" | sed -n 's|^-A VTT-IMDS -s \([^ ]*\) -j RETURN$|\1|p' | sed 's|/32$||'); do
+    in_list "$allowed" "$source" || problems="$problems $source may reach the role;"
+  done
+  verdict imds-guard "$problems" "containers other than production's server can reach the instance role:" \
+    "only production's server ($allowed) can reach the instance role"
 }

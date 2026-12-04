@@ -13,16 +13,22 @@
     fetchSegments,
     fetchVersions,
     rediarize,
+    resendVerification,
     setActiveDiarization,
     setAuthToken,
     translateJob,
+    verifyEmail,
   } from './api';
+  import { errorText } from './format';
   import Admin from './components/Admin.svelte';
+  import AwaitingApproval from './components/AwaitingApproval.svelte';
+  import RegistrationRequests from './components/RegistrationRequests.svelte';
   import ChangePassword from './components/ChangePassword.svelte';
   import Jobs from './components/Jobs.svelte';
   import Profile from './components/Profile.svelte';
   import Login from './components/Login.svelte';
   import Privacy from './components/Privacy.svelte';
+  import About from './components/About.svelte';
   import type {
     JobSummary,
     SegmentsResponse,
@@ -36,9 +42,15 @@
   let userEmail = $state('Guest');
   let accessToken = $state<string | null>(null);
   let loginError = $state('');
+  // Shown on the sign-in page: a message that is not an error, and whether to offer a new confirmation link
+  let loginNotice = $state('');
+  let awaitingEmail = $state(false);
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
+  let accountKnown = $state(false); // /auth/me has answered, so pending and must-reset accounts are told apart
+  let isPending = $state(false); // signed up, waiting for an administrator to approve the account
+  let usersVersion = $state(0); // bumped when a request is decided, so the admin user list reloads
   let showPrivacy = $state(false); // the privacy notice, reachable before sign-up
 
   // Opening a link from the "job finished" email (?job=<id>) lands on that job
@@ -67,6 +79,7 @@
     email_unverified:
       "Your sign-in provider did not confirm your email address, so we can't create an account from it. Please sign up with your email and a password instead.",
     account_disabled: 'This account has been deactivated. Please contact an administrator.',
+    registration_blocked: 'This account cannot register here.',
     account_mismatch:
       'This email is already registered with a different login method. Please use your original login method.',
   };
@@ -86,6 +99,19 @@
       const emailFromUrl = hashParams.get('email');
       const oauthError = hashParams.get('error');
 
+      const verifyToken = hashParams.get('verify-email');
+      if (verifyToken) {
+        clearUrlFragment();
+        try {
+          await verifyEmail(verifyToken);
+          loginNotice =
+            'Your email is confirmed. You can sign in once an administrator approves it.';
+        } catch (e: unknown) {
+          loginError = errorText(e, 'Could not confirm your email.');
+        }
+        return;
+      }
+
       if (oauthError) {
         // Display user-friendly error message
         loginError = oauthErrorMessages[oauthError] || `OAuth login failed: ${oauthError}`;
@@ -93,16 +119,17 @@
         return;
       }
 
-      if (tokenFromUrl && emailFromUrl) {
+      if (tokenFromUrl) {
         clearUrlFragment(); // the token must not linger in the address bar or the history
         try {
-          // Validate the token before storing it
+          // Validate the token before storing it; /auth/me also tells us the email if the fragment had none
           const response = await fetch('/auth/me', {
             headers: {
               Authorization: `Bearer ${tokenFromUrl}`,
             },
           });
-          if (response.ok) startSession(tokenFromUrl, emailFromUrl);
+          const email = emailFromUrl ?? (response.ok ? (await response.json()).email : null);
+          if (response.ok && email) startSession(tokenFromUrl, email);
           else loginError = 'OAuth login failed: invalid or expired token';
         } catch {
           loginError = 'OAuth login failed: unable to verify token';
@@ -119,24 +146,14 @@
       }
 
       try {
-        const response = await fetch('/auth/me', {
-          headers: {
-            Authorization: `Bearer ${storedToken}`,
-          },
-        });
-
-        if (!response.ok) {
-          // Token is invalid or expired; clear stored credentials
-          clearStoredSession();
-          return;
-        }
+        await fetchMe(storedToken); // throws when the token is invalid or expired
 
         // Token is valid - restore session
         accessToken = storedToken;
         userEmail = storedEmail;
         isAuthenticated = true;
       } catch {
-        // On network or other errors, clear potentially stale credentials
+        // Invalid token, network or other errors: clear potentially stale credentials
         clearStoredSession();
       }
     })();
@@ -151,15 +168,23 @@
   $effect(() => {
     const token = accessToken;
     if (!isAuthenticated || !token) return;
-    fetchMe(token)
-      .then((me) => {
-        isAdmin = me.is_superuser;
-        mustChangePassword = me.must_change_password;
-      })
+    refreshMe(token)
       .catch(() => {
         /* a failure here must not lock anyone out; the server enforces the rules */
-      });
+      })
+      .finally(() => (accountKnown = true));
   });
+
+  async function refreshMe(token: string) {
+    const me = await fetchMe(token);
+    isAdmin = me.is_superuser;
+    mustChangePassword = me.must_change_password;
+    isPending = me.approval === 'pending' && !me.is_superuser;
+  }
+
+  async function checkApproval() {
+    if (accessToken) await refreshMe(accessToken);
+  }
 
   async function handleChangePassword(current: string, next: string) {
     if (!accessToken) return;
@@ -209,27 +234,32 @@
     return data.access_token as string;
   }
 
-  async function handleLogin(event: CustomEvent<{ email: string; password: string }>) {
+  // Run a sign-in or sign-up request with the form's loading flag and error message handled in one place.
+  async function withLoginState(action: () => Promise<void>) {
     loginLoading = true;
     loginError = '';
+    loginNotice = '';
 
     try {
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
+      await action();
     } catch (error: unknown) {
       loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
+      awaitingEmail = loginError.startsWith('Check your email');
     } finally {
       loginLoading = false;
     }
   }
 
-  async function handleRegister(event: CustomEvent<{ email: string; password: string }>) {
-    loginLoading = true;
-    loginError = '';
+  // Sign in with a password and keep the session.
+  async function signIn(email: string, password: string) {
+    startSession(await loginWithPassword(email, password), email);
+  }
 
-    try {
+  const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(() => signIn(event.detail.email, event.detail.password));
+
+  const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
+    withLoginState(async () => {
       const registerResponse = await fetch('/auth/register', {
         method: 'POST',
         headers: {
@@ -246,16 +276,26 @@
         throw new Error(error.detail || 'Registration failed');
       }
 
-      startSession(
-        await loginWithPassword(event.detail.email, event.detail.password),
-        event.detail.email
-      );
-    } catch (error: unknown) {
-      loginError = error instanceof Error ? error.message : 'Network error. Please try again.';
-    } finally {
-      loginLoading = false;
-    }
-  }
+      const created = (await registerResponse.json().catch(() => ({}))) as {
+        email_verified?: boolean;
+      };
+      if (created.email_verified === false) {
+        // The account cannot be used until its owner confirms the address, so there is nothing to sign in to yet
+        loginNotice =
+          'Check your email: we sent a link to confirm your address. Open it, then sign in.';
+        awaitingEmail = true;
+        return;
+      }
+
+      await signIn(event.detail.email, event.detail.password);
+    });
+
+  const handleResend = (event: CustomEvent<{ email: string }>) =>
+    withLoginState(async () => {
+      await resendVerification(event.detail.email);
+      loginNotice = 'If that address is waiting to be confirmed, we sent it a new link.';
+      awaitingEmail = true;
+    });
 
   function handleLogout() {
     isAuthenticated = false;
@@ -263,6 +303,8 @@
     accessToken = null;
     isAdmin = false;
     mustChangePassword = false;
+    isPending = false;
+    accountKnown = false;
     currentPage = 'home';
     clearStoredSession();
     currentJob = null;
@@ -274,8 +316,7 @@
   }
 
   // A submitted file goes straight to the queue: the Jobs page shows where it is and how far along.
-  function handleUploadStart(event: CustomEvent<TranscriptionJob>) {
-    void event;
+  function handleUploadStart() {
     currentPage = 'jobs';
   }
 
@@ -378,11 +419,17 @@
       onregister={handleRegister}
       loading={loginLoading}
       error={loginError}
+      notice={loginNotice}
+      onresend={awaitingEmail ? handleResend : undefined}
     />
     <button type="button" class="link link-button" onclick={() => (showPrivacy = true)}>
       Privacy notice
     </button>
   </div>
+{:else if !accountKnown}
+  <div class="auth-wrapper" role="status">Loading…</div>
+{:else if isPending}
+  <AwaitingApproval email={userEmail} oncheck={checkApproval} onlogout={handleLogout} />
 {:else if mustChangePassword}
   <ChangePassword forced onsubmit={handleChangePassword} onlogout={handleLogout} />
 {:else}
@@ -458,34 +505,24 @@
       {:else if currentPage === 'admin' && isAdmin && accessToken}
         <div class="page-header">
           <h2>Administration</h2>
-          <p>Review users, deactivate or delete accounts, and force password resets</p>
+          <p>
+            Approve sign-ups, review users, deactivate or delete accounts, and force password resets
+          </p>
         </div>
         <div class="content-card">
-          <Admin token={accessToken} currentEmail={userEmail} />
+          <RegistrationRequests token={accessToken} onchange={() => (usersVersion += 1)} />
+        </div>
+        <div class="content-card">
+          {#key usersVersion}
+            <Admin token={accessToken} currentEmail={userEmail} />
+          {/key}
         </div>
       {:else if currentPage === 'privacy'}
         <div class="content-card">
           <Privacy onclose={() => (currentPage = 'home')} />
         </div>
       {:else if currentPage === 'about'}
-        <div class="page-header">
-          <h2>About VTT Transcribe</h2>
-          <p>Learn more about this application</p>
-        </div>
-        <div class="content-card">
-          <p>
-            VTT Transcribe is an AI-powered video transcription tool that uses OpenAI's Whisper
-            model for accurate speech-to-text conversion and sherpa-onnx for speaker diarization.
-          </p>
-          <h3>Features:</h3>
-          <ul>
-            <li>High-quality audio transcription</li>
-            <li>Speaker diarization</li>
-            <li>Multi-language support</li>
-            <li>Automatic translation</li>
-            <li>VTT subtitle export</li>
-          </ul>
-        </div>
+        <About />
       {/if}
     </main>
 
@@ -552,15 +589,6 @@
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-sm);
     padding: var(--space-5);
-  }
-
-  .content-card ul {
-    line-height: 1.8;
-    color: var(--text-muted);
-  }
-
-  .content-card h3 {
-    margin: var(--space-5) 0 var(--space-2);
   }
 
   .back {

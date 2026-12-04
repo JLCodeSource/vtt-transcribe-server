@@ -12,40 +12,20 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import AWS_TEST_DIR, PROD_COMPOSE, write_executable
+from tests import (
+    AWS_TEST_DIR,
+    BACKUP_ACCOUNT,
+    PROD_COMPOSE,
+    run_with_stub_bin,
+    s3_downloads,
+    stub_backup_docker,
+    write_executable,
+)
 
 SCRIPT = AWS_TEST_DIR / "restore-prod-backup.sh"
 SCRATCH_COMPOSE = AWS_TEST_DIR / "compose.restore.yml"
-ACCOUNT = "111111111111"
-STUB_DOCKER = f"""#!/bin/sh
-echo "$*" >> "$LOG"
-sdir=""
-for a; do case $a in *:/s) sdir=${{a%:/s}} ;; esac; done
-tables() {{ printf '%s' "${{1:-api_keys|0\\ntranscription_jobs|2\\nusers|3\\n}}"; }}
-case "$*" in
-  *"sts get-caller-identity"*) echo {ACCOUNT} ;;
-  *"s3 ls"*)
-    echo "2026-12-01 03:31:00 5 prod/20261201T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:31:00 5 prod/20261202T030000Z/SHA256SUMS"
-    echo "2026-12-02 03:30:00 5 prod/20261202T030000Z/db.dump"
-    echo "2026-12-03 03:30:00 5 prod/20261203T030000Z/db.dump" ;;
-  *"s3 cp"*)
-    for last; do :; done
-    case ${{last##*/}} in
-      db.dump) echo PGDMP > "$sdir/db.dump" ;;
-      tables.txt) tables "${{STUB_TABLES:-}}" | sed 's/\\\\n/\\n/g' > "$sdir/tables.txt" ;;
-      files.tar.gz)
-        t=$(mktemp -d); mkdir "$t/data" "$t/jobs" "$t/uploads"; echo x > "$t/uploads/a"
-        tar -czf "$sdir/files.tar.gz" -C "$t" data jobs uploads ;;
-      SHA256SUMS)
-        (cd "$sdir" && sha256sum db.dump files.tar.gz tables.txt > SHA256SUMS
-         [ -z "${{STUB_CORRUPT:-}}" ] || echo tampered >> db.dump) ;;
-    esac ;;
-  *pg_restore*) [ -z "${{STUB_RESTORE_FAIL:-}}" ] || exit 1 ;;
-  *psql*) tables "${{STUB_RESTORED:-${{STUB_TABLES:-}}}}" | sed 's/\\\\n/\\n/g' ;;
-esac
-exit 0
-"""
+ACCOUNT = BACKUP_ACCOUNT
+STUB_DOCKER = stub_backup_docker()
 
 
 class Box:
@@ -64,17 +44,14 @@ class Box:
         self.log.write_text("")
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
-        full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
-        return subprocess.run(
-            [str(self.dir / "restore-prod-backup.sh"), *args], capture_output=True, text=True, env=full_env, check=False
-        )
+        return run_with_stub_bin(self.dir / "restore-prod-backup.sh", args, self.bin, self.log, **env)
 
     @property
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines()
 
     def downloads(self) -> list[str]:
-        return [m.group(0) for c in self.calls if "s3 cp" in c if (m := re.search(r"s3://\S+", c))]
+        return s3_downloads(self.calls)
 
 
 @pytest.fixture
@@ -194,3 +171,20 @@ def test_keep_leaves_the_scratch_stack_up_for_inspection(box: Box) -> None:
         "down -v --remove-orphans"
     )  # the opening down clears an earlier drill; the last must not
     assert (box.dir / "restore-work").exists()
+
+
+def test_a_backup_is_the_database_only_and_the_files_it_lists_are_what_is_fetched(box: Box) -> None:
+    """Since vtt-storage-capacity production keeps no user files on the box: a backup is the dump and its row counts."""
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    fetched = [u.rsplit("/", 1)[1] for u in box.downloads()]
+    assert fetched[0] == "SHA256SUMS"  # read first: it says what the backup holds
+    assert sorted(fetched[1:]) == ["db.dump", "tables.txt"]
+
+
+def test_a_backup_from_before_the_move_still_restores_and_its_archive_is_verified(box: Box) -> None:
+    result = box.run(STUB_OLD_FORMAT="1")
+
+    assert result.returncode == 0, result.stderr
+    assert "files.tar.gz" in [u.rsplit("/", 1)[1] for u in box.downloads()]

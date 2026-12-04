@@ -5,6 +5,7 @@ import os
 import warnings
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 from dotenv import load_dotenv
@@ -26,6 +27,7 @@ os.environ.setdefault("VTT_JOB_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAIL_RECIPIENT_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAIL_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_OAUTH_RATE_LIMIT", "0")
+os.environ.setdefault("VTT_VERIFY_RESEND_LIMIT", "0")
 os.environ.setdefault("VTT_JOB_ADDRESS_RATE_LIMIT", "0")
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS_PER_USER", "0")  # job capacity has its own tests
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS", "0")
@@ -66,6 +68,12 @@ def inline_queue(monkeypatch):
     A plain ``TestClient(app)`` opens a fresh event loop for every request and closes it afterwards, so the real worker
     task, which lives on the loop of the request that started it, is cancelled whenever it has not finished by then.
     Tests that submit a job and then read its result use this instead of polling for a task that may have been dropped.
+
+    The pattern for background work in tests: never ``time.sleep`` and hope. Either use this fixture (the job is done
+    when the submit returns), or await the thing itself: read from the websocket (``receive_json`` blocks until the
+    server sends), collect what a handler sends in an ``asyncio.Queue`` and ``await`` it, or wait on an
+    ``asyncio.Event``. A ``wait_for`` deadline is a safety net, never a delay. Clean up any entry a test puts in the
+    shared ``jobs`` table, because this fixture drains every waiting entry it finds.
     """
     import asyncio
     import threading
@@ -224,3 +232,31 @@ def restore_auth_module() -> Iterator[None]:
         importlib.reload(auth)
     finally:
         mp.undo()
+
+
+MEDIA_REGION = "eu-west-2"
+MEDIA_BUCKET = "vtt-media-test"
+
+
+@pytest.fixture
+def fake_s3(monkeypatch: pytest.MonkeyPatch) -> Iterator[Any]:
+    """moto's in-process S3 with an empty media bucket (no real AWS, no real credentials); yields a client for it."""
+    import boto3
+    from moto import mock_aws
+
+    from vtt_server import media
+
+    for name, value in (
+        ("AWS_ACCESS_KEY_ID", "testing"),
+        ("AWS_SECRET_ACCESS_KEY", "testing"),
+        ("AWS_DEFAULT_REGION", MEDIA_REGION),
+        ("AWS_SHARED_CREDENTIALS_FILE", "/nonexistent"),
+        ("AWS_CONFIG_FILE", "/nonexistent"),
+    ):
+        monkeypatch.setenv(name, value)
+    media.reset()  # no client may outlive the fake it was made for
+    with mock_aws():
+        client = boto3.client("s3", region_name=MEDIA_REGION)
+        client.create_bucket(Bucket=MEDIA_BUCKET, CreateBucketConfiguration={"LocationConstraint": MEDIA_REGION})
+        yield client
+    media.reset()

@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, fireEvent, waitFor } from '@testing-library/svelte';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/svelte';
 import Admin from '../components/Admin.svelte';
 import ChangePassword from '../components/ChangePassword.svelte';
 import Navigation from '../components/Navigation.svelte';
@@ -14,6 +14,12 @@ const user = (over: Record<string, unknown> = {}) => ({
   oauth_provider: null,
   created_at: '2026-11-20T10:00:00Z',
   job_count: 3,
+  approval: 'approved',
+  tier: 'basic',
+  storage_used_bytes: 0,
+  storage_cap_bytes: null,
+  retention: { mode: 'hold', days: 7 },
+  retention_override: null,
   ...over,
 });
 
@@ -27,6 +33,21 @@ describe('Admin', () => {
       'confirm',
       vi.fn(() => true)
     );
+  });
+
+  it('flags an account whose email is not verified', async () => {
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+      ok({
+        total: 2,
+        users: [
+          user({ email_verified: true }),
+          user({ id: 3, email: 'carol@example.com', email_verified: false }),
+        ],
+      })
+    );
+    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    await screen.findByText('carol@example.com');
+    expect(screen.getAllByText('unverified')).toHaveLength(1);
   });
 
   it('lists users with the bearer token and hides actions on your own row', async () => {
@@ -136,5 +157,95 @@ describe('Navigation admin entry', () => {
     unmount();
     render(Navigation, { showAdmin: true });
     expect(screen.getByText('Admin')).toBeTruthy();
+  });
+
+  describe('tiers, retention and usage', () => {
+    beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+    afterEach(() => vi.unstubAllGlobals());
+
+    const row = () => screen.getByText('alice@example.com').closest('tr') as HTMLElement;
+    const withUser = (over: Record<string, unknown> = {}) =>
+      (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
+        ok({ total: 1, users: [user(over)] })
+      );
+
+    it("shows each user's tier, usage against the allowance and retention", async () => {
+      withUser({
+        tier: 'extended',
+        storage_used_bytes: 3 * 1024 * 1024,
+        storage_cap_bytes: 10 * 1024 * 1024,
+        retention: { mode: 'hold', days: 90 },
+      });
+      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      await screen.findByText('alice@example.com');
+      expect(row().textContent).toContain('extended');
+      expect(row().textContent).toContain('3.0 MB of 10.0 MB');
+      expect(row().textContent).toContain('90 days');
+      expect(screen.getByRole('columnheader', { name: 'Tier' })).toBeTruthy();
+    });
+
+    it('shows "no limit" and marks an override', async () => {
+      withUser({
+        retention: { mode: 'keep', days: null },
+        retention_override: { mode: 'keep', days: null },
+      });
+      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      await screen.findByText('alice@example.com');
+      expect(row().textContent).toContain('no limit');
+      expect(within(row()).getByText('override')).toBeTruthy();
+    });
+
+    it('moves a user to the tier the administrator names', async () => {
+      const f = fetch as ReturnType<typeof vi.fn>;
+      withUser();
+      f.mockResolvedValueOnce(ok(user({ tier: 'extended' })));
+      withUser({ tier: 'extended' });
+      vi.stubGlobal(
+        'prompt',
+        vi.fn(() => 'extended')
+      );
+      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      await screen.findByText('alice@example.com');
+      await fireEvent.click(within(row()).getByText('Change tier'));
+      await waitFor(() => expect(row().textContent).toContain('extended'));
+      expect(calls()[1][0]).toBe('/admin/users/2/tier');
+      expect(calls()[1][1]?.method).toBe('PUT');
+      expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({ tier: 'extended' });
+    });
+
+    it.each([
+      ['hold 3', { mode: 'hold', days: 3 }],
+      ['keep', { mode: 'keep', days: null }],
+      ['delete', { mode: 'delete', days: null }],
+      ['default', { mode: 'default', days: null }],
+    ])('overrides retention with "%s"', async (answer, body) => {
+      const f = fetch as ReturnType<typeof vi.fn>;
+      withUser();
+      f.mockResolvedValueOnce(ok(user()));
+      withUser();
+      vi.stubGlobal(
+        'prompt',
+        vi.fn(() => answer)
+      );
+      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      await screen.findByText('alice@example.com');
+      await fireEvent.click(within(row()).getByText('Override retention'));
+      await waitFor(() => expect(calls().length).toBe(3));
+      expect(calls()[1][0]).toBe('/admin/users/2/retention');
+      expect(JSON.parse(calls()[1][1]?.body as string)).toEqual(body);
+    });
+
+    it('refuses an answer it cannot read without asking the server', async () => {
+      withUser();
+      vi.stubGlobal(
+        'prompt',
+        vi.fn(() => 'for ever')
+      );
+      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      await screen.findByText('alice@example.com');
+      await fireEvent.click(within(row()).getByText('Override retention'));
+      expect((await screen.findByRole('alert')).textContent).toContain('keep, delete, hold');
+      expect(calls().length).toBe(1);
+    });
   });
 });

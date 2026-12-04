@@ -31,7 +31,7 @@ restart **[done]**. Per job:
 | `translations` | `{language: {texts: [...], engine, source, created_at}}`: one entry per language, added by translating; the original is untouched |
 | `diarizations`, `active_diarization` | `[{id, label, num_speakers, method, created_at, turns, labels, names}]`: one entry per diarization run. `turns` are the raw diarizer output, `labels` the speaker id per segment (what merge/split edit), `names` the display names |
 | `result` | derived: the original text with the active diarization's names (`[HH:MM:SS - HH:MM:SS] Name: text`); used by the websocket and listings, never a translation |
-| `audio_path` | stored upload under `VTT_DATA_DIR/<job_id>/`, kept for sample clips + re-diarization, removed by `DELETE` or retention |
+| `audio_path` | stored upload under `VTT_DATA_DIR/<job_id>/`, kept for sample clips + re-diarization, removed by `DELETE` or retention. With `VTT_MEDIA_STORE=s3` that path is a cache: the upload lives in the bucket (`users/<user>/jobs/<job>/`) and is fetched back when needed (`vtt_server/media.py`) |
 | `status`, `step`, `progress`, `message`, `queue_position` | queue state: `step` is queued/detecting/transcribing/diarizing/translating/done; `progress` is 0..1 overall |
 | `retention_mode`, `retention_days`, `expires_at`, `downloaded_at` | retention policy and the computed deletion time |
 | `secret` | request-supplied API key, encrypted with `ENCRYPTION_KEY`, kept only until the job ends (never returned) |
@@ -83,18 +83,68 @@ that adds it); older cores just advance step by step. Live events still flow ove
 `vtt_server/retention.py`. A policy is `keep` (until the user deletes), `delete`, or `hold N days`.
 `hold`: expires N days after the job finished. `delete`: expires `VTT_DELETE_GRACE_MINUTES` (15) after the first download
 (`GET .../download` stamps `downloaded_at`); if never downloaded, `VTT_DELETE_UNDOWNLOADED_HOURS` (24) after finishing.
-Failed and cancelled jobs follow the same policy from their end time. Resolution order: the item's choice, the user's profile
-default, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). `expires_at` is recomputed whenever the policy or
+Failed and cancelled jobs follow the same policy from their end time. Resolution order (`retention.resolve`): the administrator's per-user override, the item's choice, the user's profile
+default, the user's tier, the platform default `hold VTT_DEFAULT_RETENTION_DAYS` (7). Tiers (`tiers` table, `users.tier_name`,
+default `basic`) and the override (`users.override_retention_*`) are managed through `routes/admin_tiers.py` and `routes/admin.py`;
+after a change, `transcription.reapply_retention(user)` re-resolves the user's jobs, using `chosen_retention` (what the
+submitter picked, or null) stored with each job. A tier's `buffer_bytes` sizes the rolling upload buffer (see Upload buffer).
+
+`users.tier_name` has a foreign key to `tiers.name` on databases created with tiers, but not on databases that existed
+before: the start-up migration (`_add_missing_columns`) only adds columns, never constraints. That is safe because the
+default tier is seeded in the same start-up, before any request; the only writers of `tier_name` are the column default
+(`basic`) and `PUT /admin/users/{id}/tier`, which looks the tier up first (404 if absent); and `DELETE /admin/tiers/{name}`
+refuses a tier that has users and the default tier. So no path can leave a user pointing at a missing tier; the constraint
+is a backstop on new databases, not something the application relies on. `expires_at` is recomputed whenever the policy or
 `downloaded_at` changes. The sweeper (`app._sweep_loop`, every `VTT_SWEEP_INTERVAL_SECONDS`) calls
 `retention.sweep(jobs, delete, now)`, which removes expired finished jobs (memory, audio directory, DB row); `now` is a
 parameter, so tests inject the clock. Running or queued jobs are never swept.
 
+### Email verification
+
+`vtt_server/email_verification.py`. A password sign-up (only while `mailer.email_configured()`, because a link needs SMTP)
+gets `users.email_verified = false` and a random token whose SHA-256 and expiry sit in `verification_token_hash` and
+`verification_expires_at`; `POST /auth/verify-email` finds the user by hash, checks expiry, marks them verified and clears the
+hash, so a link works once. `/auth/token` refuses an unverified account with 403 after the password checks out. The column's
+server default is true, so the start-up migration (`_add_missing_columns`) marks every existing account verified. Combining
+with approval: verification is first and approval second, independent flags. The admin API exposes `email_verified`, and
+`approve` and `make-admin` return 409 for an unverified account (the `manage` CLI does not: an operator with the database is
+already trusted). The "request received" and new-request mails go out after verification, so an unconfirmed address is only
+ever sent the link. Squatting: `is_unclaimed(user)` (unverified, password) accounts hold nothing, so a new password sign-up
+(`routes/auth.register`) or a trusted OAuth identity (`routes/oauth.get_or_create_oauth_user`) deletes and replaces them; an
+unverified account can never have been used because sign-in needs verification. Unconfirmed accounts are purged by the sweep
+loop (`purge_unverified`). OAuth identities set `email_trusted` only for Google `email_verified` and GitHub's primary verified
+address; accounts created that way are verified.
+
+### Upload buffer
+
+`vtt_server/usage.py` is the one accounting of what a user has stored; the storage cap and the buffer both read it, and it
+is measured in a worker thread because S3 mode lists the bucket. `Usage.audio` is what the media store holds for the
+user's jobs (local folders, or the bucket's objects), not the `file_size` a job once recorded; `in_flight` is the part
+of that belonging to queued or processing jobs; `outputs` is the retained texts.
+
+The buffer (`access.buffer_cap`: `VTT_UPLOAD_BUFFER_BYTES`, default 1 GiB, or the tier's `buffer_bytes`, the smaller
+winning) counts `in_flight + outputs`. `_store_upload` takes the tighter of the room under the storage cap and under the
+buffer and refuses the copy (413) as soon as the stream passes it, so an over-limit file is never stored whole; exactly
+filling it passes. Nothing is stored as a running total, so capacity refills by itself: a finished job's recording
+leaves `in_flight`, and deleting a job or the sweeper expiring it drops its outputs.
+
+Product decisions (open to change):
+
+- **Outputs count at their stored size**: the UTF-8 JSON length of `result`, `raw_transcript`, `segments`,
+  `translations` and `diarizations`, which is what the database holds, not a nominal size.
+- **A finished job's recording leaves the buffer** the moment the job ends, because the buffer is the window for work
+  waiting to be processed. The server still keeps that audio (speaker clips, re-diarization), so it keeps counting
+  towards the storage cap until the job is deleted or expires. There is no separate "kept audio" setting today; one
+  would count in the buffer when added.
+- **The tier's `buffer_bytes` of 0 means "no tier limit"** (the platform size still applies); `VTT_UPLOAD_BUFFER_BYTES=0`
+  turns the platform size off, so a user with neither has no buffer.
+- **The check is made once, before the copy.** Two uploads started at the same instant can both see the same free
+  space, as with the storage cap; the next submit sees the truth.
+
 ### Email and profile
 
-`vtt_server/mailer.py` (SMTP via env, plain text + HTML, sent from a worker thread, failures logged) sends the welcome mail on
-registration and a ready/failed mail when a job ends (not on cancel), to owners who have not opted out
-(`users.notify_job_ready`). Without `SMTP_HOST` it logs "skipped"; docker compose ships a Postfix `mail` service and points `SMTP_HOST` at it. Tests swap `mailer.transport_factory` for a fake. Email
-verification is deliberately not implemented. `routes/profile.py` (`/api/profile`): retention default, opt-out, default options,
+`vtt_server/mailer.py` (SMTP via env, plain text + HTML, sent from a worker thread, failures logged) sends the sign-up confirmation link and a ready/failed mail when a job ends (not on cancel), to owners who have not opted out
+(`users.notify_job_ready`). Without `SMTP_HOST` it logs "skipped"; docker compose ships a Postfix `mail` service and points `SMTP_HOST` at it. Tests swap `mailer.transport_factory` for a fake. `routes/profile.py` (`/api/profile`): retention default, opt-out, default options,
 OpenAI key (the existing encrypted `api_keys` table; only a `****abcd` hint is returned), and self-service account deletion
 (password required; removes jobs, audio and keys). When an openai job or translation has no key it falls back to the stored one.
 

@@ -1,19 +1,25 @@
-"""Administrator endpoints: review, deactivate, force a password reset for, and delete users."""
+"""Administrator endpoints: approve registration requests; review, deactivate, force a password reset for, delete users."""
 
 import secrets
-from typing import Annotated
+from datetime import datetime
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from vtt_server.auth import get_current_admin, get_password_hash, password_problem
+from vtt_server import mailer, registration_blocks, retention, usage
+from vtt_server.access import policy_or_422, storage_cap
+from vtt_server.auth import approve_pending, get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
-from vtt_server.models import TranscriptionJob, User
-from vtt_server.routes.transcription import purge_job, purge_user_jobs
+from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
+from vtt_server.routes.admin_tiers import ensure_default_tier, get_tier
+from vtt_server.routes.transcription import purge_job, purge_user_jobs, reapply_retention
 
 router = APIRouter(prefix="/admin", tags=["admin"])
+
+EMAIL_NOT_VERIFIED = "This account's email is not verified yet, so it cannot be approved."
 
 
 class AdminUser(BaseModel):
@@ -25,6 +31,13 @@ class AdminUser(BaseModel):
     is_superuser: bool
     must_change_password: bool
     oauth_provider: str | None
+    approval: str
+    email_verified: bool
+    tier: str
+    storage_used_bytes: int
+    storage_cap_bytes: int | None
+    retention: dict[str, Any]  # the policy new jobs get, with the override and tier applied
+    retention_override: dict[str, Any] | None
     created_at: str
     job_count: int
 
@@ -34,6 +47,36 @@ class UserList(BaseModel):
 
     total: int
     users: list[AdminUser]
+
+
+class RegistrationRequest(BaseModel):
+    """An account waiting for approval: who, how they signed up ("password" or the OAuth provider) and when."""
+
+    id: int
+    email: str
+    provider: str
+    email_verified: bool
+    requested_at: str
+
+
+class RequestList(BaseModel):
+    """Every pending registration request, oldest first."""
+
+    count: int
+    requests: list[RegistrationRequest]
+
+
+class TierAssignment(BaseModel):
+    """The name of the tier to put a user on."""
+
+    tier: str
+
+
+class RetentionOverride(BaseModel):
+    """keep | delete | hold (+ days); "default" removes the override."""
+
+    mode: str
+    days: int | None = None
 
 
 class PasswordResetRequest(BaseModel):
@@ -50,7 +93,16 @@ class PasswordResetResponse(BaseModel):
     must_change_password: bool = True
 
 
-def _view(user: User, job_count: int) -> AdminUser:
+def _override(user: User) -> dict[str, Any] | None:
+    mode = user.override_retention_mode
+    return None if mode is None else {"mode": mode, "days": user.override_retention_days}
+
+
+def _iso(moment: datetime | None) -> str:
+    return moment.isoformat() if moment else ""
+
+
+def _view(user: User, job_count: int, storage_used: int) -> AdminUser:
     return AdminUser(
         id=user.id,
         email=user.email,
@@ -58,7 +110,14 @@ def _view(user: User, job_count: int) -> AdminUser:
         is_superuser=user.is_superuser,
         must_change_password=user.must_change_password,
         oauth_provider=user.oauth_provider,
-        created_at=user.created_at.isoformat() if user.created_at else "",
+        approval=user.approval,
+        email_verified=user.email_verified,
+        tier=user.tier_name,
+        storage_used_bytes=storage_used,
+        storage_cap_bytes=storage_cap(user),
+        retention=retention.resolve_for(user),
+        retention_override=_override(user),
+        created_at=_iso(user.created_at),
         job_count=job_count,
     )
 
@@ -66,6 +125,11 @@ def _view(user: User, job_count: int) -> AdminUser:
 async def _job_count(db: AsyncSession, user_id: int) -> int:
     query = select(func.count()).select_from(TranscriptionJob).where(TranscriptionJob.user_id == user_id)
     return int((await db.execute(query)).scalar_one())
+
+
+async def _view_of(db: AsyncSession, user: User) -> AdminUser:
+    """The administrator's view of one user, with their job count looked up."""
+    return _view(user, await _job_count(db, user.id), (await usage.of_user(user.id)).audio)
 
 
 async def _get_user(db: AsyncSession, user_id: int) -> User:
@@ -82,6 +146,87 @@ async def _other_active_admins(db: AsyncSession, excluding_id: int) -> int:
         .where(User.is_superuser.is_(True), User.is_active.is_(True), User.id != excluding_id)
     )
     return int((await db.execute(query)).scalar_one())
+
+
+async def _pending_user(db: AsyncSession, user_id: int) -> User:
+    """The account, if it is waiting for approval (404 otherwise, so a request can only be decided once)."""
+    user = await db.get(User, user_id)
+    if user is None or user.approval != APPROVAL_PENDING:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="No pending request for this account")
+    return user
+
+
+def _require_verified(user: User) -> None:
+    """409 unless the account's email is verified: nobody is approved on an address they have not proved is theirs."""
+    if not user.email_verified:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=EMAIL_NOT_VERIFIED)
+
+
+async def _decline(db: AsyncSession, user: User, background: BackgroundTasks, *, block: bool) -> None:
+    """Delete a pending account (recording its identity as blocked if asked) and queue the short notice."""
+    if block:
+        registration_blocks.block(db, user)
+    await db.delete(user)
+    await db.commit()
+    background.add_task(mailer.send_declined, user.email)
+
+
+@router.get("/requests", response_model=RequestList)
+async def list_requests(
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> RequestList:
+    """Registration requests waiting for an administrator, oldest first, with their count."""
+    query = select(User).where(User.approval == APPROVAL_PENDING).order_by(User.created_at, User.id)
+    pending = (await db.execute(query)).scalars().all()
+    requests = [
+        RegistrationRequest(
+            id=u.id,
+            email=u.email,
+            provider=u.oauth_provider or "password",
+            email_verified=u.email_verified,
+            requested_at=_iso(u.created_at),
+        )
+        for u in pending
+    ]
+    return RequestList(count=len(requests), requests=requests)
+
+
+@router.post("/requests/{user_id}/approve", response_model=AdminUser)
+async def approve_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> AdminUser:
+    """Activate a pending account and email its owner."""
+    user = await _pending_user(db, user_id)
+    _require_verified(user)
+    await approve_pending(db, user)
+    background.add_task(mailer.send_approved, user.email)
+    return await _view_of(db, user)
+
+
+@router.post("/requests/{user_id}/reject", status_code=status.HTTP_204_NO_CONTENT)
+async def reject_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> None:
+    """Delete a pending account and send its owner a short notice. They may ask again."""
+    await _decline(db, await _pending_user(db, user_id), background, block=False)
+
+
+@router.post("/requests/{user_id}/block", status_code=status.HTTP_204_NO_CONTENT)
+async def block_request(
+    user_id: int,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+    background: BackgroundTasks,
+) -> None:
+    """Reject a pending account and refuse its email and OAuth identity from now on."""
+    await _decline(db, await _pending_user(db, user_id), background, block=True)
 
 
 @router.get("/users", response_model=UserList)
@@ -105,7 +250,8 @@ async def list_users(
         .group_by(TranscriptionJob.user_id)
     )
     counts = dict((await db.execute(count_query)).all())
-    return UserList(total=total, users=[_view(u, counts.get(u.id, 0)) for u in rows])
+    used = await usage.by_user(u.id for u in rows)
+    return UserList(total=total, users=[_view(u, counts.get(u.id, 0), used.get(u.id, usage.Usage()).audio) for u in rows])
 
 
 @router.get("/users/{user_id}", response_model=AdminUser)
@@ -116,7 +262,42 @@ async def get_user(
 ) -> AdminUser:
     """One user's details."""
     user = await _get_user(db, user_id)
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
+
+
+@router.put("/users/{user_id}/tier", response_model=AdminUser)
+async def set_user_tier(
+    user_id: int,
+    body: TierAssignment,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AdminUser:
+    """Put a user on a tier. Their allowance and default retention follow it from the next action."""
+    await ensure_default_tier(db)
+    user = await _get_user(db, user_id)
+    user.tier = await get_tier(db, body.tier)
+    await db.commit()
+    await reapply_retention(user)
+    return await _view_of(db, user)
+
+
+@router.put("/users/{user_id}/retention", response_model=AdminUser)
+async def set_user_retention(
+    user_id: int,
+    body: RetentionOverride,
+    _admin: Annotated[User, Depends(get_current_admin)],
+    db: Annotated[AsyncSession, Depends(get_db)],
+) -> AdminUser:
+    """Force a retention policy for a user (it beats their own choices and their tier), or clear it with "default"."""
+    user = await _get_user(db, user_id)
+    if body.mode == "default":
+        user.override_retention_mode = user.override_retention_days = None
+    else:
+        policy = policy_or_422(body.mode, body.days)
+        user.override_retention_mode, user.override_retention_days = policy["mode"], policy["days"]
+    await db.commit()
+    await reapply_retention(user)
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/deactivate", response_model=AdminUser)
@@ -133,7 +314,7 @@ async def deactivate_user(
         raise HTTPException(status_code=400, detail="Cannot deactivate the last active administrator")
     user.is_active = False
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/activate", response_model=AdminUser)
@@ -146,7 +327,7 @@ async def activate_user(
     user = await _get_user(db, user_id)
     user.is_active = True
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/reset-password", response_model=PasswordResetResponse)
@@ -175,11 +356,13 @@ async def make_admin(
     _admin: Annotated[User, Depends(get_current_admin)],
     db: Annotated[AsyncSession, Depends(get_db)],
 ) -> AdminUser:
-    """Grant administrator rights."""
+    """Grant administrator rights (which also approves a pending account: administrators are always approved)."""
     user = await _get_user(db, user_id)
+    _require_verified(user)
     user.is_superuser = True
+    user.approval = APPROVAL_APPROVED
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.post("/users/{user_id}/remove-admin", response_model=AdminUser)
@@ -196,7 +379,7 @@ async def remove_admin(
         raise HTTPException(status_code=400, detail="Cannot remove the last active administrator")
     user.is_superuser = False
     await db.commit()
-    return _view(user, await _job_count(db, user.id))
+    return await _view_of(db, user)
 
 
 @router.delete("/users/{user_id}", status_code=status.HTTP_204_NO_CONTENT)

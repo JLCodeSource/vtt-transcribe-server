@@ -4,11 +4,15 @@
   interface Props {
     loading?: boolean;
     error?: string;
+    /** a message that is not an error (for example "check your email") */
+    notice?: string;
+    /** set while the account waits for its email to be confirmed: offers to send the link again */
+    onresend?: (event: CustomEvent<{ email: string }>) => void;
     onlogin?: (event: CustomEvent<{ email: string; password: string }>) => void;
     onregister?: (event: CustomEvent<{ email: string; password: string }>) => void;
   }
 
-  let { loading = false, error = '', onlogin, onregister }: Props = $props();
+  let { loading = false, error = '', notice = '', onresend, onlogin, onregister }: Props = $props();
 
   let email = $state('');
   let password = $state('');
@@ -77,6 +81,21 @@
       <div class="notice error error-message" role="alert">
         {error}
       </div>
+    {/if}
+
+    {#if notice}
+      <div class="notice" role="status">{notice}</div>
+    {/if}
+
+    {#if onresend}
+      <button
+        type="button"
+        class="link link-button"
+        disabled={loading || !email}
+        onclick={() => onresend(new CustomEvent('resend', { detail: { email } }))}
+      >
+        Send the link again
+      </button>
     {/if}
 
     {#if oauthProviders.length > 0}
