@@ -18,7 +18,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 
 out=$(mktemp)
 body=$(mktemp)
-trap 'rm -f "$out" "$body"' EXIT
+audit_out=$(mktemp)
+trap 'rm -f "$out" "$body" "$audit_out"' EXIT
 
 # probe <path>: the status of GET <path> (000 when nothing answers); the body is left in $body.
 probe() {
@@ -50,7 +51,6 @@ cat "$out"
 
 if [ -n "${SMOKE_AUDIT_HOST:-}" ]; then
   echo "== audit.sh $SMOKE_AUDIT_HOST"
-  audit_out=$(mktemp)
   if "$HERE/audit.sh" "$SMOKE_AUDIT_HOST" ${SMOKE_AUDIT_KEY:+"$SMOKE_AUDIT_KEY"} >"$audit_out" 2>&1; then
     cat "$audit_out"
     echo "PASS audit: audit.sh found no problems" | tee -a "$out"
@@ -58,7 +58,6 @@ if [ -n "${SMOKE_AUDIT_HOST:-}" ]; then
     cat "$audit_out"
     echo "FAIL audit: audit.sh failed (see its FAIL lines above)" | tee -a "$out"
   fi
-  rm -f "$audit_out"
 fi
 
 echo "== summary"
