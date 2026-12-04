@@ -32,8 +32,10 @@ for name in google github; do
   printf '%s %s %s\n' "$name" "$id_state" "$secret_state"
 done | check_prod_oauth
 
-# Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
-docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE </dev/null 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
+# Maintenance switches (Caddyfile), one per site: what .env asks for (the site's key, else the older VTT_MAINTENANCE)
+# against what the running Caddy was created with.
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_PROD </dev/null 2>/dev/null | check_maintenance prod "$(env_value VTT_MAINTENANCE_PROD)" "$(env_value VTT_MAINTENANCE)"
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_EDGE </dev/null 2>/dev/null | check_maintenance edge "$(env_value VTT_MAINTENANCE_EDGE)" "$(env_value VTT_MAINTENANCE)"
 
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)
