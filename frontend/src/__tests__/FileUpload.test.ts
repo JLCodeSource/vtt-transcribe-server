@@ -199,7 +199,7 @@ describe('FileUpload behaviour', () => {
     await fireEvent.change(screen.getByLabelText('Retention'), { target: { value: 'hold' } });
     await fireEvent.input(screen.getByLabelText('Days to keep'), { target: { value: '30' } });
     await fireEvent.change(screen.getByLabelText('Translate to'), { target: { value: 'French' } });
-    await fireEvent.change(screen.getByDisplayValue('Auto-detect', { selector: 'select' }), {
+    await fireEvent.change(screen.getByLabelText('Language'), {
       target: { value: 'es' },
     });
     await submit();
