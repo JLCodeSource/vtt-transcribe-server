@@ -288,3 +288,41 @@ def test_the_blocked_message_is_readable() -> None:
 def test_a_new_oauth_request_emails_the_administrators(client: TestClient, smtp: list[Any]) -> None:
     callback(client, "google", google("g-9", "new@example.com"))
     assert ("admin@example.com", "New VTT Transcribe account request") in [(m["To"], m["Subject"]) for m in smtp]
+
+
+# ---- the unique index turns a race into a clean answer, not a server error --------------------------------------
+
+
+def first_lookup_misses() -> Any:
+    """Make the subject lookup miss once, as it does when another request links the same provider account meanwhile."""
+    real = oauth_routes._user_by_subject
+    calls = {"n": 0}
+
+    async def lookup(db: AsyncSession, provider: str, subject: str) -> User | None:
+        calls["n"] += 1
+        return None if calls["n"] == 1 else await real(db, provider, subject)
+
+    return patch.object(oauth_routes, "_user_by_subject", lookup)
+
+
+def test_losing_a_sign_up_race_signs_in_to_the_account_that_won(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "google", "g-1")
+    with first_lookup_misses():
+        location = callback(client, "google", google("g-1", "other@example.com"))
+    assert "#token=" in location
+    assert "email=alice%40example.com" in location
+    assert len(users(three_users)) == 3
+
+
+def test_linking_a_legacy_account_to_a_provider_account_already_in_use_is_refused(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    make_oauth_user(three_users, "alice", "google", "g-1")
+    make_oauth_user(three_users, "bob", "google", None)
+    with first_lookup_misses():
+        location = callback(client, "google", google("g-1", "bob@example.com"))
+    assert "#error=" in location
+    assert "#token=" not in location
+    assert users(three_users)["bob"].oauth_subject is None
