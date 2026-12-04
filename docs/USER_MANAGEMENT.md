@@ -134,7 +134,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES=30
 uv sync
 
 # Or update existing environment
-uv pip install sqlalchemy[asyncio] asyncpg aiosqlite python-jose[cryptography] passlib[bcrypt] cryptography
+uv pip install sqlalchemy[asyncio] asyncpg aiosqlite python-jose[cryptography] bcrypt cryptography
 ```
 
 ### Database Initialization

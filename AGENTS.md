@@ -70,8 +70,8 @@ Browser e2e (`npm run test:e2e`) runs when you touch UI behaviour; it is manual 
 Every gate above (ruff, pytest `-W error`, `svelte-check`, ESLint, prettier, Vitest) is clean on `main` and must stay clean.
 Do not add warnings or suppressions; fix the cause instead.
 
-`pytest -W error` is clean: the only filter is passlib's import of the deprecated stdlib `crypt` module, applied once in
-`tests/conftest.py`. Do not add other filters; fix the warning instead (a 64+ byte `TEST_SECRET_KEY`, dispose engines).
+`pytest -W error` is clean and has no filters at all. Do not add one; fix the warning instead (a 64+ byte `TEST_SECRET_KEY`,
+dispose engines).
 
 Run every check outside the Bash sandbox: it needs Docker.
 
