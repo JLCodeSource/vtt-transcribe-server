@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { render, screen } from '@testing-library/svelte';
+import { render, screen, within } from '@testing-library/svelte';
 import Profile from '../components/Profile.svelte';
 import { ok, makeProfile } from './helpers/fetchMock';
 
@@ -70,5 +70,61 @@ describe('the plan on the profile page', () => {
       effective_retention: { mode: 'hold', days: 3 },
     });
     expect(screen.getByText(/In force now: 3 days/)).toBeTruthy();
+  });
+});
+
+describe('personal API tokens on the profile page', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  const tokens = [
+    {
+      id: 7,
+      name: 'claude desktop',
+      prefix: 'vtt_pat_AbCd',
+      created_at: '2026-11-01T10:00:00Z',
+      last_used_at: '2026-12-01T09:30:00Z',
+      expires_at: '2027-01-30T10:00:00Z',
+    },
+    {
+      id: 6,
+      name: 'old script',
+      prefix: 'vtt_pat_WxYz',
+      created_at: '2026-10-01T10:00:00Z',
+      last_used_at: null,
+      expires_at: null,
+    },
+  ];
+
+  const show = async (list: unknown[] = tokens) => {
+    (fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) =>
+      url === '/api/profile' ? ok(makeProfile()) : url === '/api/tokens' ? ok(list) : ok([])
+    );
+    render(Profile, { token: 't' });
+    await screen.findByText('Storage');
+  };
+
+  it('lists each token with its name, prefix, created, last used and expiry', async () => {
+    await show();
+    expect(await screen.findByText('claude desktop')).toBeTruthy();
+    expect(screen.getByText('vtt_pat_AbCd')).toBeTruthy();
+    const rows = screen.getAllByRole('row');
+    const first = within(rows[1]);
+    expect(first.getByText(new Date('2026-11-01T10:00:00Z').toLocaleDateString())).toBeTruthy();
+    expect(first.getByText(new Date('2026-12-01T09:30:00Z').toLocaleDateString())).toBeTruthy();
+    expect(first.getByText(new Date('2027-01-30T10:00:00Z').toLocaleDateString())).toBeTruthy();
+  });
+
+  it('says never when a token has not been used or does not expire', async () => {
+    await show();
+    const second = within((await screen.findAllByRole('row'))[2]);
+    expect(second.getByText('old script')).toBeTruthy();
+    expect(second.getByText('Never used')).toBeTruthy();
+    expect(second.getByText('Never expires')).toBeTruthy();
+  });
+
+  it('says so when there are no tokens', async () => {
+    await show([]);
+    expect(await screen.findByText('No tokens yet.')).toBeTruthy();
   });
 });
