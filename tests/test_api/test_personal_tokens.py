@@ -3,10 +3,11 @@
 import asyncio
 import hashlib
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
@@ -82,15 +83,21 @@ def bearer(made: dict[str, str]) -> dict[str, str]:
     return {"Authorization": f"Bearer {made['token']}"}
 
 
-def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
+def update_row(maker: async_sessionmaker[AsyncSession], query: Select[Any], **fields: object) -> None:
+    """Set fields on the one row the query finds, in its own session, as the app would not."""
+
     async def update() -> None:
         async with maker() as db:
-            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            row = (await db.execute(query)).scalar_one()
             for name, value in fields.items():
-                setattr(user, name, value)
+                setattr(row, name, value)
             await db.commit()
 
     asyncio.run(update())
+
+
+def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
+    update_row(maker, select(User).where(User.email == email), **fields)
 
 
 def test_a_token_signs_in_as_its_owner(client: TestClient) -> None:
@@ -225,14 +232,7 @@ def test_a_nonsense_expiry_is_refused(client: TestClient, days: int) -> None:
 
 
 def set_token(maker: async_sessionmaker[AsyncSession], **fields: object) -> None:
-    async def update() -> None:
-        async with maker() as db:
-            row = (await db.execute(select(PersonalAccessToken))).scalar_one()
-            for name, value in fields.items():
-                setattr(row, name, value)
-            await db.commit()
-
-    asyncio.run(update())
+    update_row(maker, select(PersonalAccessToken), **fields)
 
 
 def test_an_expired_token_is_refused(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
