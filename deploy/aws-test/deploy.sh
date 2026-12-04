@@ -16,14 +16,14 @@ SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
 $SSH 'mkdir -p ~/vtt-edge'
 # The stack, then everything harden-host.sh installs.
-STACK_FILES="compose.yml Caddyfile make-env.sh update.sh compose.prod.yml update-prod.sh prod-release.env vtt-edge-update.service vtt-edge-update.timer backup-prod.sh restore-prod-backup.sh recover-prod.sh compose.restore.yml table-counts.sql vtt-edge-backup.service vtt-edge-backup.timer monitor.sh vtt-monitor.service vtt-monitor.timer prune-images.sh migrate-prod-storage.sh"
+STACK_FILES="compose.yml Caddyfile make-env.sh update.sh compose.prod.yml update-prod.sh prod-release.env vtt-edge-update.service vtt-edge-update.timer backup-prod.sh restore-prod-backup.sh recover-prod.sh backup-lib.sh compose.restore.yml table-counts.sql vtt-edge-backup.service vtt-edge-backup.timer monitor.sh vtt-monitor.service vtt-monitor.timer prune-images.sh migrate-prod-storage.sh"
 HARDENING_FILES="sshd-hardening.conf harden-host.sh docker-daemon.json 20auto-upgrades fail2ban-sshd.local mount-data-volume.sh imds-guard.sh vtt-imds-guard.service"
 set -- # HOST and KEY are already read: reuse the argument list for the files to copy
 for f in $STACK_FILES $HARDENING_FILES; do set -- "$@" "$HERE/$f"; done
 scp -q -i "$KEY" "$@" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
 cd ~/vtt-edge
-chmod +x make-env.sh update.sh update-prod.sh prune-images.sh backup-prod.sh restore-prod-backup.sh recover-prod.sh harden-host.sh monitor.sh mount-data-volume.sh imds-guard.sh migrate-prod-storage.sh
+chmod +x make-env.sh update.sh update-prod.sh prune-images.sh backup-prod.sh restore-prod-backup.sh recover-prod.sh backup-lib.sh harden-host.sh monitor.sh mount-data-volume.sh imds-guard.sh migrate-prod-storage.sh
 ./make-env.sh $PUBLIC_HOST .
 docker compose -f compose.yml create --quiet-pull >/dev/null
 # the server runs as uid 1000: let it write the fresh volumes

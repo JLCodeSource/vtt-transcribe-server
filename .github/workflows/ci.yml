@@ -49,3 +49,49 @@ jobs:
       # named in the summary and fails the job.
       - name: Check (scripts/check.sh python)
         run: scripts/check.sh python
+
+  # Production runs PostgreSQL. The same suite again with the database-backed tests on a real PostgreSQL 16 (same tag as
+  # deploy/aws-test/compose.prod.yml, pinned by digest): types and constraints SQLite ignores, and every start-up
+  # migration test, which skips its PostgreSQL case only when VTT_TEST_POSTGRES_URL is unset.
+  backend-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16.9-alpine@sha256:7c688148e5e156d0e86df7ba8ae5a05a2386aaec1e2ad8e6d11bdf10504b1fb7
+        env:
+          POSTGRES_DB: vtt_test
+          POSTGRES_HOST_AUTH_METHOD: trust  # a throwaway database reachable only from this job
+        ports:
+          - 5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data
+          --health-cmd "pg_isready -U postgres -d vtt_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      VTT_TEST_POSTGRES_URL: postgresql+asyncpg://postgres@localhost:5432/vtt_test
+      DATABASE_URL: postgresql+asyncpg://postgres@localhost:5432/vtt_test
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up uv (with dependency cache)
+        uses: astral-sh/setup-uv@v7
+        with:
+          enable-cache: true
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: uv sync --frozen
+
+      - name: Test on PostgreSQL
+        run: uv run pytest -q -p no:cacheprovider -rs | tee "$RUNNER_TEMP/pytest.log"
+
+      - name: No PostgreSQL case was skipped
+        run: |
+          if grep -n "no PostgreSQL" "$RUNNER_TEMP/pytest.log"; then
+            echo "::error::PostgreSQL tests were skipped: VTT_TEST_POSTGRES_URL did not reach them"
+            exit 1
+          fi
