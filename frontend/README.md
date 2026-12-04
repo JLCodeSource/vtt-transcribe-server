@@ -85,7 +85,7 @@ frontend/
 ## Testing
 
 ```bash
-# Run tests once
+# Run tests once, with coverage (fails below the thresholds in vite.config.ts)
 npm test
 
 # Run tests in watch mode

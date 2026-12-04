@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer, registration_blocks, retention, usage
 from vtt_server.access import policy_or_422, storage_cap
+from vtt_server.admins import is_last_active_admin
 from vtt_server.auth import approve_pending, get_current_admin, get_password_hash, password_problem
 from vtt_server.database import get_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, TranscriptionJob, User
@@ -137,15 +138,6 @@ async def _get_user(db: AsyncSession, user_id: int) -> User:
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
     return user
-
-
-async def _other_active_admins(db: AsyncSession, excluding_id: int) -> int:
-    query = (
-        select(func.count())
-        .select_from(User)
-        .where(User.is_superuser.is_(True), User.is_active.is_(True), User.id != excluding_id)
-    )
-    return int((await db.execute(query)).scalar_one())
 
 
 async def _pending_user(db: AsyncSession, user_id: int) -> User:
@@ -310,7 +302,7 @@ async def deactivate_user(
     user = await _get_user(db, user_id)
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="You cannot deactivate your own account")
-    if user.is_superuser and await _other_active_admins(db, user.id) == 0:
+    if await is_last_active_admin(db, user):
         raise HTTPException(status_code=400, detail="Cannot deactivate the last active administrator")
     user.is_active = False
     await db.commit()
@@ -375,7 +367,7 @@ async def remove_admin(
     user = await _get_user(db, user_id)
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="You cannot remove your own administrator rights")
-    if user.is_superuser and await _other_active_admins(db, user.id) == 0:
+    if await is_last_active_admin(db, user):
         raise HTTPException(status_code=400, detail="Cannot remove the last active administrator")
     user.is_superuser = False
     await db.commit()
@@ -392,7 +384,7 @@ async def delete_user(
     user = await _get_user(db, user_id)
     if user.id == admin.id:
         raise HTTPException(status_code=400, detail="You cannot delete your own account")
-    if user.is_superuser and await _other_active_admins(db, user.id) == 0:
+    if await is_last_active_admin(db, user):
         raise HTTPException(status_code=400, detail="Cannot delete the last active administrator")
     job_ids = (await db.execute(select(TranscriptionJob.job_id).where(TranscriptionJob.user_id == user.id))).scalars().all()
     await db.delete(user)

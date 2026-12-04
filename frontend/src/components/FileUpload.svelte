@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorText, sizeLabel } from '../format';
+  import { sizeLabel, errorText } from '../format';
   import { onMount } from 'svelte';
   import { authHeaders, fetchEngines, fetchProfile } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';

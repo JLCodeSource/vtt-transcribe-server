@@ -16,10 +16,10 @@ from tests import (
     AWS_TEST_DIR,
     BACKUP_ACCOUNT,
     PROD_COMPOSE,
+    install_backup_stack_files,
     run_with_stub_bin,
     s3_downloads,
     stub_backup_docker,
-    write_executable,
 )
 
 SCRIPT = AWS_TEST_DIR / "restore-prod-backup.sh"
@@ -34,14 +34,8 @@ class Box:
     def __init__(self, root: Path) -> None:
         self.dir = root / "stack"
         self.dir.mkdir()
-        write_executable(self.dir / "restore-prod-backup.sh", SCRIPT.read_text())
         (self.dir / "compose.restore.yml").write_text(SCRATCH_COMPOSE.read_text())
-        (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
-        self.bin = root / "bin"
-        self.bin.mkdir()
-        write_executable(self.bin / "docker", STUB_DOCKER)
-        self.log = root / "docker.log"
-        self.log.write_text("")
+        self.bin, self.log = install_backup_stack_files(self.dir, SCRIPT, STUB_DOCKER)
 
     def run(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         return run_with_stub_bin(self.dir / "restore-prod-backup.sh", args, self.bin, self.log, **env)
