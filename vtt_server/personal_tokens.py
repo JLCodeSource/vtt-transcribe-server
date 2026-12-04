@@ -23,11 +23,13 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def as_utc(moment: datetime) -> datetime:
+    """The moment with its zone: SQLite returns every stored time without one, and they are all UTC."""
+    return moment if moment.tzinfo else moment.replace(tzinfo=UTC)
+
+
 def _expired(row: PersonalAccessToken) -> bool:
-    if row.expires_at is None:
-        return False
-    expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)  # SQLite drops the zone
-    return expires_at <= datetime.now(UTC)
+    return row.expires_at is not None and as_utc(row.expires_at) <= datetime.now(UTC)
 
 
 async def user_for_token(db: AsyncSession, token: str) -> User | None:

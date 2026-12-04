@@ -43,8 +43,8 @@ class TokenView(BaseModel):
     @field_validator("created_at", "last_used_at", "expires_at")
     @classmethod
     def _utc(cls, moment: datetime | None) -> datetime | None:
-        """SQLite hands times back without a zone; they are all UTC, and a client must not read them as local time."""
-        return moment.replace(tzinfo=UTC) if moment is not None and moment.tzinfo is None else moment
+        """A client must not read a time without a zone as local time."""
+        return personal_tokens.as_utc(moment) if moment is not None else None
 
 
 class TokenCreated(TokenView):
