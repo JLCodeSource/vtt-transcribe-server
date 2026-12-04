@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests.conftest import OpenDb
 from vtt_server.app import app
-from vtt_server.auth import get_password_hash
+from vtt_server.auth import get_current_admin, get_password_hash
 from vtt_server.database import get_db
 from vtt_server.models import TranscriptionJob, User
 
@@ -131,6 +131,27 @@ def test_guards_on_self_and_last_admin(client: TestClient) -> None:
     h2 = login(client, "alice")
     assert client.post("/admin/users/1/remove-admin", headers=h2).status_code == 200
     assert client.post("/admin/users/3/deactivate", headers=h).status_code == 403  # the demoted admin lost access
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "detail"),
+    [
+        ("post", "/admin/users/1/remove-admin", "Cannot remove the last active administrator"),
+        ("post", "/admin/users/1/deactivate", "Cannot deactivate the last active administrator"),
+        ("delete", "/admin/users/1", "Cannot delete the last active administrator"),
+    ],
+)
+def test_the_last_active_administrator_is_protected_from_another_caller(
+    client: TestClient, method: str, path: str, detail: str
+) -> None:
+    """Characterisation. The self-guard normally answers first, so act as a caller who is not the target.
+
+    The caller is not in the table, as after a concurrent demotion: the guard must hold on its own.
+    """
+    app.dependency_overrides[get_current_admin] = lambda: User(id=99, email="gone@example.com", is_superuser=True)
+    r = client.request(method, path)
+    assert (r.status_code, r.json()["detail"]) == (400, detail)
+    assert client.get("/admin/users/1", headers=login(client, "admin")).json()["is_superuser"] is True
 
 
 def test_unknown_user_404(client: TestClient) -> None:
