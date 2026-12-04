@@ -53,10 +53,10 @@ export default defineConfig({
       all: true,
       // Just below the measured numbers (95.0 / 83.2 / 94.0 / 96.7); raise them as coverage grows.
       thresholds: {
-        statements: 94,
-        branches: 82,
-        functions: 93,
-        lines: 96,
+        statements: 97,
+        branches: 87,
+        functions: 96,
+        lines: 98,
       },
     },
   },
