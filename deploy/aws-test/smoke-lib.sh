@@ -8,11 +8,15 @@ json_string() {
   printf '%s' "$2" | grep -o "\"$1\" *: *\"[^\"]*\"" | head -n 1 | sed 's/.*: *"\(.*\)"/\1/'
 }
 
+# status_problem <got> <want>: prints a problem (with a leading space, ready to append to a message) unless they match.
+status_problem() {
+  [ "$1" = "$2" ] || printf ' status %s, not %s' "${1:-none}" "$2"
+}
+
 # check_health <status>: stdin is the body of GET /health.
 check_health() {
   body=$(cat)
-  problems=""
-  [ "$1" = 200 ] || problems=" status ${1:-none}, not 200"
+  problems=$(status_problem "$1" 200)
   [ "$(json_string status "$body")" = healthy ] || problems="$problems not healthy"
   server_sha=$(json_string server_sha "$body")
   core_sha=$(json_string core_sha "$body")
@@ -31,8 +35,7 @@ check_health() {
 # check_signin <status>: stdin is the body of GET / (the web UI's shell, which draws the sign-in page in the browser).
 check_signin() {
   body=$(cat)
-  problems=""
-  [ "$1" = 200 ] || problems=" status ${1:-none}, not 200"
+  problems=$(status_problem "$1" 200)
   printf '%s' "$body" | grep -q 'id="app"' || problems="$problems no web UI root (id=\"app\") in the page"
   verdict signin "$problems" "the sign-in page is not served:" "the web UI is served (the sign-in page draws in it)"
 }
