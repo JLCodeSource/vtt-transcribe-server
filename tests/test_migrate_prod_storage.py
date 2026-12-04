@@ -20,7 +20,11 @@ STUB_DOCKER = r"""#!/bin/sh
 echo "$*" >> "$LOG"
 case "$*" in
   *"sts get-caller-identity"*) echo 000000000000 ;;
-  *"s3api head-bucket"*) [ -z "${STUB_NO_BUCKET:-}" ] ;;
+  # The box role may list the media bucket only under users/, as tofu/media.tf grants: head-bucket and unprefixed
+  # listings are refused with 403, as AWS does.
+  *"s3api head-bucket"*) echo "An error occurred (403) when calling the HeadBucket operation: Forbidden" >&2; exit 254 ;;
+  *"s3api list-objects-v2"*"--prefix users/"*) [ -z "${STUB_NO_BUCKET:-}" ] || exit 254 ;;
+  *"s3api list-objects-v2"*) exit 254 ;;
   *"transcription_jobs"*) printf 'j1 7\nj2 8\n' ;;
   *"psql"*"-F|"*) cat "$STUB_DIR/counts.$(cat "$STUB_DIR/phase" 2>/dev/null || echo before)" ;;
   *"ls -A /mnt/pgdata"*) cat "$STUB_DIR/pgdata.ls" 2>/dev/null ;;
@@ -203,3 +207,16 @@ def test_it_holds_the_update_lock_so_the_timer_cannot_apply_production_meanwhile
     assert result.returncode == 0, result.stderr
     assert (stack.dir / ".update.lock").exists()
     assert stack.calls[0] == "flock -w 600 9"  # before anything else happens
+
+
+def test_the_bucket_check_stays_within_the_roles_users_prefix(stack: Stack) -> None:
+    result = stack.run()
+    assert result.returncode == 0, result.stderr
+    assert not any("head-bucket" in call for call in stack.calls)
+
+
+def test_an_unreachable_bucket_stops_the_migration_before_anything_moves(stack: Stack) -> None:
+    result = stack.run(STUB_NO_BUCKET="1")
+    assert result.returncode != 0
+    assert "is not reachable" in result.stderr
+    assert not any(" stop" in call or "s3 sync" in call for call in stack.calls)
