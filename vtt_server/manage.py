@@ -12,6 +12,7 @@ import sys
 
 from sqlalchemy import select
 
+from vtt_server.admins import is_last_active_admin
 from vtt_server.auth import approve_pending, get_user_by_email
 from vtt_server.database import AsyncSessionLocal, init_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
@@ -44,6 +45,9 @@ async def _run(args: argparse.Namespace) -> int:
                 return 1
             print(f"{user.email}: approved")
             return 0
+        if args.command == "demote" and await is_last_active_admin(db, user):
+            print(f"Cannot demote the last active administrator: {user.email}", file=sys.stderr)
+            return 1
         user.is_superuser = args.command == "promote"
         if user.is_superuser:
             user.approval = APPROVAL_APPROVED  # administrators are always approved
