@@ -110,10 +110,9 @@
   }
 
   const cancel = (j: JobSummary) => act(() => cancelJob(j.job_id));
-  const remove = (j: JobSummary) => {
-    if (!confirm(`Delete ${j.filename} and its results?`)) return Promise.resolve();
-    return act(() => deleteJob(j.job_id));
-  };
+  async function remove(j: JobSummary) {
+    if (confirm(`Delete ${j.filename} and its results?`)) await act(() => deleteJob(j.job_id));
+  }
 
   function startEdit(j: JobSummary) {
     editing = j.job_id;
