@@ -97,10 +97,13 @@ def _fold_email_case(sync_conn: Any) -> None:
 
     if "users" not in inspect(sync_conn).get_table_names():
         return
-    accounts = sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
+    accounts = [
+        (user_id, email, normalize_email(email))
+        for user_id, email in sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
+    ]
     by_folded: dict[str, list[int]] = {}
-    for user_id, email in accounts:
-        by_folded.setdefault(normalize_email(email), []).append(user_id)
+    for user_id, _, folded in accounts:
+        by_folded.setdefault(folded, []).append(user_id)
     clashes = {email: ids for email, ids in by_folded.items() if len(ids) > 1}
     if clashes:
         listed = "; ".join(f"{email}: accounts {', '.join(map(str, ids))}" for email, ids in sorted(clashes.items()))
@@ -110,9 +113,7 @@ def _fold_email_case(sync_conn: Any) -> None:
         )
         raise EmailCaseConflictError(msg)
     update = text("UPDATE users SET email = :email WHERE id = :id").bindparams(bindparam("email"), bindparam("id"))
-    changed = [
-        {"id": user_id, "email": normalize_email(email)} for user_id, email in accounts if email != normalize_email(email)
-    ]
+    changed = [{"id": user_id, "email": folded} for user_id, email, folded in accounts if email != folded]
     if changed:
         sync_conn.execute(update, changed)
 
@@ -146,7 +147,7 @@ def _add_oauth_subject_index(sync_conn: Any) -> None:
     if clashes:
         listed = "; ".join(
             f"{provider}: accounts {', '.join(map(str, ids))}"
-            for (provider, _), ids in sorted(clashes.items(), key=lambda c: c[1])
+            for (provider, _), ids in sorted(clashes.items(), key=lambda clash: clash[1])
         )
         msg = (
             "Cannot start: each of these groups of accounts is linked to the same sign-in provider account, and one "
