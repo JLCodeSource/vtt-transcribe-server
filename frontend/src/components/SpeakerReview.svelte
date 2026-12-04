@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../format';
   import { clipUrl, mergeSpeakers, rediarize, renameSpeakers, splitSpeaker } from '../api';
   import type { SegmentsResponse } from '../types';
 
@@ -42,7 +43,7 @@
       onupdate(next);
       note = message;
     } catch (error) {
-      note = error instanceof Error ? error.message : 'Something went wrong.';
+      note = errorText(error, 'Something went wrong.');
     } finally {
       busy = false;
     }
