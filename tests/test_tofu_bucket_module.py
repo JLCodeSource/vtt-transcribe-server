@@ -63,10 +63,6 @@ def test_every_moved_resource_has_a_moved_block_into_its_module() -> None:
     """Without these, the plan would destroy the live buckets (and, with prevent_destroy, refuse) and create new ones."""
     for name, text in CALLERS.items():
         moved = re.findall(r"^moved \{(.*?)^\}", text, flags=re.DOTALL | re.MULTILINE)
-        pairs = {
-            (m.group(1), m.group(2))
-            for body in moved
-            if (m := re.search(r"from\s*=\s*(\S+)\s+to\s*=\s*(\S+)", body))
-        }
+        pairs = {(m.group(1), m.group(2)) for body in moved if (m := re.search(r"from\s*=\s*(\S+)\s+to\s*=\s*(\S+)", body))}
         for rtype in BUCKET_TYPES:
             assert (f"{rtype}.{name}", f"module.{name}_bucket.{rtype}.this") in pairs, f"{name}: {rtype}"
