@@ -31,3 +31,7 @@ export const parseRetentionAnswer = (
 /** The message of a caught error, or `fallback` when it is not an Error. */
 export const errorText = (e: unknown, fallback: string): string =>
   e instanceof Error ? e.message : fallback;
+
+/** A position in seconds as "mm:ss" (minutes keep counting past 59). */
+export const clockLabel = (seconds: number): string =>
+  `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;

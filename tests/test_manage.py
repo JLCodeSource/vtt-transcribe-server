@@ -111,6 +111,32 @@ def test_approve_refuses_an_account_that_is_not_waiting(capsys: pytest.CaptureFi
     assert capsys.readouterr().err == "No pending request for alice@example.com\n"
 
 
+def test_demote_refuses_the_last_active_administrator(
+    maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert manage.main(["demote", "admin@example.com"]) == 1
+    assert capsys.readouterr().err == "Cannot demote the last active administrator: admin@example.com\n"
+    assert is_admin(maker, "admin@example.com") is True
+
+
+def test_demote_allows_an_administrator_while_another_active_one_remains(maker: async_sessionmaker[AsyncSession]) -> None:
+    assert manage.main(["promote", "alice@example.com"]) == 0
+    assert manage.main(["demote", "admin@example.com"]) == 0
+    assert is_admin(maker, "admin@example.com") is False
+
+
+def test_an_inactive_administrator_does_not_count_as_another(maker: async_sessionmaker[AsyncSession]) -> None:
+    async def deactivate_alice() -> None:
+        async with maker() as db:
+            alice = (await db.execute(select(User).where(User.email == "alice@example.com"))).scalar_one()
+            alice.is_superuser, alice.is_active = True, False
+            await db.commit()
+
+    asyncio.run(deactivate_alice())
+    assert manage.main(["demote", "admin@example.com"]) == 1
+    assert is_admin(maker, "admin@example.com") is True
+
+
 def test_list_marks_inactive_and_combined_flags_in_order(
     maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -144,6 +170,8 @@ def test_list_prints_nothing_when_there_are_no_accounts(
 def test_demote_reports_and_keeps_an_admin_approved(
     maker: async_sessionmaker[AsyncSession], capsys: pytest.CaptureFixture[str]
 ) -> None:
+    assert manage.main(["promote", "alice@example.com"]) == 0  # a second administrator, so demoting is allowed
+    capsys.readouterr()
     assert manage.main(["demote", "admin@example.com"]) == 0
     assert capsys.readouterr().out == "admin@example.com: administrator = False\n"
     assert is_admin(maker, "admin@example.com") is False

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../format';
   import { onDestroy, onMount } from 'svelte';
   import { cancelJob, deleteJob, downloadUrl, fetchJobs, setJobRetention } from '../api';
   import type { JobSummary, RetentionMode } from '../types';
@@ -72,7 +73,8 @@
     if (!active(j) && j.retention_mode === 'keep') return 'Kept until you delete it';
     if (j.expires_at) return `Expires ${new Date(j.expires_at).toLocaleString()}`;
     if (j.retention_mode === 'delete') return 'Deleted after you download it';
-    if (j.retention_mode === 'hold') return `Kept ${j.retention_days ?? ''} days after it finishes`;
+    if (j.retention_mode === 'hold' && j.retention_days)
+      return `Kept ${j.retention_days} days after it finishes`;
     return '';
   }
 
@@ -91,7 +93,7 @@
         }
       }
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not load jobs';
+      error = errorText(e, 'Could not load jobs');
     }
     if (!stopped) timer = setTimeout(refresh, jobs.some(active) ? pollMs : pollMs * 5);
   }
@@ -101,17 +103,16 @@
       await fn();
       error = '';
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed';
+      error = errorText(e, 'Action failed');
     }
     clearTimeout(timer);
     await refresh();
   }
 
   const cancel = (j: JobSummary) => act(() => cancelJob(j.job_id));
-  const remove = (j: JobSummary) => {
-    if (!confirm(`Delete ${j.filename} and its results?`)) return Promise.resolve();
-    return act(() => deleteJob(j.job_id));
-  };
+  async function remove(j: JobSummary) {
+    if (confirm(`Delete ${j.filename} and its results?`)) await act(() => deleteJob(j.job_id));
+  }
 
   function startEdit(j: JobSummary) {
     editing = j.job_id;
@@ -157,7 +158,8 @@
           </div>
 
           {#if active(j)}
-            <div class="step">{stepLabel(j)}{detail(j) ? ` — ${detail(j)}` : ''}</div>
+            {@const note = detail(j)}
+            <div class="step">{stepLabel(j)}{note ? ` — ${note}` : ''}</div>
             {#if j.status === 'processing'}
               <div class="bar-row">
                 <div

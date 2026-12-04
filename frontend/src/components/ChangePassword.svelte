@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { errorText } from '../format';
+
   interface Props {
     forced?: boolean;
     onsubmit: (current: string, next: string) => Promise<void>;
@@ -28,7 +30,7 @@
     try {
       await onsubmit(current, next);
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not change the password.';
+      error = errorText(e, 'Could not change the password.');
     } finally {
       busy = false;
     }

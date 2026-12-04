@@ -136,4 +136,90 @@ describe('SpeakerReview', () => {
     await fireEvent.click(screen.getByText('Save names'));
     expect(await screen.findByText('Unknown speaker: X')).toBeTruthy();
   });
+  describe('samples, split toggling, re-run and the single-speaker view', () => {
+    const props = (d = data()) => ({
+      jobId: 'j1',
+      data: d,
+      onupdate: () => {},
+      onclose: () => {},
+    });
+
+    it('plays a sample and stops the previous one first', async () => {
+      const made: { src: string; pause: ReturnType<typeof vi.fn> }[] = [];
+      vi.stubGlobal(
+        'Audio',
+        class {
+          src: string;
+          pause = vi.fn();
+          play = vi.fn().mockResolvedValue(undefined);
+          constructor(src: string) {
+            this.src = src;
+            made.push(this);
+          }
+        }
+      );
+      render(SpeakerReview, { props: props() });
+      await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 1'));
+      await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 2'));
+      expect(made).toHaveLength(2);
+      expect(made[0].src).toContain('/speakers/SPEAKER_00/clip?start=0&end=5');
+      expect(made[0].pause).toHaveBeenCalled();
+    });
+
+    it('says so when a sample cannot be played', async () => {
+      vi.stubGlobal(
+        'Audio',
+        class {
+          pause = vi.fn();
+          play = vi.fn().mockRejectedValue(new Error('blocked'));
+        }
+      );
+      render(SpeakerReview, { props: props() });
+      await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 1'));
+      expect(await screen.findByText('Could not play the sample.')).toBeTruthy();
+    });
+
+    it('cancels a split and unticks a line ticked by mistake', async () => {
+      render(SpeakerReview, { props: props() });
+      await fireEvent.click(screen.getAllByText('Split…')[0]);
+      const line = screen.getByLabelText(/Fine/) as HTMLInputElement;
+      await fireEvent.click(line);
+      expect(screen.getByText('Split off 1 line')).toBeTruthy();
+      await fireEvent.click(line);
+      expect(screen.getByText(/Split off 0\s+lines/)).toBeTruthy();
+      await fireEvent.click(screen.getByText('Cancel split'));
+      expect(screen.queryByText(/Tick the lines/)).toBeNull();
+    });
+
+    it('re-runs detection with the chosen speaker count, or auto-detect', async () => {
+      fetchMock.mockResolvedValue(ok(data()));
+      render(SpeakerReview, { props: props() });
+      await fireEvent.click(screen.getByText('Re-run detection'));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1));
+      expect(JSON.parse(fetchMock.mock.calls[0][1].body).num_speakers).toBeNull();
+      await fireEvent.change(screen.getByLabelText('Number of speakers'), {
+        target: { value: '3' },
+      });
+      await fireEvent.click(screen.getByText('Re-run detection'));
+      await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+      expect(JSON.parse(fetchMock.mock.calls[1][1].body).num_speakers).toBe(3);
+    });
+
+    it('uses a generic message when the failure is not an Error', async () => {
+      fetchMock.mockRejectedValue('offline');
+      render(SpeakerReview, { props: props() });
+      await fireEvent.click(screen.getByText('Save names'));
+      expect(await screen.findByText('Something went wrong.')).toBeTruthy();
+    });
+
+    it('offers no merge and no split for a lone one-line speaker', () => {
+      const d = data();
+      d.speakers = [{ ...d.speakers[1], sample_text: '' }];
+      render(SpeakerReview, { props: props(d) });
+      expect(screen.getByText(/Found 1\s+speaker\./)).toBeTruthy();
+      expect(screen.queryByLabelText(/Merge .* into/)).toBeNull();
+      expect((screen.getByText('Split…') as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.queryByText('“Hi”')).toBeNull();
+    });
+  });
 });

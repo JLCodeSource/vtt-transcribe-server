@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { clockLabel, errorText } from '../format';
   import { clipUrl, mergeSpeakers, rediarize, renameSpeakers, splitSpeaker } from '../api';
   import type { SegmentsResponse } from '../types';
 
@@ -24,9 +25,6 @@
   let speakerCount = $state('');
   let playing: HTMLAudioElement | null = null;
 
-  const mm = (s: number) =>
-    `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
-
   function play(speakerId: string, start?: number, end?: number) {
     playing?.pause();
     playing = new Audio(clipUrl(jobId, speakerId, start, end));
@@ -42,7 +40,7 @@
       onupdate(next);
       note = message;
     } catch (error) {
-      note = error instanceof Error ? error.message : 'Something went wrong.';
+      note = errorText(error, 'Something went wrong.');
     } finally {
       busy = false;
     }
@@ -106,7 +104,7 @@
             bind:value={names[sp.id]}
             disabled={busy}
           />
-          <span class="meta">{mm(sp.seconds)} speaking · {sp.segment_count} segments</span>
+          <span class="meta">{clockLabel(sp.seconds)} speaking · {sp.segment_count} segments</span>
         </div>
         {#if sp.sample_text}<p class="quote">“{sp.sample_text}”</p>{/if}
         <div class="row">
@@ -117,7 +115,7 @@
               onclick={() => play(sp.id, s.start, s.end)}
               aria-label="Play sample {i + 1} of {sp.display_name}"
             >
-              ▶ {mm(s.start)}
+              ▶ {clockLabel(s.start)}
             </button>
           {/each}
           <button
@@ -159,7 +157,7 @@
                   checked={picked.includes(g.index)}
                   onchange={() => toggle(g.index)}
                 />
-                <span class="meta">{mm(g.start)}</span>
+                <span class="meta">{clockLabel(g.start)}</span>
                 {g.text}
               </label>
             {/each}

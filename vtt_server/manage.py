@@ -11,7 +11,9 @@ import asyncio
 import sys
 
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from vtt_server.admins import is_last_active_admin
 from vtt_server.auth import approve_pending, get_user_by_email
 from vtt_server.database import AsyncSessionLocal, init_db
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
@@ -25,6 +27,19 @@ def _flags(user: User) -> list[str]:
         "pending": user.approval == APPROVAL_PENDING,
     }
     return [name for name, on in flags.items() if on]
+
+
+async def _set_admin(db: AsyncSession, user: User, *, admin: bool) -> int:
+    """Grant or revoke administrator rights, refusing to demote the last active administrator."""
+    if not admin and await is_last_active_admin(db, user):
+        print(f"Cannot demote the last active administrator: {user.email}", file=sys.stderr)
+        return 1
+    user.is_superuser = admin
+    if admin:
+        user.approval = APPROVAL_APPROVED  # administrators are always approved
+    await db.commit()
+    print(f"{user.email}: administrator = {admin}")
+    return 0
 
 
 async def _run(args: argparse.Namespace) -> int:
@@ -44,12 +59,7 @@ async def _run(args: argparse.Namespace) -> int:
                 return 1
             print(f"{user.email}: approved")
             return 0
-        user.is_superuser = args.command == "promote"
-        if user.is_superuser:
-            user.approval = APPROVAL_APPROVED  # administrators are always approved
-        await db.commit()
-        print(f"{user.email}: administrator = {user.is_superuser}")
-    return 0
+        return await _set_admin(db, user, admin=args.command == "promote")
 
 
 def main(argv: list[str] | None = None) -> int:
