@@ -231,17 +231,17 @@ describe('Profile page', () => {
 
   it('saves a retention default', async () => {
     const f = fetch as ReturnType<typeof vi.fn>;
-    f.mockResolvedValueOnce(ok(profile())).mockResolvedValueOnce(
-      ok(profile({ retention_mode: 'keep' }))
-    );
+    f.mockResolvedValueOnce(ok(profile()))
+      .mockResolvedValueOnce(ok([])) // the token list, fetched right after the profile
+      .mockResolvedValueOnce(ok(profile({ retention_mode: 'keep' })));
     render(Profile, { token: 't' });
     await fireEvent.change(await screen.findByLabelText('Default retention'), {
       target: { value: 'keep' },
     });
     await fireEvent.click(screen.getByText('Save retention'));
     await screen.findByText('Retention saved');
-    expect(calls()[1][1]?.method).toBe('PATCH');
-    expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({
+    expect(calls()[2][1]?.method).toBe('PATCH');
+    expect(JSON.parse(calls()[2][1]?.body as string)).toEqual({
       retention_mode: 'keep',
       retention_days: null,
     });
@@ -274,36 +274,38 @@ describe('Profile page', () => {
 
   it('stores a new key, then clears the field', async () => {
     const f = fetch as ReturnType<typeof vi.fn>;
-    f.mockResolvedValueOnce(ok(profile())).mockResolvedValueOnce(
-      ok(profile({ has_openai_key: true, openai_key_hint: '****9999' }))
-    );
+    f.mockResolvedValueOnce(ok(profile()))
+      .mockResolvedValueOnce(ok([])) // the token list, fetched right after the profile
+      .mockResolvedValueOnce(ok(profile({ has_openai_key: true, openai_key_hint: '****9999' })));
     render(Profile, { token: 't' });
     const input = (await screen.findByLabelText('OpenAI API key')) as HTMLInputElement;
     await fireEvent.input(input, { target: { value: 'sk-secret-key-9999' } });
     await fireEvent.click(screen.getByText('Save key'));
     await screen.findByText('****9999');
-    expect(calls()[1][0]).toBe('/api/profile/openai-key');
+    expect(calls()[2][0]).toBe('/api/profile/openai-key');
     expect(input.value).toBe('');
   });
 
   it('opts out of the job-ready email', async () => {
     const f = fetch as ReturnType<typeof vi.fn>;
-    f.mockResolvedValueOnce(ok(profile())).mockResolvedValueOnce(
-      ok(profile({ notify_job_ready: false }))
-    );
+    f.mockResolvedValueOnce(ok(profile()))
+      .mockResolvedValueOnce(ok([])) // the token list, fetched right after the profile
+      .mockResolvedValueOnce(ok(profile({ notify_job_ready: false })));
     render(Profile, { token: 't' });
     await fireEvent.click(await screen.findByLabelText(/Email me when a job finishes/));
-    await waitFor(() => expect(calls()[1][1]?.method).toBe('PATCH'));
-    expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({ notify_job_ready: false });
+    await waitFor(() => expect(calls()[2][1]?.method).toBe('PATCH'));
+    expect(JSON.parse(calls()[2][1]?.body as string)).toEqual({ notify_job_ready: false });
   });
 
   it('deletes the account only after confirming with the password', async () => {
     const f = fetch as ReturnType<typeof vi.fn>;
-    f.mockResolvedValueOnce(ok(profile())).mockResolvedValueOnce({
-      ok: true,
-      status: 204,
-      json: async () => ({}),
-    });
+    f.mockResolvedValueOnce(ok(profile()))
+      .mockResolvedValueOnce(ok([])) // the token list, fetched right after the profile
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 204,
+        json: async () => ({}),
+      });
     const gone = vi.fn();
     render(Profile, { token: 't', onaccountdeleted: gone });
     await fireEvent.click(await screen.findByText('Delete my account…'));
@@ -312,7 +314,7 @@ describe('Profile page', () => {
     });
     await fireEvent.click(screen.getByText('Permanently delete'));
     await waitFor(() => expect(gone).toHaveBeenCalledOnce());
-    expect(calls()[1][1]?.method).toBe('DELETE');
-    expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({ password: 'pw-123456' });
+    expect(calls()[2][1]?.method).toBe('DELETE');
+    expect(JSON.parse(calls()[2][1]?.body as string)).toEqual({ password: 'pw-123456' });
   });
 });

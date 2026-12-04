@@ -6,6 +6,7 @@ import type {
   JobList,
   JobSummary,
   Me,
+  PersonalToken,
   Profile,
   RetentionMode,
   SegmentsResponse,
@@ -153,6 +154,9 @@ export async function deleteAccount(password: string | null): Promise<void> {
     headers: { ...authHeaders(), 'Content-Type': 'application/json' },
   });
 }
+
+// ---- personal API tokens ----
+export const fetchTokens = () => request<PersonalToken[]>('/api/tokens');
 
 // ---- account + admin (explicit token, so they work before setAuthToken has run) ----
 const authed = (token: string, init: RequestInit = {}): RequestInit => ({

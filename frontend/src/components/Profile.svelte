@@ -1,16 +1,17 @@
 <script lang="ts">
-  import { retentionLabel, sizeLabel, usedOfLabel } from '../format';
+  import { dateLabel, retentionLabel, sizeLabel, usedOfLabel } from '../format';
   import { onMount } from 'svelte';
   import {
     changePassword,
     deleteAccount,
     fetchProfile,
+    fetchTokens,
     removeOpenAIKey,
     setOpenAIKey,
     updateProfile,
   } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
-  import type { Profile } from '../types';
+  import type { PersonalToken, Profile } from '../types';
 
   interface Props {
     token: string;
@@ -28,6 +29,8 @@
   let profile: Profile | null = $state(null);
   // Feedback is shown inside the section that was saved, so it is clear what it refers to.
   let status: { section: Section; kind: 'success' | 'error'; text: string } | null = $state(null);
+
+  let tokens: PersonalToken[] = $state([]);
 
   let mode = $state('default');
   let days = $state('7');
@@ -67,7 +70,16 @@
     }
   }
 
-  onMount(() => run('page', async () => load(await fetchProfile()), ''));
+  onMount(() =>
+    run(
+      'page',
+      async () => {
+        load(await fetchProfile());
+        tokens = await fetchTokens();
+      },
+      ''
+    )
+  );
 
   const save = async (patch: Parameters<typeof updateProfile>[0]) =>
     load(await updateProfile(patch));
@@ -313,6 +325,38 @@
             This server has no email configured, so nothing is sent for now.
           </p>{/if}
         {@render feedback('email')}
+      </section>
+
+      <section class="section">
+        <h3>API tokens</h3>
+        <p class="help">
+          Personal tokens let a program such as the MCP server or a script act as you. Treat them
+          like passwords.
+        </p>
+        {#if tokens.length}
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th>Expires</th>
+                </tr>
+              </thead>
+              <tbody>
+                {#each tokens as t (t.id)}
+                  <tr>
+                    <td>{t.name}</td>
+                    <td><code>{t.prefix}</code></td>
+                    <td>{dateLabel(t.created_at)}</td>
+                    <td>{t.last_used_at ? dateLabel(t.last_used_at) : 'Never used'}</td>
+                    <td>{t.expires_at ? dateLabel(t.expires_at) : 'Never expires'}</td>
+                  </tr>
+                {/each}
+              </tbody>
+            </table>
+          </div>
+        {:else}
+          <p class="muted">No tokens yet.</p>
+        {/if}
       </section>
 
       {#if !profile.oauth_provider}
