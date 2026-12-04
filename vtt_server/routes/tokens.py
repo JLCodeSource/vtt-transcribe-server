@@ -3,10 +3,10 @@
 The token is returned once, when it is made, and only its hash is kept. Revoking deletes it.
 """
 
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,11 +17,15 @@ from vtt_server.models import PersonalAccessToken, User
 
 router = APIRouter(prefix="/api/tokens", tags=["tokens"])
 
+DEFAULT_EXPIRY_DAYS = 90
+MAX_EXPIRY_DAYS = 3650
+
 
 class TokenCreate(BaseModel):
-    """A name to recognise the token by (for example the program that will use it)."""
+    """A name to recognise the token by, and how long it lasts (90 days unless told otherwise; null means never)."""
 
     name: str = Field(min_length=1, max_length=100)
+    expires_in_days: int | None = Field(default=DEFAULT_EXPIRY_DAYS, ge=1, le=MAX_EXPIRY_DAYS)  # None: never expires
 
 
 class TokenView(BaseModel):
@@ -35,6 +39,12 @@ class TokenView(BaseModel):
     created_at: datetime
     last_used_at: datetime | None
     expires_at: datetime | None
+
+    @field_validator("created_at", "last_used_at", "expires_at")
+    @classmethod
+    def _utc(cls, moment: datetime | None) -> datetime | None:
+        """SQLite hands times back without a zone; they are all UTC, and a client must not read them as local time."""
+        return moment.replace(tzinfo=UTC) if moment is not None and moment.tzinfo is None else moment
 
 
 class TokenCreated(TokenView):
@@ -61,6 +71,7 @@ async def create_token(
         name=body.name,
         prefix=token[: personal_tokens.LIST_PREFIX_LENGTH],
         token_hash=personal_tokens.hash_token(token),
+        expires_at=datetime.now(UTC) + timedelta(days=body.expires_in_days) if body.expires_in_days else None,
     )
     db.add(row)
     await db.commit()
