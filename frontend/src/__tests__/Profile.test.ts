@@ -187,4 +187,45 @@ describe('personal API tokens on the profile page', () => {
       expect((screen.getByLabelText('Token name') as HTMLInputElement).value).toBe('');
     });
   });
+
+  describe('revoking a token', () => {
+    const setup = async () => {
+      let list: unknown[] = tokens;
+      (fetch as ReturnType<typeof vi.fn>).mockImplementation(
+        async (url: string, init?: RequestInit) => {
+          if (url === '/api/profile') return ok(makeProfile());
+          if (url === '/api/tokens/7' && init?.method === 'DELETE') {
+            list = tokens.filter((t) => t.id !== 7);
+            return { ok: true, status: 204, json: async () => ({}) };
+          }
+          return url === '/api/tokens' ? ok(list) : ok([]);
+        }
+      );
+      render(Profile, { token: 't' });
+      await screen.findByText('claude desktop');
+    };
+
+    it('deletes the token and drops it from the list', async () => {
+      await setup();
+      await fireEvent.click(screen.getByRole('button', { name: 'Revoke claude desktop' }));
+      await waitFor(() => expect(screen.queryByText('claude desktop')).toBeNull());
+      const call = (fetch as ReturnType<typeof vi.fn>).mock.calls.find(
+        ([url]) => url === '/api/tokens/7'
+      );
+      expect(call![1].method).toBe('DELETE');
+      expect(screen.getByText('old script')).toBeTruthy();
+    });
+
+    it('says why when the server refuses', async () => {
+      await setup();
+      (fetch as ReturnType<typeof vi.fn>).mockImplementation(async (url: string) =>
+        url === '/api/tokens/7'
+          ? { ok: false, status: 404, json: async () => ({ detail: 'Token not found' }) }
+          : ok(url === '/api/profile' ? makeProfile() : tokens)
+      );
+      await fireEvent.click(screen.getByRole('button', { name: 'Revoke claude desktop' }));
+      expect((await screen.findByRole('alert')).textContent).toBe('Token not found');
+      expect(screen.getByText('claude desktop')).toBeTruthy();
+    });
+  });
 });
