@@ -5,7 +5,8 @@
 #   health    GET /health: 200, healthy, server_sha and core_sha set (and SMOKE_EXPECT_SERVER_SHA, if given, a prefix match)
 #   signin    GET /: the web UI shell that draws the sign-in page
 #   api-auth  GET /api/profile without a token: 401 or 403
-# Maintenance mode (VTT_MAINTENANCE=on: 503 and Caddy's page everywhere except /health) is recognised from GET /: it prints
+# Maintenance mode (the site's switch on: VTT_MAINTENANCE_EDGE for edge, VTT_MAINTENANCE_PROD for production when [base-url] is the apex:
+# 503 and Caddy's page everywhere except /health) is recognised from GET /: it prints
 # "PASS maintenance" and expects 503 from signin and api-auth instead, while health must still pass.
 # SMOKE_AUDIT_HOST=<ip-or-host> [SMOKE_AUDIT_KEY=<ssh key>] also runs audit.sh against the box (needs ssh from an allow-listed
 # address) and fails on any audit FAIL; it is not repeated here. See docs/AWS_EDGE.md ("Edge smoke test").

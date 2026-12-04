@@ -148,18 +148,48 @@ def test_rerun_keeps_what_the_operator_filled_in_and_the_production_secrets(tmp_
     assert (tmp_path / ".env").read_text().count("PROD_SMTP_USER=") == 1
 
 
-def test_the_maintenance_switch_is_added_off(tmp_path: Path) -> None:
-    assert run(tmp_path)["VTT_MAINTENANCE"] == "off"
+def test_a_new_box_gets_both_maintenance_switches_off(tmp_path: Path) -> None:
+    env = run(tmp_path)
+
+    assert env["VTT_MAINTENANCE_PROD"] == "off"
+    assert env["VTT_MAINTENANCE_EDGE"] == "off"
 
 
-def test_the_maintenance_switch_is_never_overwritten(tmp_path: Path) -> None:
-    """The operator turns maintenance on by editing .env; a later deploy must not turn it off again."""
+def test_the_single_switch_is_not_added_to_a_new_box(tmp_path: Path) -> None:
+    assert "VTT_MAINTENANCE" not in run(tmp_path)
+
+
+def test_a_box_in_maintenance_keeps_both_sites_in_maintenance(tmp_path: Path) -> None:
+    """The live box only has VTT_MAINTENANCE=on: the new keys copy it, so a deploy never opens a site by itself."""
     seed_env(tmp_path, "VTT_MAINTENANCE=on\n")
 
-    run(tmp_path)
+    env = run(tmp_path)
 
-    assert (tmp_path / ".env").read_text().count("VTT_MAINTENANCE=") == 1
-    assert run(tmp_path)["VTT_MAINTENANCE"] == "on"
+    assert env["VTT_MAINTENANCE_PROD"] == "on"
+    assert env["VTT_MAINTENANCE_EDGE"] == "on"
+    assert env["VTT_MAINTENANCE"] == "on"  # left as it was
+
+
+def test_only_the_missing_site_key_is_copied_from_the_single_switch(tmp_path: Path) -> None:
+    seed_env(tmp_path, "VTT_MAINTENANCE=on\nVTT_MAINTENANCE_PROD=off\n")
+
+    env = run(tmp_path)
+
+    assert env["VTT_MAINTENANCE_PROD"] == "off"
+    assert env["VTT_MAINTENANCE_EDGE"] == "on"
+
+
+def test_the_site_switches_are_never_overwritten(tmp_path: Path) -> None:
+    """The operator opens production by editing .env; a later deploy must not close it, or open edge, again."""
+    seed_env(tmp_path, "VTT_MAINTENANCE=on\nVTT_MAINTENANCE_PROD=off\nVTT_MAINTENANCE_EDGE=on\n")
+
+    run(tmp_path)
+    env = run(tmp_path)
+
+    text = (tmp_path / ".env").read_text()
+    assert text.count("VTT_MAINTENANCE_PROD=") == 1
+    assert text.count("VTT_MAINTENANCE_EDGE=") == 1
+    assert (env["VTT_MAINTENANCE_PROD"], env["VTT_MAINTENANCE_EDGE"]) == ("off", "on")
 
 
 def test_production_oauth_settings_are_empty_placeholders_the_operator_fills_in(tmp_path: Path) -> None:

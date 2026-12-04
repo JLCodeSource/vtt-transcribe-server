@@ -90,6 +90,15 @@ def test_production_publishes_no_host_port() -> None:
     assert all("ports" not in service for service in stack["services"].values())
 
 
-def test_caddy_gets_the_maintenance_switch_from_env_defaulting_to_off(stack: dict) -> None:
-    """The Caddyfile reads VTT_MAINTENANCE at load; being in caddy's environment, a change makes compose recreate it."""
-    assert stack["services"]["caddy"]["environment"]["VTT_MAINTENANCE"] == "${VTT_MAINTENANCE:-off}"
+@pytest.mark.parametrize("site", ["PROD", "EDGE"])
+def test_caddy_gets_each_sites_maintenance_switch_falling_back_to_the_old_single_switch(stack: dict, site: str) -> None:
+    """The Caddyfile reads these at load; being in caddy's environment, a change makes compose recreate it. A box whose
+    .env only has VTT_MAINTENANCE keeps that state for both sites, and a box with neither is off."""
+    environment = stack["services"]["caddy"]["environment"]
+
+    assert environment[f"VTT_MAINTENANCE_{site}"] == f"${{VTT_MAINTENANCE_{site}:-${{VTT_MAINTENANCE:-off}}}}"
+
+
+def test_caddy_no_longer_gets_the_single_switch_itself(stack: dict) -> None:
+    """The Caddyfile reads only the per-site keys: compose resolves the fallback, so Caddy needs no third value."""
+    assert "VTT_MAINTENANCE" not in stack["services"]["caddy"]["environment"]

@@ -62,9 +62,10 @@ def maintenance() -> str:
     return blocks().get("(maintenance)", "")
 
 
-def test_maintenance_is_switched_by_vtt_maintenance_read_when_caddy_loads_its_config(maintenance: str) -> None:
+def test_maintenance_is_switched_by_its_argument_so_each_site_passes_its_own_switch(maintenance: str) -> None:
     """{$VAR} is substituted when the Caddyfile is parsed, so a change applies when Caddy is recreated; unset is off."""
-    assert 'expression `"{$VTT_MAINTENANCE:off}" == "on"`' in maintenance
+    assert 'expression `"{args[0]}" == "on"`' in maintenance
+    assert "VTT_MAINTENANCE" not in maintenance  # the sites choose which switch applies, the snippet never reads one
 
 
 def test_maintenance_spares_health_so_the_uptime_checks_still_see_the_real_server(maintenance: str) -> None:
@@ -88,9 +89,17 @@ def test_the_maintenance_page_is_self_contained(maintenance: str) -> None:
         assert loads not in page, loads
 
 
-def test_edge_and_production_honour_the_maintenance_switch(sites: dict[str, str]) -> None:
-    for address in (f"edge.{DOMAIN}", DOMAIN):
-        assert "import maintenance" in sites[address], address
+def test_edge_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
+    assert "import maintenance {$VTT_MAINTENANCE_EDGE:off}" in sites[f"edge.{DOMAIN}"]
+
+
+def test_production_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
+    assert "import maintenance {$VTT_MAINTENANCE_PROD:off}" in sites[DOMAIN]
+
+
+def test_neither_site_reads_the_other_sites_switch(sites: dict[str, str]) -> None:
+    assert "VTT_MAINTENANCE_PROD" not in sites[f"edge.{DOMAIN}"]
+    assert "VTT_MAINTENANCE_EDGE" not in sites[DOMAIN]
 
 
 def test_www_keeps_redirecting_to_the_apex_which_carries_the_maintenance_page(sites: dict[str, str]) -> None:

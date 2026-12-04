@@ -13,13 +13,15 @@
 	header Strict-Transport-Security "max-age=31536000"
 }
 
-# Maintenance switch: VTT_MAINTENANCE=on in the box's .env (compose hands it to this container) makes every request
-# except /health answer 503 with the page below. /health still reaches the server, so the Route 53 health checks keep
-# reporting the real server. {$VTT_MAINTENANCE} is read when Caddy loads this file, so a change applies when the caddy
-# container is recreated, which update.sh does (compose sees its environment change). Anything but "on" is off.
+# Maintenance switches: each proxied site imports this with its own switch, "on" or "off" (see the sites below). "on"
+# makes every request to that site except /health answer 503 with the page below. /health still reaches the server, so
+# the Route 53 health checks keep reporting the real server. VTT_MAINTENANCE_PROD (apex) and VTT_MAINTENANCE_EDGE (edge)
+# are in the caddy container's environment (compose.yml, which falls back to the older single VTT_MAINTENANCE), and
+# {$VAR:off} is read when Caddy loads this file, so a change applies when the caddy container is recreated, which
+# update.sh does (compose sees its environment change). Anything but "on" is off.
 (maintenance) {
 	@maintenance {
-		expression `"{$VTT_MAINTENANCE:off}" == "on"`
+		expression `"{args[0]}" == "on"`
 		not path /health
 	}
 	handle @maintenance {
@@ -42,7 +44,7 @@
 # The edge stack (latest main, test data).
 edge.vtt-transcribe.co.uk {
 	import hsts
-	import maintenance
+	import maintenance {$VTT_MAINTENANCE_EDGE:off}
 	reverse_proxy server:8000
 }
 
@@ -50,7 +52,7 @@ edge.vtt-transcribe.co.uk {
 # alias. If it is down (or not yet configured, see update-prod.sh) Caddy answers 502.
 vtt-transcribe.co.uk {
 	import hsts
-	import maintenance
+	import maintenance {$VTT_MAINTENANCE_PROD:off}
 	reverse_proxy prod-server:8000
 }
 
