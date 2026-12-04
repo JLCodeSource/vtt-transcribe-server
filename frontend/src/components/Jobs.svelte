@@ -73,7 +73,8 @@
     if (!active(j) && j.retention_mode === 'keep') return 'Kept until you delete it';
     if (j.expires_at) return `Expires ${new Date(j.expires_at).toLocaleString()}`;
     if (j.retention_mode === 'delete') return 'Deleted after you download it';
-    if (j.retention_mode === 'hold') return `Kept ${j.retention_days ?? ''} days after it finishes`;
+    if (j.retention_mode === 'hold' && j.retention_days)
+      return `Kept ${j.retention_days} days after it finishes`;
     return '';
   }
 
