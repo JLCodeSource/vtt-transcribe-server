@@ -168,6 +168,8 @@ def run_smoke(tmp_path: Path, answers: dict[str, tuple[int, str]], **env: str) -
     stubs.mkdir()
     for name in ("smoke.sh", "smoke-lib.sh", "audit-lib.sh"):
         shutil.copy(AWS_TEST_DIR / name, box / name)
+    scratch = tmp_path / "tmp"  # private TMPDIR: the run never shares /tmp (or its fate) with another test
+    scratch.mkdir()
     write_executable(box / "audit.sh", STUB_AUDIT)
     write_executable(stubs / "curl", STUB_CURL)
     for name, (code, body) in answers.items():
@@ -177,7 +179,7 @@ def run_smoke(tmp_path: Path, answers: dict[str, tuple[int, str]], **env: str) -
         ["/bin/sh", str(box / "smoke.sh"), "https://edge.example"],
         capture_output=True,
         text=True,
-        env={"PATH": f"{stubs}:/usr/bin:/bin", "STUB_DIR": str(stubs), **env},
+        env={"PATH": f"{stubs}:/usr/bin:/bin", "STUB_DIR": str(stubs), "TMPDIR": str(scratch), **env},
         check=False,
     )
 
@@ -252,3 +254,11 @@ def test_a_passing_audit_keeps_the_smoke_test_green(tmp_path: Path) -> None:
     result = run_smoke(tmp_path, LIVE, SMOKE_AUDIT_HOST="192.0.2.1", STUB_AUDIT_OUT="PASS ports: ok")
     assert "PASS audit:" in result.stdout
     assert result.returncode == 0
+
+
+def test_smoke_fails_loudly_when_it_cannot_make_its_temp_files(tmp_path: Path) -> None:
+    """A failed mktemp must stop the run, not carry on with an empty path and report a bogus verdict."""
+    result = run_smoke(tmp_path, LIVE, TMPDIR=str(tmp_path / "gone"))
+    assert "mktemp" in result.stderr
+    assert "passed" not in result.stdout
+    assert result.returncode != 0
