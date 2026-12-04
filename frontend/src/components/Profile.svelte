@@ -8,6 +8,7 @@
     fetchProfile,
     fetchTokens,
     removeOpenAIKey,
+    revokeToken,
     setOpenAIKey,
     updateProfile,
   } from '../api';
@@ -138,6 +139,15 @@
         tokens = await fetchTokens();
       },
       ''
+    );
+  const revoke = (t: PersonalToken) =>
+    run(
+      'tokens',
+      async () => {
+        await revokeToken(t.id);
+        tokens = tokens.filter((x) => x.id !== t.id);
+      },
+      `Revoked ${t.name}`
     );
   const removeKey = () => run('key', async () => load(await removeOpenAIKey()), 'API key removed');
   const savePassword = () =>
@@ -358,7 +368,8 @@
             <table class="data-table">
               <thead>
                 <tr>
-                  <th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th>Expires</th>
+                  <th>Name</th><th>Token</th><th>Created</th><th>Last used</th><th>Expires</th><th
+                  ></th>
                 </tr>
               </thead>
               <tbody>
@@ -369,6 +380,16 @@
                     <td>{dateLabel(t.created_at)}</td>
                     <td>{t.last_used_at ? dateLabel(t.last_used_at) : 'Never used'}</td>
                     <td>{t.expires_at ? dateLabel(t.expires_at) : 'Never expires'}</td>
+                    <td>
+                      <button
+                        type="button"
+                        class="danger"
+                        aria-label="Revoke {t.name}"
+                        onclick={() => revoke(t)}
+                      >
+                        Revoke
+                      </button>
+                    </td>
                   </tr>
                 {/each}
               </tbody>

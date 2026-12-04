@@ -161,6 +161,9 @@ export const fetchTokens = () => request<PersonalToken[]>('/api/tokens');
 /** Make a token; `expiresInDays` null means it never expires. */
 export const createToken = (name: string, expiresInDays: number | null) =>
   request<CreatedToken>('/api/tokens', json('POST', { name, expires_in_days: expiresInDays }));
+/** Revoke a token: it stops working at once. */
+export const revokeToken = (id: number) =>
+  requestNoBody(`/api/tokens/${id}`, { method: 'DELETE', headers: authHeaders() });
 
 // ---- account + admin (explicit token, so they work before setAuthToken has run) ----
 const authed = (token: string, init: RequestInit = {}): RequestInit => ({
