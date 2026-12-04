@@ -14,6 +14,7 @@ chmod 600 "$ENV_FILE"
 
 has() { grep -q "^$1=" "$ENV_FILE"; }
 fernet_key() { python3 -c 'import base64,os;print(base64.urlsafe_b64encode(os.urandom(32)).decode())'; }
+value_of() { sed -n "s/^$1=//p" "$ENV_FILE" | tail -n 1; } # the last one wins, as in docker compose
 add() { has "$1" || printf '%s=%s\n' "$1" "$2" >> "$ENV_FILE"; }
 set_value() { # always follows the host
   grep -v "^$1=" "$ENV_FILE" > "$ENV_FILE.tmp" || true
@@ -37,7 +38,7 @@ add ACME_EMAIL "${ACME_EMAIL:-admin@vtt-transcribe.co.uk}"
 # (docs/AWS_EDGE.md, "Maintenance mode"); each is added only when missing and never rewritten, so a deploy keeps whatever
 # was chosen. A box that still has the older single VTT_MAINTENANCE gets its value copied into both, so adding the keys
 # never opens a site; a new box starts off.
-legacy_maintenance=$(sed -n 's/^VTT_MAINTENANCE=//p' "$ENV_FILE" | tail -n 1)
+legacy_maintenance=$(value_of VTT_MAINTENANCE)
 add VTT_MAINTENANCE_PROD "${legacy_maintenance:-off}"
 add VTT_MAINTENANCE_EDGE "${legacy_maintenance:-off}"
 # Links the server emails and builds. A hostname is served by Caddy over HTTPS (443, no port); a bare IPv4 address has
