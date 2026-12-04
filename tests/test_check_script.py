@@ -61,7 +61,13 @@ class Checkout:
             "FAKE_FAIL": str(self.fail),
             "TMPDIR": str(self.tmp),
         }
-        return subprocess.run([str(self.dir / "scripts" / "check.sh"), *([group] if group else [])], capture_output=True, text=True, env=env, check=False)
+        return subprocess.run(
+            [str(self.dir / "scripts" / "check.sh"), *([group] if group else [])],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
 
     @property
     def docker_calls(self) -> list[str]:

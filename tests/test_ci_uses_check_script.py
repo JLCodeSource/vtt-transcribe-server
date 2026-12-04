@@ -16,8 +16,13 @@ ROOT = Path(__file__).parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
 # workflow file -> job -> the group it must run
 JOBS = {"ci.yml": ("backend", "python"), "frontend-ci.yml": ("frontend-tests", "frontend")}
-GROUPS = {"python": ["uv sync", "ruff format", "ruff check", "pytest"], "frontend": ["npm ci", "svelte-check", "eslint", "prettier", "vitest"]}
-CHECK_COMMAND = re.compile(r"\b(ruff|pytest|npm (ci|test|run (test|check|lint|format:check))|uv sync|svelte-check|eslint|prettier|vitest)\b")
+GROUPS = {
+    "python": ["uv sync", "ruff format", "ruff check", "pytest"],
+    "frontend": ["npm ci", "svelte-check", "eslint", "prettier", "vitest"],
+}
+CHECK_COMMAND = re.compile(
+    r"\b(ruff|pytest|npm (ci|test|run (test|check|lint|format:check))|uv sync|svelte-check|eslint|prettier|vitest)\b"
+)
 
 
 def run_lines(workflow: str, job: str) -> list[str]:
