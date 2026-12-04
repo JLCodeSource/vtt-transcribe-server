@@ -7,7 +7,7 @@ on its own encrypted EBS volume.
 import json
 import re
 
-from tests import TOFU_DIR, tofu_resource
+from tests import TOFU_DIR, tofu_module_call, tofu_resource
 
 MEDIA = (TOFU_DIR / "media.tf").read_text()
 
@@ -17,9 +17,7 @@ def block(rtype: str, name: str) -> str:
 
 
 def module_call() -> str:
-    call = re.search(r'^module "media_bucket" \{(.*?)^\}', MEDIA, flags=re.DOTALL | re.MULTILINE)
-    assert call, "media.tf does not call the bucket module"
-    return call.group(1)
+    return tofu_module_call(MEDIA, "media_bucket")
 
 
 def test_the_media_bucket_is_named_from_the_account() -> None:

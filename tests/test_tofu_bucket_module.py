@@ -5,7 +5,7 @@ Both buckets call the module; `moved` blocks map each existing state address ont
 
 import re
 
-from tests import TOFU_DIR, tofu_resource
+from tests import TOFU_DIR, tofu_module_call, tofu_resource
 
 MODULE_DIR = TOFU_DIR / "modules" / "private_bucket"
 MODULE = (MODULE_DIR / "main.tf").read_text()
@@ -54,9 +54,7 @@ def test_the_module_removes_old_versions_and_expired_delete_markers() -> None:
 
 def test_each_bucket_calls_the_module_and_keeps_no_bucket_resource_of_its_own() -> None:
     for name, text in CALLERS.items():
-        call = re.search(rf'^module "{name}_bucket" \{{(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
-        assert call, f"{name}.tf does not call the module"
-        assert re.search(r'source\s*=\s*"\./modules/private_bucket"', call.group(1))
+        assert re.search(r'source\s*=\s*"\./modules/private_bucket"', tofu_module_call(text, f"{name}_bucket"))
         for rtype in BUCKET_TYPES:
             assert f'resource "{rtype}" "{name}"' not in text
 

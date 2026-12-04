@@ -2,7 +2,7 @@
 
 import re
 
-from tests import TOFU_DIR, tofu_resource
+from tests import TOFU_DIR, tofu_module_call, tofu_resource
 
 BACKUPS = (TOFU_DIR / "backups.tf").read_text()
 
@@ -17,9 +17,7 @@ def assumed_by(role: str) -> list[str]:
 
 
 def module_call() -> str:
-    call = re.search(r'^module "backups_bucket" \{(.*?)^\}', BACKUPS, flags=re.DOTALL | re.MULTILINE)
-    assert call, "backups.tf does not call the bucket module"
-    return call.group(1)
+    return tofu_module_call(BACKUPS, "backups_bucket")
 
 
 def test_the_bucket_name_comes_from_the_account_id() -> None:
