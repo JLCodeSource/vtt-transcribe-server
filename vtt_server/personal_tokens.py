@@ -41,7 +41,7 @@ async def user_for_token(db: AsyncSession, token: str) -> User | None:
     ).scalar_one_or_none()
     if row is None or _expired(row):
         return None
-    user = (await db.execute(select(User).where(User.id == row.user_id))).scalar_one_or_none()
+    user = await db.get(User, row.user_id)
     if user is None:
         return None
     row.last_used_at = datetime.now(UTC)
