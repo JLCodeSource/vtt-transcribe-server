@@ -117,6 +117,10 @@ def _fold_email_case(sync_conn: Any) -> None:
         sync_conn.execute(update, changed)
 
 
+class OAuthSubjectConflictError(RuntimeError):
+    """Two accounts are linked to the same provider account: an operator must unlink or delete one."""
+
+
 def _seed_default_tier(sync_conn: Any) -> None:
     """Make sure the default tier exists (all settings NULL: it follows the platform's environment settings)."""
     from sqlalchemy import insert, select
