@@ -47,3 +47,9 @@ check_api_refusal() {
     *) verdict api-auth " status ${1:-none}, want 401 or 403" "an API route is not refusing a request without a token:" "" ;;
   esac
 }
+
+# is_maintenance <status>: stdin is the body of GET /. Succeeds when Caddy is answering with its maintenance page (503).
+is_maintenance() { :; }
+
+# check_maintenance_503 <id> <status>: in maintenance every route but /health answers 503; prints the verdict for <id>.
+check_maintenance_503() { :; }

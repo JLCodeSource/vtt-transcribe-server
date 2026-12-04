@@ -109,3 +109,34 @@ def test_an_api_that_is_down_or_gone_does_not_count_as_a_refusal() -> None:
         result = run_check("check_api_refusal", status, "")
         assert result.stdout.startswith("FAIL api-auth:"), status
         assert result.returncode == 1
+
+
+MAINTENANCE_PAGE = "<title>Down for maintenance</title><h1>vtt-transcribe is down for maintenance</h1>"
+
+
+def test_caddys_maintenance_page_is_recognised() -> None:
+    assert run_check("is_maintenance", "503", MAINTENANCE_PAGE).returncode == 0
+
+
+def test_a_503_that_is_not_the_maintenance_page_is_not_maintenance() -> None:
+    """A crashed upstream also answers 503: that is a failure, not a switch somebody turned on."""
+    assert run_check("is_maintenance", "503", "upstream unavailable").returncode == 1
+
+
+def test_the_maintenance_page_with_a_200_is_not_maintenance() -> None:
+    assert run_check("is_maintenance", "200", MAINTENANCE_PAGE).returncode == 1
+
+
+def test_in_maintenance_a_route_that_answers_503_passes() -> None:
+    result = run_check("check_maintenance_503 signin", "503", "")
+    assert result.stdout.startswith("PASS signin:")
+    assert "maintenance" in result.stdout
+    assert result.returncode == 0
+
+
+def test_in_maintenance_a_route_that_still_answers_fails() -> None:
+    """Maintenance must hold everything back except /health: a 200 means the switch leaks."""
+    result = run_check("check_maintenance_503 api-auth", "401", "")
+    assert result.stdout.startswith("FAIL api-auth:")
+    assert "401" in result.stdout
+    assert result.returncode == 1
