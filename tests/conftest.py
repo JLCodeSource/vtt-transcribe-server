@@ -2,7 +2,6 @@
 
 import asyncio
 import os
-import warnings
 from collections.abc import Awaitable, Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -33,12 +32,6 @@ os.environ.setdefault("VTT_MAX_ACTIVE_JOBS_PER_USER", "0")  # job capacity has i
 os.environ.setdefault("VTT_MAX_ACTIVE_JOBS", "0")
 os.environ.setdefault("VTT_STATIC_DIR", "")  # a locally built UI in vtt_server/static must not change the API tests
 os.environ.setdefault("ENCRYPTION_KEY", "eZG7WcaEfouAvUvzsF8dpS1Arw-lfhjCs5LU4gzuXVE=")
-
-# passlib (unmaintained) imports the stdlib 'crypt' module, deprecated in Python 3.12 and not ours to change.
-# Import it once here under a narrow filter so the suite can run with -W error; this is the only warning filtered.
-with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", message="'crypt' is deprecated", category=DeprecationWarning)
-    import passlib.context  # noqa: F401
 
 # Load .env file at module import time (before pytest collection)
 env_path = Path(__file__).parent.parent / ".env"

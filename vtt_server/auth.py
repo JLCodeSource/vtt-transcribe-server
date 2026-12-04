@@ -7,11 +7,11 @@ import os
 import secrets
 from datetime import UTC, datetime, timedelta
 
+import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.security import OAuth2PasswordBearer
 from jwt import PyJWTError as JWTError
-from passlib.context import CryptContext
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,20 +65,26 @@ def password_problem(password: str) -> str | None:
     return None
 
 
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
-
 # OAuth2 scheme for token authentication
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/token", auto_error=False)
 
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify a password against its hash."""
-    return pwd_context.verify(plain_password, hashed_password)  # type: ignore[no-any-return]
+    """Verify a password against its bcrypt hash.
+
+    Like every bcrypt, only the first 72 bytes count, so an account whose password was set before the limit was
+    enforced keeps working; new passwords over the limit are refused by ``password_problem`` and ``get_password_hash``.
+    """
+    return bcrypt.checkpw(plain_password.encode()[:MAX_PASSWORD_BYTES], hashed_password.encode())
 
 
 def get_password_hash(password: str) -> str:
-    """Hash a password."""
-    return pwd_context.hash(password)  # type: ignore[no-any-return]
+    """Hash a password with bcrypt (cost 12). Refuses more than 72 bytes rather than silently truncating them."""
+    encoded = password.encode()
+    if len(encoded) > MAX_PASSWORD_BYTES:
+        msg = f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
+        raise ValueError(msg)
+    return bcrypt.hashpw(encoded, bcrypt.gensalt()).decode()
 
 
 def create_access_token(data: dict[str, str | datetime], expires_delta: timedelta | None = None) -> str:
