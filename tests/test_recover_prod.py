@@ -16,10 +16,10 @@ from tests import (
     AWS_TEST_DIR,
     BACKUP_ACCOUNT,
     PROD_COMPOSE,
+    install_backup_stack_files,
     run_with_stub_bin,
     s3_downloads,
     stub_backup_docker,
-    write_executable,
 )
 
 SCRIPT = AWS_TEST_DIR / "recover-prod.sh"
@@ -38,16 +38,9 @@ class Box:
     def __init__(self, root: Path) -> None:
         self.dir = root / "stack"
         self.dir.mkdir()
-        write_executable(self.dir / "recover-prod.sh", SCRIPT.read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=x\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.4.0\n")
-        (self.dir / "backup-lib.sh").write_text((AWS_TEST_DIR / "backup-lib.sh").read_text())
-        (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
-        self.bin = root / "bin"
-        self.bin.mkdir()
-        write_executable(self.bin / "docker", STUB_DOCKER)
-        self.log = root / "docker.log"
-        self.log.write_text("")
+        self.bin, self.log = install_backup_stack_files(self.dir, SCRIPT, STUB_DOCKER)
 
     def run(self, *args: str, stdin: str = "", **env: str) -> subprocess.CompletedProcess[str]:
         return run_with_stub_bin(self.dir / "recover-prod.sh", args, self.bin, self.log, stdin, **env)
