@@ -1,6 +1,8 @@
 """Personal API tokens: made from a signed-in session, shown once, stored hashed, revocable, usable as a bearer token."""
 
+import asyncio
 import hashlib
+from datetime import UTC, datetime
 
 import pytest
 from fastapi.testclient import TestClient
@@ -24,8 +26,6 @@ def sign_in(client: TestClient, email: str = "alice@example.com") -> dict[str, s
 
 
 def stored_tokens(maker: async_sessionmaker[AsyncSession]) -> list[PersonalAccessToken]:
-    import asyncio
-
     async def rows() -> list[PersonalAccessToken]:
         async with maker() as db:
             return list((await db.execute(select(PersonalAccessToken))).scalars())
@@ -83,8 +83,6 @@ def bearer(made: dict[str, str]) -> dict[str, str]:
 
 
 def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
-    import asyncio
-
     async def update() -> None:
         async with maker() as db:
             user = (await db.execute(select(User).where(User.email == email))).scalar_one()
@@ -195,8 +193,6 @@ def test_a_token_in_the_query_string_cannot_open_the_websocket(client: TestClien
 
 
 def days_until(expires_at: str | None) -> float:
-    from datetime import UTC, datetime
-
     assert expires_at is not None
     moment = datetime.fromisoformat(expires_at)
     return (moment - datetime.now(UTC)).total_seconds() / 86400
