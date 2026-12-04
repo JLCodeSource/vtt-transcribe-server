@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncGenerator
-from typing import Any
+from typing import Any, Self
 
 import pytest
 from sqlalchemy import create_engine, text
@@ -38,7 +38,7 @@ class _Spy:
     def __init__(self) -> None:
         self.calls: list[str] = []
 
-    async def __aenter__(self) -> "_Spy":
+    async def __aenter__(self) -> Self:
         return self
 
     async def __aexit__(self, *_exc: object) -> None:
@@ -89,5 +89,5 @@ def test_folding_emails_skips_a_database_with_no_users_table() -> None:
     engine = create_engine("sqlite://")
     with engine.begin() as conn:
         conn.execute(text("CREATE TABLE unrelated (id INTEGER)"))
-        database._fold_email_case(conn)  # noqa: SLF001
+        database._fold_email_case(conn)
     engine.dispose()

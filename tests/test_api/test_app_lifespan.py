@@ -67,7 +67,8 @@ def test_lifespan_refuses_to_start_on_an_email_case_conflict(
     """Characterisation: ambiguous logins stop the server instead of being logged and ignored."""
 
     async def conflict() -> None:
-        raise EmailCaseConflictError("two accounts")
+        msg = "two accounts"
+        raise EmailCaseConflictError(msg)
 
     monkeypatch.setattr(app_module, "init_db", conflict)
     with pytest.raises(EmailCaseConflictError):
@@ -81,7 +82,8 @@ def test_lifespan_carries_on_when_database_start_up_fails(
     """Characterisation: any other start-up failure is logged and the server still runs, sweeper included."""
 
     async def broken(_jobs: Any) -> None:
-        raise RuntimeError("disk gone")
+        msg = "disk gone"
+        raise RuntimeError(msg)
 
     monkeypatch.setattr(jobqueue, "recover", broken)
     with caplog.at_level(logging.ERROR):
@@ -92,7 +94,7 @@ def test_lifespan_carries_on_when_database_start_up_fails(
 
 def test_expire_unverified_does_nothing_without_a_database(app_module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(database, "AsyncSessionLocal", None)
-    asyncio.run(app_module._expire_unverified())  # noqa: SLF001
+    asyncio.run(app_module._expire_unverified())
 
 
 def test_expire_unverified_logs_how_many_were_removed(
@@ -107,7 +109,7 @@ def test_expire_unverified_logs_how_many_were_removed(
     monkeypatch.setattr(database, "AsyncSessionLocal", memory_db(nothing))
     monkeypatch.setattr(email_verification, "purge_unverified", purge)
     with caplog.at_level(logging.INFO):
-        asyncio.run(app_module._expire_unverified())  # noqa: SLF001
+        asyncio.run(app_module._expire_unverified())
     assert "Removed 3 unverified account(s)" in caplog.text
 
 
@@ -122,7 +124,7 @@ def _one_pass(app_module: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("VTT_SWEEP_INTERVAL_SECONDS", "1")
     monkeypatch.setattr(app_module.asyncio, "sleep", stop_after_one_pass)
     with pytest.raises(_StopSweepingError):
-        asyncio.run(app_module._sweep_loop())  # noqa: SLF001
+        asyncio.run(app_module._sweep_loop())
 
 
 def test_sweep_loop_reports_what_each_sweep_removed(
@@ -150,7 +152,8 @@ def test_sweep_loop_survives_a_failed_sweep(
     app_module: ModuleType, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     async def broken() -> list[str]:
-        raise RuntimeError("storage offline")
+        msg = "storage offline"
+        raise RuntimeError(msg)
 
     monkeypatch.setattr(app_module.transcription, "sweep_expired", broken)
     with caplog.at_level(logging.ERROR):
@@ -164,11 +167,11 @@ def test_sweep_loop_lets_cancellation_through(app_module: ModuleType, monkeypatc
 
     monkeypatch.setattr(app_module.transcription, "sweep_expired", cancelled)
     with pytest.raises(asyncio.CancelledError):
-        asyncio.run(app_module._sweep_loop())  # noqa: SLF001
+        asyncio.run(app_module._sweep_loop())
 
 
 def test_edge_banner_goes_first_in_a_page_with_no_body_tag(app_module: ModuleType) -> None:
-    page = app_module._with_edge_banner("<p>bare fragment</p>")  # noqa: SLF001
+    page = app_module._with_edge_banner("<p>bare fragment</p>")
     assert page.startswith('<div role="status" id="edge-banner"')
     assert page.endswith("<p>bare fragment</p>")
 
