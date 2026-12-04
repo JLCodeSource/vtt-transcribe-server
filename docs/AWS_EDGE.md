@@ -26,6 +26,7 @@ Everything is in `deploy/aws-test/`:
 | `backup-prod.sh`, `vtt-edge-backup.service` / `.timer` | The nightly backup of production to S3 (03:30 UTC; see "Backups and restore"). |
 | `recover-prod.sh` | The recovery: a named backup restored into the live production stack behind an explicit confirmation (see "Recovering production"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
+| `backup-lib.sh` | Sourced by the drill and the recovery: lists the complete backups, downloads one and verifies its checksums (one copy of that logic). |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
