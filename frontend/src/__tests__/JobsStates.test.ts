@@ -81,7 +81,7 @@ describe('Jobs page: row states and failures', () => {
   });
 
   it('shows the error when an action fails, then refreshes', async () => {
-    fetchMock().mockImplementation(async (url: string, init?: RequestInit) =>
+    fetchMock().mockImplementation(async (_url: string, init?: RequestInit) =>
       init?.method === 'DELETE'
         ? { ok: false, status: 500, json: async () => ({ detail: 'Disk is full' }) }
         : list([job()])
