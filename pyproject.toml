@@ -86,6 +86,11 @@ filterwarnings = ["error"]  # no filters: a CLI -W error would override an ini '
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.coverage.run]
+# SQLAlchemy's async layer runs on greenlets: without this, coverage loses every line after an ``await db...`` call
+# and reports routes that the tests do exercise as uncovered.
+concurrency = ["thread", "greenlet"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["vtt_server"]
 # the built web UI is git-ignored, so it has to be named explicitly

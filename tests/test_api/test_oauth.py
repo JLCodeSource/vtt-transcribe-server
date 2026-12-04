@@ -1,37 +1,11 @@
 """Tests for OAuth provider authentication."""
 
-from collections.abc import AsyncGenerator, Iterator
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from authlib.integrations.starlette_client import OAuthError
-from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncSession
 
 from tests import TEST_SECRET_KEY
-from tests.conftest import OpenDb
-from vtt_server.app import app
-from vtt_server.database import get_db  # at import time: other tests reload the module, the routes keep this one
-
-
-@pytest.fixture
-def client(memory_db: OpenDb) -> Iterator[TestClient]:
-    """A test client on an empty in-memory database (never the developer's own vtt_transcribe.db)."""
-
-    async def no_rows(_db: AsyncSession) -> None:
-        return None
-
-    maker = memory_db(no_rows)
-
-    async def override() -> AsyncGenerator[AsyncSession, None]:
-        async with maker() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = override
-    try:
-        yield TestClient(app)
-    finally:
-        app.dependency_overrides.pop(get_db, None)
 
 
 @pytest.fixture(autouse=True)
@@ -48,12 +22,12 @@ def isolated_oauth_env(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.fixture
 def mock_oauth_client():
-    """Create mock OAuth client."""
-    client = MagicMock()
-    client.authorize_redirect = AsyncMock(return_value=MagicMock(status_code=302))
-    client.authorize_access_token = AsyncMock()
-    client.get = AsyncMock()
-    return client
+    """Create mock OAuth empty_db_client."""
+    empty_db_client = MagicMock()
+    empty_db_client.authorize_redirect = AsyncMock(return_value=MagicMock(status_code=302))
+    empty_db_client.authorize_access_token = AsyncMock()
+    empty_db_client.get = AsyncMock()
+    return empty_db_client
 
 
 @pytest.fixture
@@ -79,28 +53,28 @@ def mock_user_factory():
 class TestOAuthProviders:
     """Tests for OAuth provider listing."""
 
-    def test_get_providers_no_providers_configured(self, client):
+    def test_get_providers_no_providers_configured(self, empty_db_client):
         """Should return empty list when no OAuth providers are configured."""
         with patch.dict("os.environ", {}, clear=False):
-            response = client.get("/oauth/providers")
+            response = empty_db_client.get("/oauth/providers")
             assert response.status_code == 200
             data = response.json()
             assert "providers" in data
             assert data["providers"] == []
 
-    def test_get_providers_partial_google_config(self, client):
+    def test_get_providers_partial_google_config(self, empty_db_client):
         """Should not list Google if only CLIENT_ID is set (missing SECRET)."""
         with patch.dict(
             "os.environ",
             {"GOOGLE_CLIENT_ID": "test-id"},
             clear=False,
         ):
-            response = client.get("/oauth/providers")
+            response = empty_db_client.get("/oauth/providers")
             assert response.status_code == 200
             data = response.json()
             assert "google" not in data["providers"]
 
-    def test_get_providers_full_google_config(self, client):
+    def test_get_providers_full_google_config(self, empty_db_client):
         """Should list Google when both CLIENT_ID and CLIENT_SECRET are set."""
         with patch.dict(
             "os.environ",
@@ -116,12 +90,12 @@ class TestOAuthProviders:
             from vtt_server.routes import oauth
 
             importlib.reload(oauth)
-            response = client.get("/oauth/providers")
+            response = empty_db_client.get("/oauth/providers")
             assert response.status_code == 200
             data = response.json()
             assert "google" in data["providers"]
 
-    def test_get_providers_multiple_configured(self, client):
+    def test_get_providers_multiple_configured(self, empty_db_client):
         """Should list all configured providers."""
         with patch.dict(
             "os.environ",
@@ -138,7 +112,7 @@ class TestOAuthProviders:
             from vtt_server.routes import oauth
 
             importlib.reload(oauth)
-            response = client.get("/oauth/providers")
+            response = empty_db_client.get("/oauth/providers")
             assert response.status_code == 200
             data = response.json()
             assert "google" in data["providers"]
@@ -148,21 +122,21 @@ class TestOAuthProviders:
 class TestOAuthLogin:
     """Tests for OAuth login initiation."""
 
-    def test_login_invalid_provider(self, client):
+    def test_login_invalid_provider(self, empty_db_client):
         """Should return 400 for invalid provider."""
-        response = client.get("/oauth/login/invalid")
+        response = empty_db_client.get("/oauth/login/invalid")
         assert response.status_code == 400
         assert "Invalid provider" in response.json()["detail"]
 
-    def test_login_unconfigured_provider(self, client):
+    def test_login_unconfigured_provider(self, empty_db_client):
         """Should return 503 when provider is not configured."""
         with patch("vtt_server.routes.oauth.oauth") as mock_oauth:
             mock_oauth.create_client.return_value = None
-            response = client.get("/oauth/login/google")
+            response = empty_db_client.get("/oauth/login/google")
             assert response.status_code == 503
             assert "not configured" in response.json()["detail"]
 
-    def test_login_configured_provider_redirects(self, client, mock_oauth_client):
+    def test_login_configured_provider_redirects(self, empty_db_client, mock_oauth_client):
         """Should redirect to provider when configured."""
         from starlette.responses import RedirectResponse
 
@@ -171,7 +145,7 @@ class TestOAuthLogin:
 
         with patch("vtt_server.routes.oauth.oauth") as mock_oauth:
             mock_oauth.create_client.return_value = mock_oauth_client
-            client.get("/oauth/login/google", follow_redirects=False)
+            empty_db_client.get("/oauth/login/google", follow_redirects=False)
             # Should attempt to redirect
             assert mock_oauth_client.authorize_redirect.called
 
@@ -179,19 +153,19 @@ class TestOAuthLogin:
 class TestOAuthCallback:
     """Tests for OAuth callback handling."""
 
-    def test_callback_invalid_provider(self, client):
+    def test_callback_invalid_provider(self, empty_db_client):
         """Should return 400 for invalid provider."""
-        response = client.get("/oauth/callback/invalid")
+        response = empty_db_client.get("/oauth/callback/invalid")
         assert response.status_code == 400
 
-    def test_callback_unconfigured_provider(self, client):
+    def test_callback_unconfigured_provider(self, empty_db_client):
         """Should return 503 when provider is not configured."""
         with patch("vtt_server.routes.oauth.oauth") as mock_oauth:
             mock_oauth.create_client.return_value = None
-            response = client.get("/oauth/callback/google")
+            response = empty_db_client.get("/oauth/callback/google")
             assert response.status_code == 503
 
-    def test_callback_oauth_authorization_fails(self, client, mock_oauth_client):
+    def test_callback_oauth_authorization_fails(self, empty_db_client, mock_oauth_client):
         """Should redirect to frontend with error when authorization fails."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             side_effect=OAuthError(error="access_denied", description="User denied access")
@@ -202,12 +176,12 @@ class TestOAuthCallback:
             patch.dict("os.environ", {"FRONTEND_URL": "http://localhost:3000"}, clear=False),
         ):
             mock_oauth.create_client.return_value = mock_oauth_client
-            response = client.get("/oauth/callback/google", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307  # RedirectResponse
             assert "error=oauth_failed" in response.headers["location"]
             assert "#error=" in response.headers["location"]  # Should use fragment
 
-    def test_callback_google_success_new_user(self, client, mock_oauth_client, mock_user_factory):
+    def test_callback_google_success_new_user(self, empty_db_client, mock_oauth_client, mock_user_factory):
         """Should create new user and redirect with token for Google OAuth."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
@@ -231,14 +205,14 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             mock_get_or_create.return_value = mock_user
 
-            response = client.get("/oauth/callback/google", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307
             location = response.headers["location"]
             assert "http://localhost:3000" in location
             assert "#token=" in location  # Should use fragment
             assert "&email=test%40example.com" in location
 
-    def test_callback_google_no_email(self, client, mock_oauth_client):
+    def test_callback_google_no_email(self, empty_db_client, mock_oauth_client):
         """Should redirect with error when Google doesn't provide email."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
@@ -254,11 +228,11 @@ class TestOAuthCallback:
             patch.dict("os.environ", {"FRONTEND_URL": "http://localhost:3000"}, clear=False),
         ):
             mock_oauth.create_client.return_value = mock_oauth_client
-            response = client.get("/oauth/callback/google", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307
             assert "error=no_email" in response.headers["location"]
 
-    def test_callback_github_success_with_public_email(self, client, mock_oauth_client, mock_user_factory):
+    def test_callback_github_success_with_public_email(self, empty_db_client, mock_oauth_client, mock_user_factory):
         """Should handle GitHub OAuth with public email."""
         mock_oauth_client.authorize_access_token = AsyncMock(return_value={"access_token": "test-token"})
 
@@ -283,12 +257,12 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             mock_get_or_create.return_value = mock_user
 
-            response = client.get("/oauth/callback/github", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/github", follow_redirects=False)
             assert response.status_code == 307
             location = response.headers["location"]
             assert "#token=" in location
 
-    def test_callback_github_private_email(self, client, mock_oauth_client, mock_user_factory):
+    def test_callback_github_private_email(self, empty_db_client, mock_oauth_client, mock_user_factory):
         """Should fetch private email from GitHub emails endpoint."""
         mock_oauth_client.authorize_access_token = AsyncMock(return_value={"access_token": "test-token"})
 
@@ -320,11 +294,11 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             mock_get_or_create.return_value = mock_user
 
-            response = client.get("/oauth/callback/github", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/github", follow_redirects=False)
             assert response.status_code == 307
             assert "#token=" in response.headers["location"]
 
-    def test_callback_github_api_failure(self, client, mock_oauth_client):
+    def test_callback_github_api_failure(self, empty_db_client, mock_oauth_client):
         """A GitHub API failure gives no identity at all, so it is a failed sign-in rather than a missing email."""
         mock_oauth_client.authorize_access_token = AsyncMock(return_value={"access_token": "test-token"})
 
@@ -338,11 +312,11 @@ class TestOAuthCallback:
             patch.dict("os.environ", {"FRONTEND_URL": "http://localhost:3000"}, clear=False),
         ):
             mock_oauth.create_client.return_value = mock_oauth_client
-            response = client.get("/oauth/callback/github", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/github", follow_redirects=False)
             assert response.status_code == 307
             assert "error=oauth_failed" in response.headers["location"]
 
-    def test_callback_existing_oauth_user_logs_in(self, client, mock_oauth_client, mock_user_factory):
+    def test_callback_existing_oauth_user_logs_in(self, empty_db_client, mock_oauth_client, mock_user_factory):
         """Should log in existing OAuth user."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
@@ -368,11 +342,11 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             mock_get_or_create.return_value = existing_user
 
-            response = client.get("/oauth/callback/google", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307
             assert "#token=" in response.headers["location"]
 
-    def test_callback_prevents_account_takeover(self, client, mock_oauth_client):
+    def test_callback_prevents_account_takeover(self, empty_db_client, mock_oauth_client):
         """Should prevent OAuth login for non-OAuth users (account takeover protection)."""
         mock_oauth_client.authorize_access_token = AsyncMock(
             return_value={
@@ -390,7 +364,7 @@ class TestOAuthCallback:
             mock_oauth.create_client.return_value = mock_oauth_client
             mock_get_or_create.return_value = None  # Account takeover prevention
 
-            response = client.get("/oauth/callback/google", follow_redirects=False)
+            response = empty_db_client.get("/oauth/callback/google", follow_redirects=False)
             assert response.status_code == 307
             assert "error=account_mismatch" in response.headers["location"]
 
