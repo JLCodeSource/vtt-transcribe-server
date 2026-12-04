@@ -17,6 +17,9 @@ verdict() {
   echo "PASS $1: $4"
 }
 
+# upcase "<text>": the text in upper case (for env var names built from a provider or site name).
+upcase() { printf '%s' "$1" | tr 'a-z' 'A-Z'; }
+
 # in_list "<space separated list>" "<item>": succeeds when the item is in the list.
 in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -225,7 +228,7 @@ check_prod_oauth() {
   summary=""
   while read -r name id_state secret_state; do
     if [ "$id_state" = set ] && [ "$secret_state" != set ]; then
-      problems="$problems $name has a client ID but no client secret (PROD_$(printf '%s' "$name" | tr 'a-z' 'A-Z')_CLIENT_SECRET);"
+      problems="$problems $name has a client ID but no client secret (PROD_$(upcase "$name")_CLIENT_SECRET);"
     fi
     if [ "$id_state" = set ] && [ "$secret_state" = set ]; then state=on; else state=off; fi
     summary="$summary $name $state,"
@@ -240,7 +243,7 @@ check_prod_oauth() {
 # changed but Caddy not yet recreated, or the value is not on/off.
 check_maintenance() {
   site=$1
-  key="VTT_MAINTENANCE_$(printf '%s' "$site" | tr 'a-z' 'A-Z')"
+  key="VTT_MAINTENANCE_$(upcase "$site")"
   wanted=${2:-${3:-off}}
   running=$(tail -n 1)
   running=${running:-off}

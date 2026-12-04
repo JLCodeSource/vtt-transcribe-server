@@ -26,7 +26,7 @@ env_value PROD_SMTP_HOST | check_prod_smtp
 
 # Optional sign-in: when a provider's client ID is set its secret must be too. Only "set" or "unset" is passed on, never a value.
 for name in google github; do
-  upper=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
+  upper=$(upcase "$name")
   [ -n "$(env_value "PROD_${upper}_CLIENT_ID")" ] && id_state=set || id_state=unset
   [ -n "$(env_value "PROD_${upper}_CLIENT_SECRET")" ] && secret_state=set || secret_state=unset
   printf '%s %s %s\n' "$name" "$id_state" "$secret_state"
