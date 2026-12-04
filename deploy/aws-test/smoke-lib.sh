@@ -49,7 +49,11 @@ check_api_refusal() {
 }
 
 # is_maintenance <status>: stdin is the body of GET /. Succeeds when Caddy is answering with its maintenance page (503).
-is_maintenance() { :; }
+is_maintenance() {
+  [ "$1" = 503 ] && grep -qi 'down for maintenance'
+}
 
 # check_maintenance_503 <id> <status>: in maintenance every route but /health answers 503; prints the verdict for <id>.
-check_maintenance_503() { :; }
+check_maintenance_503() {
+  verdict "$1" "$(status_problem "$2" 503)" "maintenance is on but the route still answers:" "503 (maintenance mode: only /health answers)"
+}
