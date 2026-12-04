@@ -1,7 +1,7 @@
 name: Backend CI
 
 # Conservative on purpose: one job, runs only when backend inputs change, cancels superseded runs, has a timeout.
-# Run the same commands locally first (see README); CI is the safety net.
+# The job runs scripts/check.sh, so a local `scripts/check.sh` run and CI use the same commands; CI is the safety net.
 
 permissions:
   contents: read
@@ -45,17 +45,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up uv (with dependency cache)
-        uses: astral-sh/setup-uv@v7
-        with:
-          enable-cache: true
-          python-version: '3.12'
-
-      - name: Install dependencies
-        run: uv sync --frozen
-
-      - name: Lint
-        run: uv run ruff check .
-
-      - name: Test
-        run: uv run pytest -q -p no:cacheprovider
+      # The same steps as a local run (ruff format, ruff check, pytest -W error), in containers; a failing step is
+      # named in the summary and fails the job.
+      - name: Check (scripts/check.sh python)
+        run: scripts/check.sh python
