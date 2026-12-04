@@ -67,6 +67,10 @@ class Stack:
     def calls(self) -> list[str]:
         return self.log.read_text().splitlines() if self.log.exists() else []
 
+    def calls_with(self, *fragments: str) -> list[str]:
+        """The recorded calls that contain any of the fragments."""
+        return [call for call in self.calls if any(fragment in call for fragment in fragments)]
+
     @property
     def env(self) -> str:
         return (self.dir / ".env").read_text()
@@ -95,14 +99,14 @@ def test_it_refuses_to_start_before_the_data_volume_is_mounted(stack: Stack) -> 
 
     assert result.returncode == 1
     assert "not mounted" in result.stderr
-    assert not any("stop" in call for call in stack.calls)  # production was not touched
+    assert not stack.calls_with("stop")  # production was not touched
 
 
 def test_every_job_folder_goes_to_its_owners_prefix_and_orphans_are_left_and_reported(stack: Stack) -> None:
     result = stack.run()
 
     assert result.returncode == 0, result.stderr
-    syncs = [call for call in stack.calls if " s3 sync " in call]
+    syncs = stack.calls_with(" s3 sync ")
     assert any(f"/jobs/j1/ s3://{BUCKET}/users/7/jobs/j1/ --size-only" in call for call in syncs)
     assert any(f"/jobs/j2/ s3://{BUCKET}/users/8/jobs/j2/ --size-only" in call for call in syncs)
     assert not any("orphan" in call for call in syncs)
@@ -121,11 +125,11 @@ def test_the_server_stops_before_anything_is_copied_and_production_comes_back_on
 
 def test_the_database_is_copied_onto_the_volume_once_and_then_marked(stack: Stack) -> None:
     stack.run()
-    copies = [call for call in stack.calls if "vtt-prod_pgdata:/from:ro" in call]
+    copies = stack.calls_with("vtt-prod_pgdata:/from:ro")
 
     assert len(copies) == 1
     assert "stop db" in "\n".join(stack.calls)
-    assert any(".vtt-pgdata-migrated" in call for call in stack.calls)
+    assert stack.calls_with(".vtt-pgdata-migrated")
 
 
 def test_a_database_already_on_the_volume_is_not_copied_again(stack: Stack) -> None:
@@ -134,7 +138,7 @@ def test_a_database_already_on_the_volume_is_not_copied_again(stack: Stack) -> N
     result = stack.run()
 
     assert result.returncode == 0, result.stderr
-    assert not any("vtt-prod_pgdata:/from:ro" in call for call in stack.calls)
+    assert not stack.calls_with("vtt-prod_pgdata:/from:ro")
 
 
 def test_an_unexpected_database_folder_on_the_volume_is_refused_not_overwritten(stack: Stack) -> None:
@@ -144,7 +148,7 @@ def test_an_unexpected_database_folder_on_the_volume_is_refused_not_overwritten(
 
     assert result.returncode == 1
     assert "not empty" in result.stderr
-    assert not any("vtt-prod_pgdata:/from:ro" in call for call in stack.calls)
+    assert not stack.calls_with("vtt-prod_pgdata:/from:ro")
     assert "PROD_MEDIA_BUCKET" not in stack.env
 
 
@@ -179,7 +183,7 @@ def test_row_counts_that_differ_after_the_move_fail_loudly(stack: Stack) -> None
 def test_cleanup_removes_the_old_volumes_only_after_a_finished_migration(stack: Stack) -> None:
     refused = stack.run("--cleanup")
     assert refused.returncode == 1
-    assert not any("volume rm" in call for call in stack.calls)
+    assert not stack.calls_with("volume rm")
 
     (stack.pgmount / ".vtt-pgdata-migrated").write_text("")
     (stack.dir / ".env").write_text(f"PROD_MEDIA_BUCKET={BUCKET}\n")
@@ -212,11 +216,11 @@ def test_it_holds_the_update_lock_so_the_timer_cannot_apply_production_meanwhile
 def test_the_bucket_check_stays_within_the_roles_users_prefix(stack: Stack) -> None:
     result = stack.run()
     assert result.returncode == 0, result.stderr
-    assert not any("head-bucket" in call for call in stack.calls)
+    assert not stack.calls_with("head-bucket")
 
 
 def test_an_unreachable_bucket_stops_the_migration_before_anything_moves(stack: Stack) -> None:
     result = stack.run(STUB_NO_BUCKET="1")
     assert result.returncode != 0
     assert "is not reachable" in result.stderr
-    assert not any(" stop" in call or "s3 sync" in call for call in stack.calls)
+    assert not stack.calls_with(" stop", "s3 sync")
