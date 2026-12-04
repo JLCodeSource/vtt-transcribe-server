@@ -59,7 +59,7 @@ mountpoint -q "$PGMOUNT" || die "$PGMOUNT is not mounted: apply OpenTofu (the da
 [ -f .release.env ] || die "production has never run here (.release.env is missing): nothing to migrate"
 account=$(aws sts get-caller-identity --query Account --output text)
 bucket="vtt-media-$account"
-aws s3api head-bucket --bucket "$bucket" >/dev/null || die "bucket $bucket is not reachable: apply OpenTofu (tofu/media.tf)"
+aws s3api list-objects-v2 --bucket "$bucket" --prefix users/ --max-keys 1 >/dev/null || die "bucket $bucket is not reachable: apply OpenTofu (tofu/media.tf)"
 
 if [ "$mode" = --cleanup ]; then
   { [ -e "$MARKER" ] && [ "$(env_value PROD_MEDIA_BUCKET)" = "$bucket" ]; } ||
