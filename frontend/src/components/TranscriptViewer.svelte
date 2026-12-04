@@ -338,7 +338,7 @@
   </div>
 
   <div class="segments">
-    {#each filteredSegments as segment (segment.start + '-' + segment.end)}
+    {#each filteredSegments as segment (segment)}
       <div class="segment" class:has-speaker={segment.speaker}>
         <div class="segment-header">
           <span class="timestamp">{formatTimeRange(segment.start, segment.end)}</span>
