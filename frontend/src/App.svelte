@@ -6,10 +6,8 @@
   import TranscriptViewer from './components/TranscriptViewer.svelte';
   import SpeakerReview from './components/SpeakerReview.svelte';
   import {
-    changePassword,
     deleteDiarization,
     deleteTranslation,
-    fetchMe,
     fetchSegments,
     fetchVersions,
     rediarize,
@@ -17,9 +15,15 @@
     setActiveDiarization,
     setAuthToken,
     translateJob,
-    verifyEmail,
   } from './api';
-  import { errorText } from './format';
+  import {
+    changeSessionPassword,
+    clearStoredSession,
+    loadAccount,
+    resolveStartup,
+    storeSession,
+    storeToken,
+  } from './lib/session';
   import Admin from './components/Admin.svelte';
   import AwaitingApproval from './components/AwaitingApproval.svelte';
   import RegistrationRequests from './components/RegistrationRequests.svelte';
@@ -70,91 +74,19 @@
   let viewLanguage = $state('original');
   let jobError = $state('');
 
-  // User-friendly error messages for OAuth errors
-  const oauthErrorMessages: Record<string, string> = {
-    oauth_failed: 'Authentication failed. Please try again or use a different login method.',
-    no_email:
-      "We couldn't retrieve your email address. Please ensure your email is visible in your provider settings and try again.",
-    invalid_provider: 'Invalid authentication provider. Please use one of the supported providers.',
-    email_unverified:
-      "Your sign-in provider did not confirm your email address, so we can't create an account from it. Please sign up with your email and a password instead.",
-    account_disabled: 'This account has been deactivated. Please contact an administrator.',
-    registration_blocked: 'This account cannot register here.',
-    account_mismatch:
-      'This email is already registered with a different login method. Please use your original login method.',
-  };
-
-  function clearStoredSession() {
-    localStorage.removeItem('access_token');
-    localStorage.removeItem('email');
-    localStorage.removeItem('username'); // left by servers before 0.4
-  }
-
   // Restore and validate session from localStorage on mount
   onMount(() => {
     (async () => {
-      // Check for OAuth callback with token in URL fragment (more secure than query params)
-      const hashParams = new URLSearchParams(window.location.hash.substring(1));
-      const tokenFromUrl = hashParams.get('token');
-      const emailFromUrl = hashParams.get('email');
-      const oauthError = hashParams.get('error');
-
-      const verifyToken = hashParams.get('verify-email');
-      if (verifyToken) {
-        clearUrlFragment();
-        try {
-          await verifyEmail(verifyToken);
-          loginNotice =
-            'Your email is confirmed. You can sign in once an administrator approves it.';
-        } catch (e: unknown) {
-          loginError = errorText(e, 'Could not confirm your email.');
+      const outcome = await resolveStartup();
+      if (outcome.kind === 'notice') loginNotice = outcome.message;
+      else if (outcome.kind === 'error') loginError = outcome.message;
+      else if (outcome.kind === 'signed-in') {
+        if (outcome.fresh) startSession(outcome.token, outcome.email);
+        else {
+          accessToken = outcome.token;
+          userEmail = outcome.email;
+          isAuthenticated = true;
         }
-        return;
-      }
-
-      if (oauthError) {
-        // Display user-friendly error message
-        loginError = oauthErrorMessages[oauthError] || `OAuth login failed: ${oauthError}`;
-        clearUrlFragment();
-        return;
-      }
-
-      if (tokenFromUrl) {
-        clearUrlFragment(); // the token must not linger in the address bar or the history
-        try {
-          // Validate the token before storing it; /auth/me also tells us the email if the fragment had none
-          const response = await fetch('/auth/me', {
-            headers: {
-              Authorization: `Bearer ${tokenFromUrl}`,
-            },
-          });
-          const email = emailFromUrl ?? (response.ok ? (await response.json()).email : null);
-          if (response.ok && email) startSession(tokenFromUrl, email);
-          else loginError = 'OAuth login failed: invalid or expired token';
-        } catch {
-          loginError = 'OAuth login failed: unable to verify token';
-        }
-        return;
-      }
-
-      // Check for stored credentials
-      const storedToken = localStorage.getItem('access_token');
-      const storedEmail = localStorage.getItem('email');
-
-      if (!storedToken || !storedEmail) {
-        return;
-      }
-
-      try {
-        await fetchMe(storedToken); // throws when the token is invalid or expired
-
-        // Token is valid - restore session
-        accessToken = storedToken;
-        userEmail = storedEmail;
-        isAuthenticated = true;
-      } catch {
-        // Invalid token, network or other errors: clear potentially stale credentials
-        clearStoredSession();
       }
     })();
   });
@@ -176,10 +108,7 @@
   });
 
   async function refreshMe(token: string) {
-    const me = await fetchMe(token);
-    isAdmin = me.is_superuser;
-    mustChangePassword = me.must_change_password;
-    isPending = me.approval === 'pending' && !me.is_superuser;
+    ({ isAdmin, mustChangePassword, isPending } = await loadAccount(token));
   }
 
   async function checkApproval() {
@@ -188,27 +117,22 @@
 
   async function handleChangePassword(current: string, next: string) {
     if (!accessToken) return;
-    adoptToken((await changePassword(accessToken, current, next)).access_token);
+    adoptToken(await changeSessionPassword(accessToken, current, next));
     mustChangePassword = false;
-  }
-
-  function clearUrlFragment() {
-    window.history.replaceState({}, document.title, window.location.pathname);
   }
 
   // Signed in (password, sign-up or OAuth): keep the token and the email for the next visit.
   function startSession(token: string, email: string) {
-    adoptToken(token);
+    storeSession(token, email);
+    accessToken = token;
     userEmail = email;
     isAuthenticated = true;
-    localStorage.setItem('email', email);
-    localStorage.removeItem('username'); // left by versions before 0.4
   }
 
   // A password change ends every older session; the server returns a new token for this one.
   function adoptToken(token: string) {
+    storeToken(token);
     accessToken = token;
-    localStorage.setItem('access_token', token);
   }
 
   async function loginWithPassword(emailValue: string, passwordValue: string): Promise<string> {
