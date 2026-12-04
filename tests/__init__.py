@@ -44,6 +44,13 @@ def tofu_resource(text: str, rtype: str, name: str) -> str:
     return match.group(1)
 
 
+def tofu_module_call(text: str, name: str) -> str:
+    """The body of `module "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
+    match = re.search(rf'^module "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
+    assert match, f"module {name} not found"
+    return match.group(1)
+
+
 def run_with_stub_bin(
     script: Path, args: tuple[str, ...], bin_dir: Path, log: Path, stdin: str = "", **env: str
 ) -> subprocess.CompletedProcess[str]:

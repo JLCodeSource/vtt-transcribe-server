@@ -7,90 +7,50 @@
 # well inside the 30 days the privacy notice gives for backups.
 # Cost (London, 2026): S3 Standard about USD 0.024 per GB-month; requests are negligible at this size.
 
-resource "aws_s3_bucket" "media" {
-  bucket = "vtt-media-${data.aws_caller_identity.backups.account_id}" # derived from the account id: none is in the repo
+# Same hardening as the backups, from modules/private_bucket. Current objects never expire here: the app's retention (per
+# job, the user's choice) decides when they go; a deleted object's noncurrent copy is kept 7 days.
+module "media_bucket" {
+  source      = "./modules/private_bucket"
+  bucket_name = "vtt-media-${data.aws_caller_identity.backups.account_id}" # derived from the account id: none is in the repo
 
-  # Production's uploads: never let a stray `destroy` remove them.
-  lifecycle {
-    prevent_destroy = true
-  }
+  lifecycle_rule_id = "drop-deleted-media"
+  noncurrent_days   = 7
+  multipart_days    = 1
 }
 
-resource "aws_s3_bucket_ownership_controls" "media" {
-  bucket = aws_s3_bucket.media.id
-  rule {
-    object_ownership = "BucketOwnerEnforced" # ACLs off
-  }
+moved {
+  from = aws_s3_bucket.media
+  to   = module.media_bucket.aws_s3_bucket.this
 }
 
-resource "aws_s3_bucket_public_access_block" "media" {
-  bucket                  = aws_s3_bucket.media.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+moved {
+  from = aws_s3_bucket_ownership_controls.media
+  to   = module.media_bucket.aws_s3_bucket_ownership_controls.this
 }
 
-resource "aws_s3_bucket_versioning" "media" {
-  bucket = aws_s3_bucket.media.id
-  versioning_configuration {
-    status = "Enabled"
-  }
+moved {
+  from = aws_s3_bucket_public_access_block.media
+  to   = module.media_bucket.aws_s3_bucket_public_access_block.this
 }
 
-# SSE-S3, as for backups: no key to manage and no per-request KMS cost; the bucket is private to this account.
-resource "aws_s3_bucket_server_side_encryption_configuration" "media" {
-  bucket = aws_s3_bucket.media.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
+moved {
+  from = aws_s3_bucket_versioning.media
+  to   = module.media_bucket.aws_s3_bucket_versioning.this
 }
 
-resource "aws_s3_bucket_policy" "media" {
-  bucket = aws_s3_bucket.media.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "TlsOnly"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [aws_s3_bucket.media.arn, "${aws_s3_bucket.media.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
-  })
-  depends_on = [aws_s3_bucket_public_access_block.media]
+moved {
+  from = aws_s3_bucket_server_side_encryption_configuration.media
+  to   = module.media_bucket.aws_s3_bucket_server_side_encryption_configuration.this
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "media" {
-  bucket     = aws_s3_bucket.media.id
-  depends_on = [aws_s3_bucket_versioning.media]
+moved {
+  from = aws_s3_bucket_policy.media
+  to   = module.media_bucket.aws_s3_bucket_policy.this
+}
 
-  # Current objects never expire here: the app's retention (per job, the user's choice) decides when they go.
-  rule {
-    id     = "drop-deleted-media"
-    status = "Enabled"
-    filter {}
-
-    noncurrent_version_expiration {
-      noncurrent_days = 7
-    }
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 1
-    }
-  }
-
-  rule {
-    id     = "remove-expired-delete-markers"
-    status = "Enabled"
-    filter {}
-
-    expiration {
-      expired_object_delete_marker = true
-    }
-  }
+moved {
+  from = aws_s3_bucket_lifecycle_configuration.media
+  to   = module.media_bucket.aws_s3_bucket_lifecycle_configuration.this
 }
 
 # The box's role (backups.tf) may list, read, write and delete media under users/, and nothing else: deleting is how
@@ -105,21 +65,21 @@ resource "aws_iam_role_policy" "media" {
         Sid       = "ListUsersPrefix"
         Effect    = "Allow"
         Action    = ["s3:ListBucket"]
-        Resource  = aws_s3_bucket.media.arn
+        Resource  = module.media_bucket.arn
         Condition = { StringLike = { "s3:prefix" = ["users/*"] } }
       },
       {
         Sid      = "ReadWriteDeleteMedia"
         Effect   = "Allow"
         Action   = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
-        Resource = "${aws_s3_bucket.media.arn}/users/*"
+        Resource = "${module.media_bucket.arn}/users/*"
       },
     ]
   })
 }
 
 output "media_bucket" {
-  value = aws_s3_bucket.media.bucket
+  value = module.media_bucket.bucket
 }
 
 # PostgreSQL's data directory lives on its own encrypted gp3 volume, not on the root disk. mount-data-volume.sh (run by
