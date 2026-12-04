@@ -23,8 +23,15 @@ def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
+def _expired(row: PersonalAccessToken) -> bool:
+    if row.expires_at is None:
+        return False
+    expires_at = row.expires_at if row.expires_at.tzinfo else row.expires_at.replace(tzinfo=UTC)  # SQLite drops the zone
+    return expires_at <= datetime.now(UTC)
+
+
 async def user_for_token(db: AsyncSession, token: str) -> User | None:
-    """The user a personal token belongs to (and note the use), or None if it is unknown or revoked.
+    """The user a personal token belongs to (and note the use), or None if it is unknown, revoked or expired.
 
     This only identifies the user. Whether they may use the API (active, approved, no password change pending) is
     decided afterwards by the same ``_require_usable`` gate every route already goes through.
@@ -32,7 +39,7 @@ async def user_for_token(db: AsyncSession, token: str) -> User | None:
     row = (
         await db.execute(select(PersonalAccessToken).where(PersonalAccessToken.token_hash == hash_token(token)))
     ).scalar_one_or_none()
-    if row is None:
+    if row is None or _expired(row):
         return None
     user = (await db.execute(select(User).where(User.id == row.user_id))).scalar_one_or_none()
     if user is None:
