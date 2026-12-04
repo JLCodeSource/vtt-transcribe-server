@@ -14,6 +14,7 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      - 'scripts/check.sh'
       - 'vtt_server/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -22,6 +23,7 @@ on:
     paths:
       - 'frontend/**'
       - '.github/workflows/frontend-ci.yml'
+      - 'scripts/check.sh'
       - 'vtt_server/**'
       - 'pyproject.toml'
       - 'uv.lock'
@@ -35,20 +37,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: 'npm'
-          cache-dependency-path: 'frontend/package-lock.json'
-
-      - name: Install frontend dependencies
-        working-directory: frontend
-        run: npm ci
-
-      - name: Run unit tests
-        working-directory: frontend
-        run: npm run test
+      # The same steps as a local run (npm ci, svelte-check, ESLint, Prettier, Vitest), in containers; a failing step is
+      # named in the summary and fails the job.
+      - name: Check (scripts/check.sh frontend)
+        run: scripts/check.sh frontend
 
   # Browser end-to-end tests download Chromium and start the backend, so they are manual (Actions tab > Run workflow)
   # until they have been re-verified against the login-required API.

@@ -38,6 +38,7 @@ class Checkout:
     """A scratch repo holding the script under test, with a stub docker first on PATH."""
 
     def __init__(self, root: Path) -> None:
+        root.mkdir(parents=True, exist_ok=True)
         self.dir = root / "repo"
         (self.dir / "scripts").mkdir(parents=True)
         (self.dir / "frontend").mkdir()
@@ -51,7 +52,7 @@ class Checkout:
         self.tmp = root / "tmp"
         self.tmp.mkdir()
 
-    def run(self, *failing: str) -> subprocess.CompletedProcess[str]:
+    def run(self, *failing: str, group: str | None = None) -> subprocess.CompletedProcess[str]:
         self.fail.write_text("".join(f"{STEPS[name]}\n" for name in failing))
         env = {
             **os.environ,
@@ -60,7 +61,13 @@ class Checkout:
             "FAKE_FAIL": str(self.fail),
             "TMPDIR": str(self.tmp),
         }
-        return subprocess.run([str(self.dir / "scripts" / "check.sh")], capture_output=True, text=True, env=env, check=False)
+        return subprocess.run(
+            [str(self.dir / "scripts" / "check.sh"), *([group] if group else [])],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+        )
 
     @property
     def docker_calls(self) -> list[str]:
