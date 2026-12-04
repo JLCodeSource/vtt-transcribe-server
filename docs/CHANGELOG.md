@@ -4,6 +4,11 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Change:** passwords are hashed with `bcrypt` directly; the unmaintained `passlib` is gone, so `bcrypt` is no longer
+  capped below 5 and the test suite needs no warning filter. The hash format is unchanged (bcrypt `$2b$`, cost 12), so
+  every existing password keeps working and nothing needs migrating. Hashing a password over 72 bytes now raises instead of
+  truncating (sign-up, change-password and administrator reset already refuse them); checking one still compares the first
+  72 bytes, so an old account is not locked out.
 - **New:** email verification. With SMTP configured, a password sign-up gets a single-use, time-limited confirmation link
   (token stored hashed) and cannot sign in until it is used (`POST /auth/verify-email`; `POST /auth/resend-verification`,
   rate-limited). Unconfirmed sign-ups expire after `VTT_UNVERIFIED_ACCOUNT_DAYS` (7). An unverified account never blocks the

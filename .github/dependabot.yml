@@ -14,9 +14,6 @@ updates:
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-major"]
-      # passlib breaks with bcrypt 5 (pyproject pins bcrypt<5 on purpose); revisit when passlib is replaced
-      - dependency-name: "bcrypt"
-        update-types: ["version-update:semver-major"]
     commit-message:
       prefix: "deps"
 
