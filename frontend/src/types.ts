@@ -226,3 +226,8 @@ export interface PersonalToken {
   /** null: never expires */
   expires_at: string | null;
 }
+
+/** The response to making a token: the only time the token itself is shown. */
+export interface CreatedToken extends PersonalToken {
+  token: string;
+}

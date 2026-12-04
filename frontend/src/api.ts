@@ -1,4 +1,5 @@
 import type {
+  CreatedToken,
   AdminUser,
   AdminUserList,
   RegistrationRequestList,
@@ -157,6 +158,9 @@ export async function deleteAccount(password: string | null): Promise<void> {
 
 // ---- personal API tokens ----
 export const fetchTokens = () => request<PersonalToken[]>('/api/tokens');
+/** Make a token; `expiresInDays` null means it never expires. */
+export const createToken = (name: string, expiresInDays: number | null) =>
+  request<CreatedToken>('/api/tokens', json('POST', { name, expires_in_days: expiresInDays }));
 
 // ---- account + admin (explicit token, so they work before setAuthToken has run) ----
 const authed = (token: string, init: RequestInit = {}): RequestInit => ({

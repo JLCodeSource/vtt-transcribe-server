@@ -3,6 +3,7 @@
   import { onMount } from 'svelte';
   import {
     changePassword,
+    createToken,
     deleteAccount,
     fetchProfile,
     fetchTokens,
@@ -24,13 +25,18 @@
   let languages: string[] = $state(TRANSLATION_LANGUAGES);
   loadLanguages().then((l) => (languages = l));
 
-  type Section = 'retention' | 'defaults' | 'key' | 'email' | 'password' | 'account' | 'page';
+  type Section =
+    'tokens' | 'retention' | 'defaults' | 'key' | 'email' | 'password' | 'account' | 'page';
 
   let profile: Profile | null = $state(null);
   // Feedback is shown inside the section that was saved, so it is clear what it refers to.
   let status: { section: Section; kind: 'success' | 'error'; text: string } | null = $state(null);
 
   let tokens: PersonalToken[] = $state([]);
+  let tokenName = $state('');
+  let tokenDays = $state('90');
+  // The token itself, shown once: it is not kept anywhere on the server and cannot be fetched again.
+  let newToken: string | null = $state(null);
 
   let mode = $state('default');
   let days = $state('7');
@@ -118,6 +124,20 @@
         keyInput = '';
       },
       'API key saved'
+    );
+  const makeToken = () =>
+    run(
+      'tokens',
+      async () => {
+        const made = await createToken(
+          tokenName.trim(),
+          tokenDays === 'never' ? null : Number(tokenDays)
+        );
+        newToken = made.token;
+        tokenName = '';
+        tokens = await fetchTokens();
+      },
+      ''
     );
   const removeKey = () => run('key', async () => load(await removeOpenAIKey()), 'API key removed');
   const savePassword = () =>
@@ -357,6 +377,39 @@
         {:else}
           <p class="muted">No tokens yet.</p>
         {/if}
+        <div class="form-grid">
+          <label class="field">
+            <span>Token name</span>
+            <input
+              type="text"
+              maxlength="100"
+              placeholder="claude desktop"
+              bind:value={tokenName}
+              aria-label="Token name"
+            />
+          </label>
+          <label class="field">
+            <span>Expires</span>
+            <select bind:value={tokenDays} aria-label="Token expiry">
+              <option value="30">In 30 days</option>
+              <option value="90">In 90 days</option>
+              <option value="365">In a year</option>
+              <option value="never">Never</option>
+            </select>
+          </label>
+        </div>
+        <div class="section-actions">
+          <button type="button" class="primary" disabled={!tokenName.trim()} onclick={makeToken}>
+            Create token
+          </button>
+        </div>
+        {#if newToken}
+          <p class="notice success" role="status">
+            Copy your new token now: it will not be shown again.
+            <code>{newToken}</code>
+          </p>
+        {/if}
+        {@render feedback('tokens')}
       </section>
 
       {#if !profile.oauth_provider}
