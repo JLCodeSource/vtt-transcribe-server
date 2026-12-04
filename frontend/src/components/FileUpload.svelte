@@ -233,9 +233,8 @@
     }
   }
 
-  const AUDIO_EXT = ['.mp3', '.wav', '.ogg', '.m4a', '.mpga'];
   const kindIcon = (file: File) =>
-    AUDIO_EXT.some((e) => file.name.toLowerCase().endsWith(e)) ? '🎧' : '🎬';
+    SUPPORTED_AUDIO_TYPES.some((e) => file.name.toLowerCase().endsWith(e)) ? '🎧' : '🎬';
   function clearFiles() {
     selectedFiles = [];
     validationError = '';
