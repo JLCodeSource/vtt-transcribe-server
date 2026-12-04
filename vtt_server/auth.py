@@ -54,6 +54,7 @@ ACCESS_TOKEN_EXPIRE_MINUTES = int(os.getenv("ACCESS_TOKEN_EXPIRE_MINUTES", "30")
 # Password hashing
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_BYTES = 72  # bcrypt ignores everything after the 72nd byte
+PASSWORD_TOO_LONG = f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
 
 
 def password_problem(password: str) -> str | None:
@@ -61,7 +62,7 @@ def password_problem(password: str) -> str | None:
     if len(password) < MIN_PASSWORD_LENGTH:
         return f"Password must be at least {MIN_PASSWORD_LENGTH} characters"
     if len(password.encode()) > MAX_PASSWORD_BYTES:
-        return f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
+        return PASSWORD_TOO_LONG
     return None
 
 
@@ -82,8 +83,7 @@ def get_password_hash(password: str) -> str:
     """Hash a password with bcrypt (cost 12). Refuses more than 72 bytes rather than silently truncating them."""
     encoded = password.encode()
     if len(encoded) > MAX_PASSWORD_BYTES:
-        msg = f"Password must be at most {MAX_PASSWORD_BYTES} bytes"
-        raise ValueError(msg)
+        raise ValueError(PASSWORD_TOO_LONG)
     return bcrypt.hashpw(encoded, bcrypt.gensalt()).decode()
 
 
