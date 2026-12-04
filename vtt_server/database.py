@@ -6,7 +6,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Iterable
 
     # For type checkers, always import the real type
     from sqlalchemy.ext.asyncio import AsyncSession as AsyncSessionType
@@ -80,6 +80,14 @@ def _add_missing_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(ddl))
 
 
+def _shared_ids(keyed: Iterable[tuple[Any, int]]) -> dict[Any, list[int]]:
+    """The ids that share a key, for each key held by more than one id (ids in the order given)."""
+    by_key: dict[Any, list[int]] = {}
+    for key, user_id in keyed:
+        by_key.setdefault(key, []).append(user_id)
+    return {key: ids for key, ids in by_key.items() if len(ids) > 1}
+
+
 class EmailCaseConflictError(RuntimeError):
     """Two accounts have emails that differ only in letter case or surrounding spaces: an operator must resolve them."""
 
@@ -101,10 +109,7 @@ def _fold_email_case(sync_conn: Any) -> None:
         (user_id, email, normalize_email(email))
         for user_id, email in sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
     ]
-    by_folded: dict[str, list[int]] = {}
-    for user_id, _, folded in accounts:
-        by_folded.setdefault(folded, []).append(user_id)
-    clashes = {email: ids for email, ids in by_folded.items() if len(ids) > 1}
+    clashes = _shared_ids((folded, user_id) for user_id, _, folded in accounts)
     if clashes:
         listed = "; ".join(f"{email}: accounts {', '.join(map(str, ids))}" for email, ids in sorted(clashes.items()))
         msg = (
@@ -140,10 +145,7 @@ def _add_oauth_subject_index(sync_conn: Any) -> None:
     linked = sync_conn.execute(
         text("SELECT id, oauth_provider, oauth_subject FROM users WHERE oauth_subject IS NOT NULL ORDER BY id")
     ).all()
-    by_account: dict[tuple[str | None, str], list[int]] = {}
-    for user_id, provider, subject in linked:
-        by_account.setdefault((provider, subject), []).append(user_id)
-    clashes = {key: ids for key, ids in by_account.items() if len(ids) > 1}
+    clashes = _shared_ids(((provider, subject), user_id) for user_id, provider, subject in linked)
     if clashes:
         listed = "; ".join(
             f"{provider}: accounts {', '.join(map(str, ids))}"
