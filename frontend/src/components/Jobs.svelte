@@ -159,7 +159,8 @@
           </div>
 
           {#if active(j)}
-            <div class="step">{stepLabel(j)}{detail(j) ? ` — ${detail(j)}` : ''}</div>
+            {@const note = detail(j)}
+            <div class="step">{stepLabel(j)}{note ? ` — ${note}` : ''}</div>
             {#if j.status === 'processing'}
               <div class="bar-row">
                 <div
