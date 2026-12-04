@@ -182,7 +182,8 @@ def memory_db() -> Iterator[OpenDb]:
     The database is in-memory SQLite, or the scratch PostgreSQL named by ``VTT_TEST_POSTGRES_URL``, emptied before and
     after each test.
     """
-    from vtt_server.models import User  # imported late: the environment above must be set first
+    from vtt_server.database import _seed_default_tier  # imported late: the environment above must be set first
+    from vtt_server.models import User
 
     metadata = User.metadata  # the models' own Base: other tests reload vtt_server.database
     engines = []
@@ -196,6 +197,7 @@ def memory_db() -> Iterator[OpenDb]:
             async with engine.begin() as conn:
                 await conn.run_sync(metadata.drop_all)  # a scratch PostgreSQL may hold a crashed run's tables
                 await conn.run_sync(metadata.create_all)
+                await conn.run_sync(_seed_default_tier)  # PostgreSQL enforces users.tier_name -> tiers; SQLite does not
             async with maker() as session:
                 await seed(session)
 
