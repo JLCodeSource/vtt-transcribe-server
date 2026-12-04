@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD, bearer
 from vtt_server.app import app
-from vtt_server.models import TranscriptionJob
+from vtt_server.models import TranscriptionJob, User
 
 
 @pytest.fixture
@@ -120,3 +120,19 @@ def test_unknown_user_404(client: TestClient) -> None:
     h = login(client, "admin")
     assert client.get("/admin/users/999", headers=h).status_code == 404
     assert client.delete("/admin/users/999", headers=h).status_code == 404
+
+
+def test_reset_password_is_refused_for_an_account_that_signs_in_with_a_provider(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    async def make_external() -> None:
+        async with three_users() as db:
+            bob = await db.get(User, 3)
+            assert bob is not None
+            bob.oauth_provider = "github"
+            await db.commit()
+
+    asyncio.run(make_external())
+    r = client.post("/admin/users/3/reset-password", headers=login(client, "admin"))
+    assert r.status_code == 400
+    assert "external provider" in r.json()["detail"]
