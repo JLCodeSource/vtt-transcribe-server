@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { errorText } from '../format';
+  import { clockLabel, errorText } from '../format';
   import type { DiarizationVersion, TranscriptSegment, VersionsResponse } from '../types';
   import { authHeaders, exportQuery } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
@@ -133,14 +133,8 @@
     });
   });
 
-  function formatTime(seconds: number): string {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-
   function formatTimeRange(start: number, end: number): string {
-    return `${formatTime(start)} - ${formatTime(end)}`;
+    return `${clockLabel(start)} - ${clockLabel(end)}`;
   }
 
   async function downloadTranscript(format: 'txt' | 'vtt' | 'srt' | 'json') {

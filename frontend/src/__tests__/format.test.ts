@@ -1,5 +1,12 @@
 import { describe, it, expect } from 'vitest';
-import { sizeLabel, usedOfLabel, retentionLabel, parseRetentionAnswer, errorText } from '../format';
+import {
+  sizeLabel,
+  usedOfLabel,
+  retentionLabel,
+  parseRetentionAnswer,
+  errorText,
+  clockLabel,
+} from '../format';
 
 describe('format helpers', () => {
   it('sizeLabel shows at least 1 KB and switches to MB at 1 MB', () => {
@@ -30,5 +37,13 @@ describe('format helpers', () => {
   it('errorText uses the message of an Error and the fallback otherwise', () => {
     expect(errorText(new Error('bad'), 'fallback')).toBe('bad');
     expect(errorText('bad', 'fallback')).toBe('fallback');
+  });
+});
+
+describe('clockLabel', () => {
+  it('pads minutes and seconds and drops fractions', () => {
+    expect(clockLabel(0)).toBe('00:00');
+    expect(clockLabel(65.9)).toBe('01:05');
+    expect(clockLabel(3725)).toBe('62:05');
   });
 });
