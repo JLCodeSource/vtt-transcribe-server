@@ -192,3 +192,37 @@ def test_a_token_in_the_query_string_cannot_open_the_websocket(client: TestClien
     ):
         pass
     assert refused.value.status_code == 401
+
+
+def days_until(expires_at: str | None) -> float:
+    from datetime import UTC, datetime
+
+    assert expires_at is not None
+    moment = datetime.fromisoformat(expires_at)
+    return (moment - datetime.now(UTC)).total_seconds() / 86400
+
+
+def make_expiring(client: TestClient, body: dict[str, object]) -> dict[str, str]:
+    return client.post("/api/tokens", json={"name": "laptop", **body}, headers=sign_in(client)).json()
+
+
+def test_a_token_expires_after_90_days_unless_told_otherwise(client: TestClient) -> None:
+    assert round(days_until(make_token(client)["expires_at"])) == 90
+
+
+@pytest.mark.parametrize("days", [30, 365])
+def test_a_token_expires_after_the_days_asked_for(client: TestClient, days: int) -> None:
+    assert round(days_until(make_expiring(client, {"expires_in_days": days})["expires_at"])) == days
+
+
+def test_a_token_can_be_made_to_never_expire(client: TestClient) -> None:
+    made = make_expiring(client, {"expires_in_days": None})
+    assert made["expires_at"] is None
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["expires_at"] is None
+
+
+@pytest.mark.parametrize("days", [0, -5, 3651])
+def test_a_nonsense_expiry_is_refused(client: TestClient, days: int) -> None:
+    r = client.post("/api/tokens", json={"name": "x", "expires_in_days": days}, headers=sign_in(client))
+    assert r.status_code == 422
+    assert client.get("/api/tokens", headers=sign_in(client)).json() == []
