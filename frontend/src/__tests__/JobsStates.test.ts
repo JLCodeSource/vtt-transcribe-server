@@ -123,3 +123,15 @@ describe('Jobs page: row states and failures', () => {
     expect(onopen).not.toHaveBeenCalled();
   });
 });
+
+describe('Jobs page: a hold policy with no day count', () => {
+  beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('does not show a retention line with a missing number', async () => {
+    fetchMock().mockResolvedValue(list([job({ retention_mode: 'hold', retention_days: null })]));
+    render(Jobs, { onopen: () => {} });
+    await screen.findByText('meeting.mp3');
+    expect(screen.queryByText(/Kept\s+days/)).toBeNull();
+  });
+});
