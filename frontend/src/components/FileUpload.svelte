@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sizeLabel } from '../format';
+  import { errorText, sizeLabel } from '../format';
   import { onMount } from 'svelte';
   import { authHeaders, fetchEngines, fetchProfile } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
@@ -215,7 +215,7 @@
         queued.push(await submitFile(file));
         selectedFiles = selectedFiles.filter((f) => f !== file);
       } catch (error) {
-        failure = `${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`;
+        failure = `${file.name}: ${errorText(error, 'Unknown error')}`;
         break;
       }
     }

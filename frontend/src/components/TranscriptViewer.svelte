@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { DiarizationVersion, TranscriptSegment, VersionsResponse } from '../types';
   import { authHeaders, exportQuery } from '../api';
+  import { errorText } from '../format';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
 
   interface Props {
@@ -64,7 +65,7 @@
     try {
       await action();
     } catch (error) {
-      translateError = error instanceof Error ? error.message : 'Something went wrong';
+      translateError = errorText(error, 'Something went wrong');
     } finally {
       busy = false;
     }
@@ -79,7 +80,7 @@
       showTranslation = true;
       targetLanguage = '';
     } catch (error) {
-      translateError = error instanceof Error ? error.message : 'Translation failed';
+      translateError = errorText(error, 'Translation failed');
     } finally {
       translating = false;
     }
@@ -170,7 +171,7 @@
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (error) {
-      alert(`Download failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Download failed: ${errorText(error, 'Unknown error')}`);
     }
   }
 </script>
