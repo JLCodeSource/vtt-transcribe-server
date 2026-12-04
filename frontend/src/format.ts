@@ -13,6 +13,9 @@ export const usedOfLabel = (used: number, cap: number | null): string =>
 /** An ISO timestamp as a date in the reader's locale. */
 export const dateLabel = (iso: string): string => new Date(iso).toLocaleDateString();
 
+/** An ISO timestamp as a date and time in the reader's locale. */
+export const dateTimeLabel = (iso: string): string => new Date(iso).toLocaleString();
+
 /** A retention policy as a short phrase: "7 days", "until you delete them", "after you download them". */
 export const retentionLabel = (policy: RetentionPolicy): string =>
   policy.mode === 'hold'

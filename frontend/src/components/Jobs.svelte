@@ -2,6 +2,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { cancelJob, deleteJob, downloadUrl, fetchJobs, setJobRetention } from '../api';
   import type { JobSummary, RetentionMode } from '../types';
+  import { dateTimeLabel } from '../format';
 
   interface Props {
     /** open a finished job for review / download */
@@ -70,7 +71,7 @@
 
   function expiry(j: JobSummary): string {
     if (!active(j) && j.retention_mode === 'keep') return 'Kept until you delete it';
-    if (j.expires_at) return `Expires ${new Date(j.expires_at).toLocaleString()}`;
+    if (j.expires_at) return `Expires ${dateTimeLabel(j.expires_at)}`;
     if (j.retention_mode === 'delete') return 'Deleted after you download it';
     if (j.retention_mode === 'hold') return `Kept ${j.retention_days ?? ''} days after it finishes`;
     return '';
