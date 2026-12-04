@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { errorText } from '../format';
   import { onDestroy, onMount } from 'svelte';
   import { cancelJob, deleteJob, downloadUrl, fetchJobs, setJobRetention } from '../api';
   import type { JobSummary, RetentionMode } from '../types';
@@ -91,7 +92,7 @@
         }
       }
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Could not load jobs';
+      error = errorText(e, 'Could not load jobs');
     }
     if (!stopped) timer = setTimeout(refresh, jobs.some(active) ? pollMs : pollMs * 5);
   }
@@ -101,7 +102,7 @@
       await fn();
       error = '';
     } catch (e: unknown) {
-      error = e instanceof Error ? e.message : 'Action failed';
+      error = errorText(e, 'Action failed');
     }
     clearTimeout(timer);
     await refresh();
