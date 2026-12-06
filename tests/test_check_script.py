@@ -1,4 +1,4 @@
-"""scripts/check.sh: one command runs every strict check in containers and names the steps that failed (bead vtt-e0x).
+"""scripts/check.sh: one command runs every strict check in containers and names the steps that failed.
 
 docker is a stub that logs each call ("<args>" per line in `calls`) and fails any call whose command contains a line of
 the `fail` file, so no container runs. The real script is copied into a scratch repo, so its working directory is the

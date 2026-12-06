@@ -1,4 +1,4 @@
-"""tofu/backups.tf: the off-box backup bucket and the instance role that writes to it (bead vtt-o7j)."""
+"""tofu/backups.tf: the off-box backup bucket and the instance role that writes to it."""
 
 import re
 

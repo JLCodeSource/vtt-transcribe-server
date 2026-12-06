@@ -91,8 +91,7 @@ def test_production_runs_the_budgeted_model_and_hostname(server: dict) -> None:
 
 
 def test_production_caps_every_ffmpeg_call_at_an_hour(server: dict) -> None:
-    """Core scales ffmpeg's timeout to the input's claimed length; the ceiling stops a file that claims days (bead
-    vtt-security-server-ffmpeg-timeout)."""
+    """Core scales ffmpeg's timeout to the input's claimed length; the ceiling stops a file that claims days."""
     assert server["environment"]["VTT_FFMPEG_TIMEOUT"] == "3600"
 
 

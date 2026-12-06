@@ -1,4 +1,4 @@
-"""restore-prod-backup.sh: restore a production backup into a SCRATCH stack and check it (bead vtt-o7j).
+"""restore-prod-backup.sh: restore a production backup into a SCRATCH stack and check it.
 
 docker is a stub that records its arguments and plays aws (downloads write small fake backup files into the mounted
 directory), pg_restore and psql, so the tests need neither Docker nor AWS.

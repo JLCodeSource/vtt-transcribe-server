@@ -51,7 +51,7 @@ services:
       - "127.0.0.1:8025:8025"
     mem_limit: 100m
 
-  # The HTTPS front (bead vtt-c7f): Let's Encrypt certificates for the hostnames in ./Caddyfile, HTTP redirected to
+  # The HTTPS front: Let's Encrypt certificates for the hostnames in ./Caddyfile, HTTP redirected to
   # HTTPS. It owns the host's 80/443 and the fixed address the server trusts for X-Forwarded-For; production's server
   # (compose.prod.yml) sits behind this same Caddy on the "prod" network. caddy_data holds the certificates and their private keys: keep it across redeploys.
   # Caddy's reverse_proxy discards any X-Forwarded-For sent by a client and sets it to the client's address

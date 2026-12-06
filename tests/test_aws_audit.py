@@ -787,7 +787,7 @@ def test_maintenance_fails_for_a_value_that_is_neither_on_nor_off(value: str) ->
     assert value in out
 
 
-# ---- user-data-off-root (vtt-storage-capacity): no user data on the box's OS drive ----
+# ---- user-data-off-root: no user data on the box's OS drive ----
 
 OFF_ROOT = "pgdata-mount /srv/vtt-pgdata\ndb-source bind:/srv/vtt-pgdata/pgdata\nmedia-store s3\nold-volumes \nstale-cache 0\n"
 

@@ -1,5 +1,5 @@
 # Memory budget for the 2 GB t3.small that runs edge and production side by side.
-# Measured 2026-12-01 (bead vtt-prod-sizing); the reasoning is in docs/AWS_EDGE.md, "What fits in 2 GB".
+# Measured on a t3.small with a synthesised 10-minute file; the reasoning is in docs/AWS_EDGE.md, "What fits in 2 GB".
 # tests/test_memory_budget.py keeps this, deploy/aws-test/compose.yml and the production compose in step.
 host_ram_mb: 1905 # `free -m` total on the t3.small
 swap_mb: 2048 # the swap file the box needs (its setup is versioned elsewhere); sizes the overshoot below

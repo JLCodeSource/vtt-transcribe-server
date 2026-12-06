@@ -154,7 +154,7 @@ resource "aws_instance" "vtt" {
 
   # First boot: install Docker, drop the versioned hardening files next to harden-host.sh (the same script and files
   # deploy.sh runs on an existing box) and run it. It is given no address: the security group (var.ssh_cidr) is the
-  # only IP allow-list, so the user's IP never lands in user_data or in ufw. The files are embedded base64-encoded so
+  # only IP allow-list, so the operator's IP never lands in user_data or in ufw. The files are embedded base64-encoded so
   # no download is needed. EC2 user_data is limited to 16 KB (tests/test_tofu_hardening.py checks the size).
   user_data = <<-EOT
     #!/bin/bash

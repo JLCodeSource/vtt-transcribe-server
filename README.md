@@ -3,14 +3,12 @@
 Server side of **vtt-transcribe**: FastAPI API (`vtt_server/`), users / OAuth / DB, the Svelte 5 web
 app (`frontend/`), and Docker / docker-compose deployment.
 
-This repo was extracted (with full git history) from
-[JLCodeSource/vtt-transcribe](https://github.com/JLCodeSource/vtt-transcribe).
-
 ## Status
 
 **Maintenance mode.** Security fixes only; no new features are planned. Issues and pull requests are welcome but may be answered slowly.
 
 - Latest release: [0.4.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.4.0) (PyPI and GHCR).
+- Dependency updates: Dependabot opens security updates only; routine version bumps are made by hand.
 - The hosted service is at https://vtt-transcribe.co.uk. The test environment at https://edge.vtt-transcribe.co.uk is not open to users.
 
 ## Install and run
@@ -82,15 +80,15 @@ How the three repos build, publish and deploy, with diagrams: [docs/ARCHITECTURE
 The dependency is one-way: the server imports `VideoTranscriber`, `AudioTranslator`, `get_logger` and
 `__version__` from `vtt_transcribe`; the core never imports the server.
 
-The server package is named **`vtt_server`** (it used to be `vtt_transcribe.api`). A regular package named
-`vtt_transcribe` cannot share its namespace with the installed core, hence the rename.
+The server package is named **`vtt_server`**, because a regular package named `vtt_transcribe` cannot share its
+namespace with the installed core.
 
 ## How the core is consumed
 
-`vtt-transcribe[sherpa]>=0.6.2` from PyPI (transcription, translation, shared speaker logic, and the key-free sherpa-onnx
+`vtt-transcribe[sherpa]>=0.7.0` from PyPI (transcription, translation, shared speaker logic, and the key-free sherpa-onnx
 diarizer: CPU, no torch, no token). Optional extra `local` adds key-free on-box Whisper and translation
-(`uv sync --extra local`). pyannote/torch was dropped to keep the install and image small.
-See [docs/DESIGN.md](docs/DESIGN.md) for the target API, job model and deployment plan.
+(`uv sync --extra local`). There is no pyannote/torch, which keeps the install and image small.
+See [docs/DESIGN.md](docs/DESIGN.md) for the job model, the API and the deployment.
 
 ## Develop
 
@@ -140,17 +138,20 @@ scripts/check.sh
 
 ## CI
 
-Four workflows. The first three are path-filtered, with superseded runs cancelled and a timeout on every job:
+Seven workflows. The first three are path-filtered, with superseded runs cancelled and a timeout on every job:
 
 | Workflow | Runs when | Does |
 |---|---|---|
 | `ci.yml` | backend files change | `ruff check` and `pytest` (one job) |
 | `docker-build-test.yml` | anything in the image changes | builds the lean image, checks it runs as non-root, starts and answers `/health`, serves the UI, protects `/api` |
 | `frontend-ci.yml` | frontend or backend files change | Vitest unit tests; the browser end-to-end job is manual (`workflow_dispatch`) |
+| `edge.yml` | every push to `main` | publishes the `edge` images and smoke-tests the live test environment (see [Edge builds](#edge-builds)) |
+| `security.yml` | every pull request, pushes to `main` and weekly | dependency audits and secret scanning |
+| `commit-check.yml` | every pull request | checks the pull request's commits against the commit rules (`scripts/check_commits.py`) |
 | `release.yml` | a `v*` tag is pushed, or by hand (dry run by default) | builds the UI and the package, tests the wheel in a clean venv, publishes to TestPyPI then PyPI (trusted publishing, reviewer-gated environments), pushes the GHCR images, creates the GitHub release |
 
 The repo is public, so standard-runner minutes are free, but run the checks above locally first: CI is a safety net, not the
-first line of testing. Only `release.yml` publishes anything.
+first line of testing. Only `release.yml` and `edge.yml` publish anything.
 
 ### Releasing
 
@@ -270,8 +271,8 @@ nobody confirms is deleted after `VTT_UNVERIFIED_ACCOUNT_DAYS` days (default 7; 
   confirmation. Signing up again for an address that is waiting on its link changes nothing about the account and sends a new link
   (the old link dies; counted against `VTT_VERIFY_RESEND_LIMIT`), and an OAuth sign-in whose provider vouches for the email takes
   the account over. A verified account is never touched. Sign-up answers `202` with the same text for a new, an unconfirmed
-  and a confirmed address, so it does not reveal which addresses have accounts (a blocked address still gets `403`). Any
-  password an unconfirmed account holds from before this change is replaced when its link is used.
+  and a confirmed address, so it does not reveal which addresses have accounts (a blocked address still gets `403`). Whatever
+  password an unconfirmed account holds is replaced when its link is used.
 - **OAuth:** the email is trusted only when the provider says it is verified (Google `email_verified`; GitHub's primary verified
   address from `/user/emails`; never Microsoft's, which is the nOAuth problem). Such accounts count as verified.
 - **With approval:** the two gates are separate and verification comes first. The Admin page shows whether each request and user
@@ -279,15 +280,14 @@ nobody confirms is deleted after `VTT_UNVERIFIED_ACCOUNT_DAYS` days (default 7; 
   The administrators are emailed about a request once its address is confirmed.
 - **Without SMTP** no link can be delivered, so sign-up asks for a password as before (`201`; `400` for a taken address),
   sign-ups are recorded as verified and administrator approval is the only check.
-- **Existing accounts** were marked verified on upgrade, so nobody is locked out.
+- **Existing accounts** from before verification existed count as verified, so an upgrade locks nobody out.
 
 ### Account approval
 
 Every new account, by password or through an OAuth provider, starts **pending**. A pending account can sign in, and the web
 app shows it a "waiting for approval" screen, but every `/api` route, `/user/jobs`, `/api-keys` and the job WebSocket answer
-`403 {"detail": "Your account is waiting for an administrator's approval."}` until an administrator approves it. Accounts that
-existed before approvals were added were marked approved on upgrade, and administrators are always approved (promoting a
-pending account approves it).
+`403 {"detail": "Your account is waiting for an administrator's approval."}` until an administrator approves it. Accounts from
+before approvals existed count as approved, and administrators are always approved (promoting a pending account approves it).
 
 The **Admin** page lists pending requests (email, how they signed up, when) with their count. For each one:
 
@@ -304,7 +304,7 @@ caps apply as before. Endpoints: [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.
 ### Login names
 
 The email is the login name; there are no usernames. Emails are trimmed and lower-cased, so they are unique in any letter
-case. On upgrading from 0.3, start-up folds the stored emails and refuses to start if two accounts' emails differ only in
+case. Start-up folds the stored emails and refuses to start if two accounts' emails differ only in
 case, naming them so an administrator can resolve them (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md)).
 
 ### Settings
@@ -359,7 +359,9 @@ Before exposing an instance to the internet:
   HTTPS on; the bundled Caddy keeps no access log.
 - Generate real `SECRET_KEY`, `ENCRYPTION_KEY` and `SESSION_SECRET` values (`scripts/generate_secrets.py`) and never reuse the examples.
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
-  `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.
+  `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`. `SESSION_SECRET` must be at least 32 characters, and must be set when
+  `ENVIRONMENT=production` (the plain compose file requires it too); in development a missing one falls back to a random
+  per-process secret with a warning, which breaks Google and GitHub sign-in across restarts.
 - Changing a password (yourself, or an administrator's reset) signs that account out everywhere: older tokens stop working.
 - The rate limits use the client's address. Behind a reverse proxy the server only sees the proxy, so uvicorn must read
   `X-Forwarded-For` from it: the image runs uvicorn with `--proxy-headers` and trusts the addresses in `FORWARDED_ALLOW_IPS`
@@ -367,24 +369,19 @@ Before exposing an instance to the internet:
   wider lets users pick their own address and dodge the limits. The proxy must also overwrite or append to `X-Forwarded-For`
   (Caddy and the bundled nginx do). `docker-compose.yml` fixes the frontend proxy at `172.30.0.10` and trusts only that;
   if the API port is also published to the internet, those direct clients are seen at their own address and are not trusted.
-- Jobs and uploads are held on the server's disk and in memory; there is no automatic retention yet, so delete jobs you no longer
-  need and size the host for the local engines (`engine=local` wants 2 GB or more).
+- Jobs and uploads are held on the server's disk (or in the S3 bucket) and in memory until their retention runs out (see
+  [Retention, deletion and backups](#retention-deletion-and-backups)). Size the host for the local engines (`engine=local`
+  wants 2 GB or more).
 - Rate limits are per process and in memory, so they reset on restart and are not shared between replicas.
 
 Report vulnerabilities privately through GitHub's "Report a vulnerability" (Security tab) rather than a public issue.
 
-## Judgment calls in the extraction
+## Notes
 
-- Dropped core-only: CLI/transcriber/chunker/diarization/handlers/formatter/translator modules, CLI tests and smoke
-  tests, sample media, `Dockerfile.diarization*` and the `cli` Docker target, PyPI/Docker-Hub/release/nox workflows,
-  release/PyPI/changelog/registry docs, `noxfile.py`, devcontainer, beads tracker, Copilot/AGENTS instructions,
-  pre-commit hooks, dependabot config.
-- `docs/USER_SETUP_GUIDE.md` (despite the name, it is a PyPI-publishing guide) was **not** kept: it belongs to the core.
-- Kept `docs/DOCKER_SETUP.md` (compose-based) alongside `docs/DOCKER_COMPOSE.md`.
-- Server Python base image moved from 3.13 to 3.12-slim; `.python-version` is 3.12.
-- `api` extra became normal dependencies; `dev`/`build` extras folded into the `dev` dependency group (the package is
+- The Python base image is 3.12-slim; `.python-version` is 3.12.
+- All dependencies are normal ones; the `dev` and `build` tooling sits in the `dev` dependency group (the package is
   published to PyPI by `release.yml`; `hatchling` is a dev dependency only for the packaging test).
 - `/health` reports this package's `version` and, separately, the core's `core_version`.
-- The Postgres DB/user names (`vtt_transcribe`, `vtt_user`) and the `vtt-transcribe-*` container names were left
-  unchanged to avoid breaking existing deployments/volumes.
-- E2E (Playwright) tests were not run locally (need browsers); backend and frontend unit tests were.
+- The PostgreSQL database and user names in the compose file (`vtt_transcribe`, `vtt_user`) and the `vtt-transcribe-*`
+  container names are fixed, so existing deployments and volumes keep working across upgrades.
+- Playwright end-to-end tests need browsers and the backend running; the backend and frontend unit tests do not.

@@ -1,4 +1,4 @@
-# Multi-stage Dockerfile for vtt-transcribe-server (API + worker images)
+# Multi-stage Dockerfile for vtt-transcribe-server (API and API+UI images)
 # The core transcription package (vtt-transcribe) is installed from PyPI as a dependency,
 # resolved in uv.lock. The CLI image lives in the public core repo.
 #

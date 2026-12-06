@@ -1,4 +1,4 @@
-"""The bounded duration probe and the local-engine length setting (bead vtt-local-duration-cap)."""
+"""The bounded duration probe and the local-engine length setting."""
 
 import stat
 from pathlib import Path

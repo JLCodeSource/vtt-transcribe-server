@@ -843,7 +843,7 @@ def test_an_unknown_length_is_let_through_and_a_hung_probe_is_refused(
     assert len(list(tmp_path.iterdir())) == 1  # only the accepted job's folder
 
 
-# ---- uploads must be audio or video: one ffmpeg probe per upload (bead vtt-security-upload-media-sniff) ----
+# ---- uploads must be audio or video: one ffmpeg probe per upload ----
 
 MP3_OUTPUT = "Input #0, mp3, from 'a.mp3':\n  Duration: 00:00:02.00, start: 0.0\n  Stream #0:0: Audio: mp3, 44100 Hz, stereo"
 SILENT_VIDEO_OUTPUT = (
@@ -912,7 +912,7 @@ def test_without_ffmpeg_the_media_check_is_skipped_like_the_length_check(
     assert post_job(client, login(client, "alice"), engine="openai", api_key="sk-test").status_code == 200
 
 
-# ---- job file names fit the 255-character database column (bead vtt-security-upload-filename-length) ----
+# ---- job file names fit the 255-character database column ----
 
 
 def post_named(client: TestClient, url: str, name: str) -> Any:

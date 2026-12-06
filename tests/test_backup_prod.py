@@ -1,4 +1,4 @@
-"""backup-prod.sh: nightly dump and files of production, uploaded with the instance role (bead vtt-o7j).
+"""backup-prod.sh: nightly dump and files of production, uploaded with the instance role.
 
 docker is replaced by a stub that records its arguments (aws, tar, pg_dump and psql all run through it), so the tests need
 neither Docker nor AWS.
