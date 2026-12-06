@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from vtt_server import database, email_verification, jobqueue, retention
@@ -195,9 +197,6 @@ def _with_edge_banner(html: str) -> str:
 
 
 if _serve_ui:
-    from fastapi.responses import HTMLResponse
-    from fastapi.staticfiles import StaticFiles
-
     class _UiFiles(StaticFiles):
         """The built UI; on an edge (``ENVIRONMENT=staging``) server every HTML page gets the test-data banner."""
 
