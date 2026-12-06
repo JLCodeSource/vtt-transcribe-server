@@ -4,6 +4,9 @@ import Admin from '../components/Admin.svelte';
 import ChangePassword from '../components/ChangePassword.svelte';
 import Navigation from '../components/Navigation.svelte';
 import { ok } from './helpers/fetchMock';
+import { installAdminFetch } from './helpers/adminFetch';
+
+let api: ReturnType<typeof installAdminFetch>['api'];
 
 const user = (over: Record<string, unknown> = {}) => ({
   id: 2,
@@ -23,12 +26,11 @@ const user = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const calls = () =>
-  (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls as Array<[string, RequestInit?]>;
+const calls = () => api.mock.calls as Array<[string, RequestInit?]>;
 
 describe('Admin', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
+    ({ api } = installAdminFetch());
     vi.stubGlobal(
       'confirm',
       vi.fn(() => true)
@@ -36,7 +38,7 @@ describe('Admin', () => {
   });
 
   it('flags an account whose email is not verified', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+    api.mockResolvedValue(
       ok({
         total: 2,
         users: [
@@ -51,7 +53,7 @@ describe('Admin', () => {
   });
 
   it('lists users with the bearer token and hides actions on your own row', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+    api.mockResolvedValue(
       ok({
         total: 2,
         users: [user(), user({ id: 1, email: 'admin@example.com', is_superuser: true })],
@@ -68,7 +70,7 @@ describe('Admin', () => {
   });
 
   it('deactivates a user and reloads', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok(user({ is_active: false })))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ is_active: false })] }));
@@ -80,7 +82,7 @@ describe('Admin', () => {
   });
 
   it('shows a temporary password once after a reset', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok({ user_id: 2, temporary_password: 'tmp-secret-123' }))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ must_change_password: true })] }));
@@ -95,7 +97,7 @@ describe('Admin', () => {
   });
 
   it('deletes only after confirmation', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValue(ok({ total: 1, users: [user()] }));
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
     render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
@@ -112,7 +114,7 @@ describe('Admin', () => {
   });
 
   it('shows the server error when an action is refused', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] })).mockResolvedValueOnce({
       ok: false,
       status: 400,
@@ -160,14 +162,12 @@ describe('Navigation admin entry', () => {
   });
 
   describe('tiers, retention and usage', () => {
-    beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+    beforeEach(() => ({ api } = installAdminFetch()));
     afterEach(() => vi.unstubAllGlobals());
 
     const row = () => screen.getByText('alice@example.com').closest('tr') as HTMLElement;
     const withUser = (over: Record<string, unknown> = {}) =>
-      (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
-        ok({ total: 1, users: [user(over)] })
-      );
+      api.mockResolvedValueOnce(ok({ total: 1, users: [user(over)] }));
 
     it("shows each user's tier, usage against the allowance and retention", async () => {
       withUser({
@@ -196,7 +196,7 @@ describe('Navigation admin entry', () => {
     });
 
     it('moves a user to the tier the administrator names', async () => {
-      const f = fetch as ReturnType<typeof vi.fn>;
+      const f = api;
       withUser();
       f.mockResolvedValueOnce(ok(user({ tier: 'extended' })));
       withUser({ tier: 'extended' });
@@ -219,7 +219,7 @@ describe('Navigation admin entry', () => {
       ['delete', { mode: 'delete', days: null }],
       ['default', { mode: 'default', days: null }],
     ])('overrides retention with "%s"', async (answer, body) => {
-      const f = fetch as ReturnType<typeof vi.fn>;
+      const f = api;
       withUser();
       f.mockResolvedValueOnce(ok(user()));
       withUser();
