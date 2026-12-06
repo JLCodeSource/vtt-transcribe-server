@@ -140,3 +140,91 @@ describe('Admin: creating a tier', () => {
     expect(screen.queryByLabelText('Days to keep results')).toBeNull();
   });
 });
+
+describe('Admin: editing a tier', () => {
+  const extended = makeTier({
+    name: 'extended',
+    storage_bytes: 5 * GB,
+    retention_mode: 'hold',
+    retention_days: 90,
+    buffer_bytes: 512 * MB,
+    user_count: 2,
+  });
+
+  beforeEach(() => {
+    ({ api, state } = installAdminFetch([makeTier({ name: 'basic', is_default: true }), extended]));
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const openEdit = async () => {
+    renderAdmin();
+    await screen.findByText('extended');
+    await fireEvent.click(screen.getByRole('button', { name: 'Edit extended' }));
+  };
+  const input = (label: string) => screen.getByLabelText(label) as HTMLInputElement;
+
+  it('fills the form with the tier in GB, MB and days and locks the name', async () => {
+    await openEdit();
+    expect(input('Name').value).toBe('extended');
+    expect(input('Name').readOnly).toBe(true);
+    expect(input('Storage (GB)').value).toBe('5');
+    expect(input('Retention').value).toBe('hold');
+    expect(input('Days to keep results').value).toBe('90');
+    expect(input('Buffer (MB)').value).toBe('512');
+  });
+
+  it('sends every setting to PATCH /admin/tiers/{name} and shows the result', async () => {
+    await openEdit();
+    api.mockResolvedValueOnce(ok(extended));
+    await type('Storage (GB)', '10');
+    await type('Buffer (MB)', '');
+    state.tiers = [state.tiers[0], { ...extended, storage_bytes: 10 * GB, buffer_bytes: null }];
+    await fireEvent.click(screen.getByRole('button', { name: 'Save tier' }));
+    await screen.findByText('10 GB');
+    const patch = calls().find((c) => c[1]?.method === 'PATCH') as [string, RequestInit];
+    expect(patch[0]).toBe('/admin/tiers/extended');
+    expect(JSON.parse(patch[1].body as string)).toEqual({
+      storage_bytes: 10 * GB,
+      retention_mode: 'hold',
+      retention_days: 90,
+      buffer_bytes: null,
+    });
+    expect(screen.queryByRole('button', { name: 'Save tier' })).toBeNull();
+  });
+
+  it('url-encodes a tier name with a space', async () => {
+    state.tiers = [makeTier({ name: 'big plan' })];
+    renderAdmin();
+    await fireEvent.click(await screen.findByRole('button', { name: 'Edit big plan' }));
+    api.mockResolvedValueOnce(ok(makeTier({ name: 'big plan' })));
+    await fireEvent.click(screen.getByRole('button', { name: 'Save tier' }));
+    await waitFor(() => expect(calls().some((c) => c[1]?.method === 'PATCH')).toBe(true));
+    expect(calls().find((c) => c[1]?.method === 'PATCH')?.[0]).toBe('/admin/tiers/big%20plan');
+  });
+
+  it('refuses a bad value before sending and shows the API error on failure', async () => {
+    await openEdit();
+    await type('Storage (GB)', '-3');
+    await fireEvent.click(screen.getByRole('button', { name: 'Save tier' }));
+    expect((await screen.findByRole('alert')).textContent).toContain('Storage (GB)');
+    expect(calls().some((c) => c[1]?.method === 'PATCH')).toBe(false);
+
+    await type('Storage (GB)', '4');
+    api.mockResolvedValueOnce({
+      ok: false,
+      status: 422,
+      json: async () => ({ detail: 'Retention is not valid' }),
+    });
+    await fireEvent.click(screen.getByRole('button', { name: 'Save tier' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('Retention is not valid')
+    );
+  });
+
+  it('closes the form on Cancel without sending anything', async () => {
+    await openEdit();
+    await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByLabelText('Storage (GB)')).toBeNull();
+    expect(calls().some((c) => c[1]?.method === 'PATCH')).toBe(false);
+  });
+});
