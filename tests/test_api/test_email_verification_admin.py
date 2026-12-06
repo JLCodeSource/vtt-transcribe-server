@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD, bearer, confirm_email
+from tests.test_api.conftest import bearer, confirm_email, sign_up_for_id
 from vtt_server.app import app
 
 UNVERIFIED = "This account's email is not verified yet, so it cannot be approved."
@@ -18,9 +18,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
 
 
 def sign_up(client: TestClient, email: str = "carol@example.com") -> int:
-    r = client.post("/auth/register", json={"email": email, "password": PASSWORD})
-    assert r.status_code == 201, r.text
-    return int(r.json()["id"])
+    return sign_up_for_id(client, email)
 
 
 def test_the_admin_sees_whether_each_request_and_user_is_verified(client: TestClient, smtp: list[Any]) -> None:

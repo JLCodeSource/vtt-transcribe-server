@@ -282,7 +282,7 @@ def test_registration_sends_the_waiting_email_when_smtp_is_configured(
 ) -> None:
     monkeypatch.setenv("VTT_REGISTER_RATE_LIMIT", "0")
     r = client.post("/auth/register", json={"email": "carol@example.com", "password": PASSWORD})
-    assert r.status_code == 201
+    assert r.status_code == 202
     # TestClient drops its loop after the request; run the pending send the way the server would
     subject, text, _body = mailer.waiting_message()
     assert text.startswith("Hello,\n")  # no login name to greet by

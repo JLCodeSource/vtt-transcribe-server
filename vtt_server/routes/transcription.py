@@ -27,6 +27,7 @@ from vtt_server.access import (
     check_capacity,
     limit_job_submission,
     owned_job,
+    owned_job_for_download,
     policy_or_422,
     public_view,
     storage_cap,
@@ -60,6 +61,8 @@ from vtt_server.upload_limit import positive_int_env
 
 # Every /api route needs a signed-in, active user; job routes additionally require owning the job (see access.owned_job).
 router = APIRouter(prefix="/api", tags=["transcription"], dependencies=[Depends(get_current_active_user)])
+# A download is a plain link, which cannot send a header, so it also takes a download ticket (see vtt_server.tickets).
+download_router = APIRouter(prefix="/api", tags=["transcription"])
 logger = get_logger(__name__)
 
 # Jobs dictionary now includes progress_updates queue for each job
@@ -1087,9 +1090,9 @@ def _render_download(job: dict[str, Any], fmt: str, language: str | None, diariz
     return {"txt": _format_as_txt, "vtt": _format_as_vtt, "srt": _format_as_srt}[fmt](segments)
 
 
-@router.get("/jobs/{job_id}/download")
+@download_router.get("/jobs/{job_id}/download")
 async def download_transcript(
-    job: dict[str, Any] = Depends(owned_job),
+    job: dict[str, Any] = Depends(owned_job_for_download),
     format: str = Query("txt", pattern="^(txt|vtt|srt|json)$"),  # noqa: A002
     language: str | None = Query(None, description="'original' (default) or the language of a stored translation"),
     diarization: str | None = Query(None, description="Diarization version id (default: the active one)"),

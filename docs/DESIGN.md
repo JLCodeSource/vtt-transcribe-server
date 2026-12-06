@@ -102,16 +102,26 @@ parameter, so tests inject the clock. Running or queued jobs are never swept.
 ### Email verification
 
 `vtt_server/email_verification.py`. A password sign-up (only while `mailer.email_configured()`, because a link needs SMTP)
-gets `users.email_verified = false` and a random token whose SHA-256 and expiry sit in `verification_token_hash` and
-`verification_expires_at`; `POST /auth/verify-email` finds the user by hash, checks expiry, marks them verified and clears the
-hash, so a link works once. `/auth/token` refuses an unverified account with 403 after the password checks out. The column's
+takes only an address: `routes/auth.register` creates the user with `email_verified = false`, a throwaway password hash nobody
+knows, and a random token whose SHA-256 and expiry sit in `verification_token_hash` and `verification_expires_at`.
+`POST /auth/verify-email` takes `{token, password}`, finds the user by hash, checks expiry, stores the password hash, marks them
+verified and clears the token, so a link works once. The password therefore comes only from whoever holds the link, which
+closes pre-hijacking: an attacker who signs up with a victim's address (and any password) cannot make the victim confirm an
+account whose password the attacker knows. The earlier design stored the sign-up password and verified it in place, which
+allowed exactly that. The link-holder choosing the password was preferred to "a repeat sign-up changes nothing", which
+would not have helped: the first sign-up alone, with the attacker's password, is the attack. The web app learns which mode
+applies from `email_verification` in `GET /oauth/providers`, hides the sign-up password field, and `#verify-email=<token>` opens
+the `ConfirmEmail` form instead of confirming at once. Without SMTP, sign-up takes a password and `201` as before. `/auth/token` refuses an unverified account with 403 after the password checks out. The column's
 server default is true, so the start-up migration (`_add_missing_columns`) marks every existing account verified. Combining
 with approval: verification is first and approval second, independent flags. The admin API exposes `email_verified`, and
 `approve` and `make-admin` return 409 for an unverified account (the `manage` CLI does not: an operator with the database is
 already trusted). The "request received" and new-request mails go out after verification, so an unconfirmed address is only
-ever sent the link. Squatting: `is_unclaimed(user)` (unverified, password) accounts hold nothing, so a new password sign-up
-(`routes/auth.register`) or a trusted OAuth identity (`routes/oauth.get_or_create_oauth_user`) deletes and replaces them; an
-unverified account can never have been used because sign-in needs verification. Unconfirmed accounts are purged by the sweep
+ever sent the link. Squatting: `is_unclaimed(user)` (unverified, password) accounts hold nothing. A repeat sign-up for one
+(`routes/auth._sign_up_by_link`) leaves it as it is and sends a fresh link (replacing the old token; per-address limit shared
+with resend), a trusted OAuth identity (`routes/oauth.get_or_create_oauth_user`) deletes and replaces it, and a confirmed
+account is never touched. Sign-up answers `202` with the same body for a new, an unconfirmed and a confirmed address, so it
+does not reveal which have accounts (blocked emails still get `403`). An unverified account can never have been used because
+sign-in needs verification. Unconfirmed accounts are purged by the sweep
 loop (`purge_unverified`). OAuth identities set `email_trusted` only for Google `email_verified` and GitHub's primary verified
 address; accounts created that way are verified.
 
@@ -166,18 +176,31 @@ All under `/api`, JSON unless noted, signed-in users only; jobs are scoped to th
 | `DELETE /jobs/{id}/translations/{language}` | delete one translation (never the original) **[done]** |
 | `PUT /jobs/{id}/diarizations/active` `{id}` / `PUT /jobs/{id}/diarizations/{id}` `{label}` / `DELETE /jobs/{id}/diarizations/{id}` | switch the active version / name a version / delete one (not the last) **[done]** |
 | `GET /jobs/{id}/speakers` | per speaker: `id`, `name`, `display_name`, `seconds`, `segment_count`, `sample_text`, up to 3 `samples` (longest turns, capped 8 s) **[done]** |
-| `GET /jobs/{id}/speakers/{sid}/clip[?start&end]` | WAV excerpt cut from the stored audio with ffmpeg (<= 15 s); plain `<audio src>` target **[done]** |
+| `GET /jobs/{id}/speakers/{sid}/clip[?start&end]` | WAV excerpt cut from the stored audio with ffmpeg (<= 15 s); plain `<audio src>` target, authorised by `?ticket=` (clip ticket) **[done]** |
+| `POST /jobs/{id}/ticket` `{purpose: clip\|download\|ws}` | a short-lived ticket for `?ticket=` (see "Tickets" below); owner or administrator, `Authorization` header only **[done]** |
 | `PUT /jobs/{id}/speakers/{sid}` `{name}` / `PUT .../speakers/names` `{names}` | rename one / many; blank clears **[done]** |
 | `POST /jobs/{id}/speakers/merge` `{source_ids, target_id}` | fold voices that are one person; target keeps its name **[done]** |
 | `POST /jobs/{id}/speakers/{sid}/split` `{segment_indices}` | move the picked lines to a new speaker (`new_speaker_id`) **[done]** |
 | `POST /jobs/{id}/rediarize` `{num_speakers}` | run diarization on the stored audio again: **adds** a version (`new_diarization`) and activates it; the others are kept **[done]** |
-| `GET /jobs/{id}/download?format=txt\|vtt\|srt\|json&language=&diarization=&bilingual=` | export one chosen pair with `Name: text` (VTT uses `<v Name>`); `bilingual=true` = original and translation together; `translated=true` is the old "latest translation" flag **[done]** |
+| `GET /jobs/{id}/download?format=txt\|vtt\|srt\|json&language=&diarization=&bilingual=` | export one chosen pair with `Name: text` (VTT uses `<v Name>`); `bilingual=true` = original and translation together; `translated=true` is the old "latest translation" flag; a plain link authorises with `?ticket=` (download ticket) **[done]** |
 | `DELETE /jobs/{id}` | forget job + delete audio **[done]** |
 
 Existing `/detect-language` and `/translate` (raw text) stay as they were. `user/jobs/*` history routes are unchanged.
 
 Decisions worth knowing:
 
+- **The login token never goes in a URL; tickets do.** An `<audio src>`, a download link and a WebSocket cannot send
+  `Authorization`, and query strings end up in proxy logs, browser history and `Referer`. So a signed-in client calls
+  `POST /api/jobs/{id}/ticket` (header only) and puts the returned random string in `?ticket=`.
+  - A ticket is bound to one user, one job and one purpose (`clip`, `download` or `ws`), is kept in server memory
+    (`vtt_server/tickets.py`; one process, like the job table) and is useless as a bearer token or on any other route.
+  - `download` and `ws` tickets last 60 seconds and are used once. A `clip` ticket lasts 5 minutes and can be used
+    repeatedly, because an audio element repeats its request on every seek; the web app asks for a new one on every play.
+  - Why a ticket on the WebSocket URL and not a first message: the same dependency, ownership check and refusal path
+    serve all three URL kinds, and a connection that fails to authenticate is refused before it is accepted.
+  - A ticket is checked against the user's current state when it is used: a deactivated or not-yet-approved account is
+    refused. Changing a password does not cancel live tickets (they are gone within 5 minutes).
+  - `?access_token=` is not read anywhere; a link that still carries one gets 401. Personal API tokens are header-only too.
 - **Split is line-based, not embedding-based.** The web app re-clusters voice embeddings in the browser; core does not
   expose embeddings, so the server lets the reviewer pick the lines that belong to someone else, and offers `rediarize`
   with a corrected `num_speakers` for the automatic route. If core later exposes embeddings (or a `split` helper) the

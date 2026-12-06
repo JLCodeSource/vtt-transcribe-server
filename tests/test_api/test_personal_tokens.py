@@ -176,14 +176,14 @@ def add_alices_job() -> None:
     versions.set_original(jobs["alices"], speakers.parse_transcript("[00:00:00 - 00:00:05] Hello"))
 
 
-def test_a_token_in_the_query_string_is_refused_but_the_header_works(client: TestClient) -> None:
+def test_a_token_in_the_query_string_is_refused_whatever_its_kind_but_the_header_works(client: TestClient) -> None:
     add_alices_job()
     made = make_token(client)
     in_url = client.get("/api/jobs/alices/versions", params={"access_token": made["token"]})
     assert in_url.status_code == 401
     assert client.get("/api/jobs/alices/versions", headers=bearer(made)).status_code == 200
     jwt = sign_in(client)["Authorization"].split(" ", 1)[1]
-    assert client.get("/api/jobs/alices/versions", params={"access_token": jwt}).status_code == 200  # session tokens still may
+    assert client.get("/api/jobs/alices/versions", params={"access_token": jwt}).status_code == 401  # login tokens too
 
 
 def test_a_token_in_the_query_string_cannot_open_the_websocket(client: TestClient) -> None:

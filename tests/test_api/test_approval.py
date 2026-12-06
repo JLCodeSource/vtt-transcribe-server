@@ -69,8 +69,7 @@ def test_the_gate_covers_the_api() -> None:
 
 def test_a_pending_account_cannot_open_the_websocket(client: TestClient) -> None:
     jobs["j1"] = {"job_id": "j1", "status": "completed", "filename": "a.wav", "user_id": 4}
-    token = sign_up(client)["Authorization"].split(" ", 1)[1]
-    with pytest.raises(WebSocketDenialResponse) as refused, client.websocket_connect(f"/ws/jobs/j1?access_token={token}"):
+    with pytest.raises(WebSocketDenialResponse) as refused, client.websocket_connect("/ws/jobs/j1", headers=sign_up(client)):
         pass
     assert refused.value.status_code == 403
     assert refused.value.json() == {"detail": WAITING}

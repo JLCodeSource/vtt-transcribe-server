@@ -257,21 +257,27 @@ when the override is cleared. While an override is set a user cannot change a jo
 ### Email verification
 
 A password sign-up must prove it can read mail sent to its address before the account can be used. With `SMTP_HOST` set, sign-up
-emails a single-use link (`<VTT_PUBLIC_URL>/#verify-email=<token>`); only the token's SHA-256 is stored. Until the link is used,
-sign-in answers `403 Check your email: ...` (after the right password, so it does not reveal who is registered). A link works
+takes only an address and emails a single-use link (`<VTT_PUBLIC_URL>/#verify-email=<token>`); only the token's SHA-256 is
+stored. **The link is also where the password is chosen**: it opens a form, and `POST /auth/verify-email` takes the token and
+the new password together. Sign-up stores no password, so nobody who types someone else's address can pick the password its
+owner then confirms. Sign-in answers `403 Check your email: ...` for an account that is still unconfirmed. A link works
 for `VTT_EMAIL_VERIFY_HOURS` (default 24); an expired or lost one is replaced from the sign-in page ("Send the link again",
 `POST /auth/resend-verification`, always `202`, limited per address by `VTT_VERIFY_RESEND_LIMIT`, default 3 an hour). A sign-up
 nobody confirms is deleted after `VTT_UNVERIFIED_ACCOUNT_DAYS` days (default 7; `0` keeps them).
 
-- **Squatting:** an unverified account never blocks the real owner. Signing up again with the same email replaces the unverified
-  account (new password, new link, the old link dies), and an OAuth sign-in whose provider vouches for the email takes it over.
-  A verified account is never displaced.
+- **Squatting and pre-hijacking:** an unverified account never blocks the real owner, and nobody else's password survives
+  confirmation. Signing up again for an address that is waiting on its link changes nothing about the account and sends a new link
+  (the old link dies; counted against `VTT_VERIFY_RESEND_LIMIT`), and an OAuth sign-in whose provider vouches for the email takes
+  the account over. A verified account is never touched. Sign-up answers `202` with the same text for a new, an unconfirmed
+  and a confirmed address, so it does not reveal which addresses have accounts (a blocked address still gets `403`). Any
+  password an unconfirmed account holds from before this change is replaced when its link is used.
 - **OAuth:** the email is trusted only when the provider says it is verified (Google `email_verified`; GitHub's primary verified
   address from `/user/emails`; never Microsoft's, which is the nOAuth problem). Such accounts count as verified.
 - **With approval:** the two gates are separate and verification comes first. The Admin page shows whether each request and user
   is verified, and approving an unverified account (or promoting it) is refused with `409`; rejecting or blocking is allowed.
   The administrators are emailed about a request once its address is confirmed.
-- **Without SMTP** no link can be delivered, so sign-ups are recorded as verified and administrator approval is the only check.
+- **Without SMTP** no link can be delivered, so sign-up asks for a password as before (`201`; `400` for a taken address),
+  sign-ups are recorded as verified and administrator approval is the only check.
 - **Existing accounts** were marked verified on upgrade, so nobody is locked out.
 
 ### Account approval
@@ -343,8 +349,12 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 Before exposing an instance to the internet:
 
 - **Serve it over HTTPS** (for example Caddy in front). Passwords and tokens are otherwise sent in clear text.
-- Audio-clip and WebSocket URLs carry the token as `?access_token=` because browsers cannot set headers there; keep HTTPS on
-  and avoid logging query strings in your proxy.
+- The login token is only ever sent in the `Authorization` header, never in a URL (`?access_token=` is refused). Speaker
+  clips, downloads from the Jobs page and WebSockets, which cannot send a header, use a ticket instead: `POST /api/jobs/{id}/ticket`
+  `{"purpose": "clip"|"download"|"ws"}` returns a random ticket for `?ticket=`, bound to that user, job and purpose. Download and
+  WebSocket tickets last 60 seconds and work once; a clip ticket lasts 5 minutes and works repeatedly (an audio element
+  asks for the same URL again on every seek). Tickets live in server memory, so they do not survive a restart. Still keep
+  HTTPS on; the bundled Caddy keeps no access log.
 - Generate real `SECRET_KEY`, `ENCRYPTION_KEY` and `SESSION_SECRET` values (`scripts/generate_secrets.py`) and never reuse the examples.
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
   `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.

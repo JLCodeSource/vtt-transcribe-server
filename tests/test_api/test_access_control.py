@@ -78,6 +78,7 @@ JOB_ROUTES = [
     ("DELETE", "/api/jobs/j1/diarizations/d1", None),
     ("DELETE", "/api/jobs/j1/translations/fr", None),
     ("POST", "/api/jobs/j1/translate", {"target_language": "fr"}),
+    ("POST", "/api/jobs/j1/ticket", {"purpose": "download"}),
 ]
 
 
@@ -123,18 +124,18 @@ def test_job_list_shows_only_own_jobs(env: Env) -> None:
     assert len(env.client.get("/api/jobs", headers=env.login("alice")).json()["jobs"]) == 1
 
 
-def test_query_token_of_another_user_is_refused_on_clips_and_not_accepted_on_downloads(env: Env) -> None:
+def test_the_login_token_in_a_url_is_refused_on_clips_and_downloads_even_for_the_owner(env: Env) -> None:
     alices_job()
-    bob = env.login("bob")["Authorization"].split(" ", 1)[1]
-    assert env.client.get("/api/jobs/j1/speakers/SPEAKER_00/clip", params={"access_token": bob}).status_code == 404
-    assert env.client.get("/api/jobs/j1/download", params={"access_token": bob}).status_code == 401  # header only
+    alice = env.login("alice")["Authorization"].split(" ", 1)[1]
+    assert env.client.get("/api/jobs/j1/speakers/SPEAKER_00/clip", params={"access_token": alice}).status_code == 401
+    assert env.client.get("/api/jobs/j1/download", params={"access_token": alice}).status_code == 401
 
 
-def test_websocket_refuses_another_users_job(env: Env) -> None:
+def test_websocket_refuses_a_login_token_in_the_url_and_a_missing_ticket(env: Env) -> None:
     alices_job()
-    token = env.login("bob")["Authorization"].split(" ", 1)[1]
-    with env.client.websocket_connect(f"/ws/jobs/j1?access_token={token}") as ws:
-        assert ws.receive_json() == {"error": "Job not found", "job_id": "j1"}
+    token = env.login("alice")["Authorization"].split(" ", 1)[1]
+    with pytest.raises(WebSocketDisconnect), env.client.websocket_connect(f"/ws/jobs/j1?access_token={token}"):
+        pass
     with pytest.raises(WebSocketDisconnect), env.client.websocket_connect("/ws/jobs/j1"):
         pass
 

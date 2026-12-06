@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { authHeaders, clipUrl, fetchEngines, setAuthToken, withToken } from '../api';
+import { authHeaders, clipUrl, fetchEngines, fetchTicket, setAuthToken } from '../api';
 
 describe('auth token on API calls', () => {
   beforeEach(() => {
@@ -34,20 +34,34 @@ describe('auth token on API calls', () => {
     expect(authHeaders()).toEqual({});
   });
 
-  it('puts the token in the query string for URLs that cannot carry headers', () => {
-    expect(withToken('/ws/jobs/j1')).toBe('/ws/jobs/j1');
-    setAuthToken('a b+c');
-    expect(withToken('/ws/jobs/j1')).toBe('/ws/jobs/j1?access_token=a%20b%2Bc');
-    expect(withToken('/x?y=1')).toBe('/x?y=1&access_token=a%20b%2Bc');
+  it('asks for a ticket with the bearer token, for one purpose on one job', async () => {
+    setAuthToken('tok');
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ticket: 'tk1', expires_in: 300 }),
+    });
+    expect(await fetchTicket('j 1', 'clip')).toBe('tk1');
+    const [url, init] = (fetch as ReturnType<typeof vi.fn>).mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('/api/jobs/j%201/ticket');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ purpose: 'clip' });
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok');
   });
 
-  it('adds the token to speaker clip URLs, with or without a time range', () => {
+  it('puts a ticket, never the login token, in speaker clip URLs, with or without a time range', async () => {
     setAuthToken('tok');
-    expect(clipUrl('j1', 'SPEAKER_00')).toBe(
-      '/api/jobs/j1/speakers/SPEAKER_00/clip?access_token=tok'
+    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: async () => ({ ticket: 'tk1', expires_in: 300 }),
+    });
+    expect(await clipUrl('j1', 'SPEAKER_00')).toBe(
+      '/api/jobs/j1/speakers/SPEAKER_00/clip?ticket=tk1'
     );
-    expect(clipUrl('j1', 'SPEAKER_00', 1, 4)).toBe(
-      '/api/jobs/j1/speakers/SPEAKER_00/clip?start=1&end=4&access_token=tok'
-    );
+    const ranged = await clipUrl('j1', 'SPEAKER_00', 1, 4);
+    expect(ranged).toBe('/api/jobs/j1/speakers/SPEAKER_00/clip?start=1&end=4&ticket=tk1');
+    expect(ranged).not.toContain('tok');
+    expect(ranged).not.toContain('access_token');
   });
 });

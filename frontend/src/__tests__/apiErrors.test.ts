@@ -223,13 +223,20 @@ describe('api.ts request shapes', () => {
     expect(last()[0]).toBe('/api/jobs/j/versions');
   });
 
-  it('builds download URLs with the token and the chosen export options', () => {
+  it('builds download URLs with a ticket, never the login token, and the chosen export options', async () => {
     api.setAuthToken('tok');
-    expect(
-      api.downloadUrl('j', 'srt', { language: 'fr', diarization: 'd1', bilingual: true })
-    ).toBe(
-      '/api/jobs/j/download?format=srt&language=fr&diarization=d1&bilingual=true&access_token=tok'
+    fetchMock().mockResolvedValue(ok({ ticket: 'tk', expires_in: 60 }));
+    const url = await api.downloadUrl('j', 'srt', {
+      language: 'fr',
+      diarization: 'd1',
+      bilingual: true,
+    });
+    expect(url).toBe(
+      '/api/jobs/j/download?format=srt&language=fr&diarization=d1&bilingual=true&ticket=tk'
     );
+    expect(url).not.toContain('tok&');
+    expect(url).not.toContain('access_token');
+    expect(JSON.parse(fetchMock().mock.calls[0][1].body)).toEqual({ purpose: 'download' });
     expect(api.exportQuery('txt')).toBe('format=txt');
   });
 });

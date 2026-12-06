@@ -151,7 +151,7 @@ def verification_message(token: str) -> tuple[str, str, str]:
 
     Without ``VTT_PUBLIC_URL`` there is no link to build, so the message carries the bare token instead.
     """
-    lead = "Please confirm this email address to finish signing up for VTT Transcribe."
+    lead = "Please confirm this email address and choose your password to finish signing up for VTT Transcribe."
     text, body = _add_link(f"Hello,\n\n{lead}", f"<p>Hello,</p><p>{lead}</p>", "Confirm my email", f"#verify-email={token}")
     if not public_url():
         text, body = f"{text}\n\nConfirmation code: {token}", f"{body}<p>Confirmation code: {html.escape(token)}</p>"

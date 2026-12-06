@@ -33,6 +33,29 @@ describe('email verification in the UI', () => {
     expect(localStorage.getItem('access_token')).toBeNull();
   });
 
+  it('signs up with the address alone when the link sets the password, and says to check email', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ providers: [], email_verification: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 202,
+        json: async () => ({ detail: 'If that address can sign up, we sent it a link.' }),
+      });
+    render(App);
+    await fireEvent.click(screen.getByRole('button', { name: /register/i }));
+    await fireEvent.input(screen.getByLabelText(/email/i), {
+      target: { value: 'carol@example.com' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+    expect(await screen.findByText(/check your email/i)).toBeTruthy();
+    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ email: 'carol@example.com' });
+    expect(fetchMock).toHaveBeenCalledTimes(2); // providers and register: no sign-in request
+    expect(localStorage.getItem('access_token')).toBeNull();
+  });
+
   it('offers to send the link again, to the address typed', async () => {
     fetchMock
       .mockResolvedValueOnce(noProviders)
@@ -61,19 +84,30 @@ describe('email verification in the UI', () => {
     expect(screen.getByRole('button', { name: /send the link again/i })).toBeTruthy();
   });
 
-  it('confirms the address from the link in the address bar', async () => {
+  async function choosePassword(password: string) {
+    await fireEvent.input(screen.getByLabelText('Password'), { target: { value: password } });
+    await fireEvent.input(screen.getByLabelText('Repeat password'), {
+      target: { value: password },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+  }
+
+  it('asks for a password from the link in the address bar, and confirms with it', async () => {
     visit('#verify-email=abc123');
     fetchMock
       .mockResolvedValueOnce(noProviders)
       .mockResolvedValueOnce(ok({ email: 'carol@example.com' }));
     render(App);
+    expect(await screen.findByRole('heading', { name: /choose your password/i })).toBeTruthy();
+    expect(fetchMock.mock.calls.find((c) => c[0] === '/auth/verify-email')).toBeUndefined();
+    await choosePassword('chosen-password-1');
     expect(await screen.findByText(/your email is confirmed/i)).toBeTruthy();
     const call = fetchMock.mock.calls.find((c) => c[0] === '/auth/verify-email');
-    expect(bodyOf(call as unknown[])).toEqual({ token: 'abc123' });
+    expect(bodyOf(call as unknown[])).toEqual({ token: 'abc123', password: 'chosen-password-1' });
     expect(window.location.hash).toBe('');
   });
 
-  it('says so when the link no longer works', async () => {
+  it('says so when the link no longer works, and keeps the form', async () => {
     visit('#verify-email=old');
     fetchMock.mockResolvedValueOnce(noProviders).mockResolvedValueOnce({
       ok: false,
@@ -81,6 +115,9 @@ describe('email verification in the UI', () => {
       json: async () => ({ detail: 'This link is not valid or has expired. Ask for a new one.' }),
     });
     render(App);
+    await screen.findByRole('heading', { name: /choose your password/i });
+    await choosePassword('chosen-password-1');
     expect(await screen.findByText(/not valid or has expired/i)).toBeTruthy();
+    expect(screen.getByLabelText('Password')).toBeTruthy();
   });
 });

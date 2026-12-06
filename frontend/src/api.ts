@@ -21,12 +21,6 @@ export const setAuthToken = (token: string | null) => {
 };
 export const authHeaders = (): Record<string, string> =>
   authToken ? { Authorization: `Bearer ${authToken}` } : {};
-/** For URLs that cannot carry headers (an <audio src>, a WebSocket): the token goes in the query string instead. */
-export const withToken = (url: string) =>
-  authToken
-    ? `${url}${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(authToken)}`
-    : url;
-
 /** Throw an Error carrying the server's `detail` message (or the status) for a response that is not ok. */
 async function throwResponseError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => ({}))) as { detail?: unknown };
@@ -51,6 +45,17 @@ const json = (method: string, body: unknown): RequestInit => ({
 });
 
 const job = (id: string) => `/api/jobs/${encodeURIComponent(id)}`;
+
+/**
+ * A short-lived ticket for one purpose on one job. An <audio src>, a download link and a WebSocket cannot send the
+ * Authorization header, and the login token must never go in a URL (proxies log them, browsers keep them), so such a
+ * URL carries `?ticket=` instead: valid for about a minute (a clip: a few minutes), for that job and purpose only.
+ */
+export const fetchTicket = async (id: string, purpose: 'clip' | 'download' | 'ws') =>
+  (await request<{ ticket: string }>(`${job(id)}/ticket`, json('POST', { purpose }))).ticket;
+
+const withTicket = (url: string, ticket: string) =>
+  `${url}${url.includes('?') ? '&' : '?'}ticket=${encodeURIComponent(ticket)}`;
 
 export const fetchEngines = () => request<EnginesResponse>('/api/engines');
 
@@ -108,10 +113,11 @@ export const translateJob = (id: string, targetLanguage: string, apiKey: string 
     json('POST', { target_language: targetLanguage, api_key: apiKey })
   );
 
-/** Playable URL for a short sample of a speaker (an <audio src>). */
-export const clipUrl = (id: string, speakerId: string, start?: number, end?: number) => {
+/** Playable URL for a short sample of a speaker (an <audio src>), with a clip ticket. */
+export const clipUrl = async (id: string, speakerId: string, start?: number, end?: number) => {
   const q = start !== undefined && end !== undefined ? `?start=${start}&end=${end}` : '';
-  return withToken(`${job(id)}/speakers/${encodeURIComponent(speakerId)}/clip${q}`);
+  const url = `${job(id)}/speakers/${encodeURIComponent(speakerId)}/clip${q}`;
+  return withTicket(url, await fetchTicket(id, 'clip'));
 };
 
 // ---- jobs queue ----
@@ -123,11 +129,12 @@ export const setJobRetention = (id: string, mode: RetentionMode, days: number | 
 export async function deleteJob(id: string): Promise<void> {
   await requestNoBody(job(id), { method: 'DELETE', headers: authHeaders() });
 }
-/** Download URL (token in the query string so a plain link works). */
+/** The file formats a transcript can be exported in. */
+export type ExportFormat = 'txt' | 'vtt' | 'srt' | 'json';
 export type ExportChoice = { language?: string; diarization?: string | null; bilingual?: boolean };
 
 /** Query string for an export of one chosen (language, diarization) combination. */
-export const exportQuery = (format: 'txt' | 'vtt' | 'srt' | 'json', choice: ExportChoice = {}) => {
+export const exportQuery = (format: ExportFormat, choice: ExportChoice = {}) => {
   const q = new URLSearchParams({ format });
   if (choice.language) q.set('language', choice.language);
   if (choice.diarization) q.set('diarization', choice.diarization);
@@ -135,11 +142,12 @@ export const exportQuery = (format: 'txt' | 'vtt' | 'srt' | 'json', choice: Expo
   return q.toString();
 };
 
-export const downloadUrl = (
-  id: string,
-  format: 'txt' | 'vtt' | 'srt' | 'json',
-  choice: ExportChoice = {}
-) => withToken(`${job(id)}/download?${exportQuery(format, choice)}`);
+/** Download URL for a plain link: it carries a one-use download ticket, so fetch it when the link is clicked. */
+export const downloadUrl = async (id: string, format: ExportFormat, choice: ExportChoice = {}) =>
+  withTicket(
+    `${job(id)}/download?${exportQuery(format, choice)}`,
+    await fetchTicket(id, 'download')
+  );
 
 // ---- profile ----
 export const fetchProfile = () => request<Profile>('/api/profile');
@@ -230,9 +238,9 @@ export const adminDecideRequest = (
     ? request<AdminUser>(`/admin/requests/${id}/approve`, authed(token, { method: 'POST' }))
     : requestNoBody(`/admin/requests/${id}/${decision}`, authed(token, { method: 'POST' }));
 
-/** Confirm an email address with the token from its link; resolves to the account. */
-export const verifyEmail = (token: string) =>
-  request<Me>('/auth/verify-email', json('POST', { token }));
+/** Confirm an email address with the token from its link, choosing the account's password; resolves to the account. */
+export const verifyEmail = (token: string, password: string) =>
+  request<Me>('/auth/verify-email', json('POST', { token, password }));
 
 /** Ask for a new confirmation link (the answer is the same whether or not the address has an account). */
 export const resendVerification = (email: string) =>

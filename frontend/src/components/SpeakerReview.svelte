@@ -25,10 +25,15 @@
   let speakerCount = $state('');
   let playing: HTMLAudioElement | null = null;
 
-  function play(speakerId: string, start?: number, end?: number) {
-    playing?.pause();
-    playing = new Audio(clipUrl(jobId, speakerId, start, end));
-    void playing.play().catch(() => (note = 'Could not play the sample.'));
+  async function play(speakerId: string, start?: number, end?: number) {
+    try {
+      const url = await clipUrl(jobId, speakerId, start, end);
+      playing?.pause();
+      playing = new Audio(url);
+      await playing.play();
+    } catch {
+      note = 'Could not play the sample.';
+    }
   }
 
   async function run(action: () => Promise<SegmentsResponse>, message: string) {

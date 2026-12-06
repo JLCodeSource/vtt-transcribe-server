@@ -4,6 +4,19 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Security:** closes a sign-up pre-hijack. With email verification on, someone could sign up with a victim's address and
+  their own password; if the victim then used the confirmation link, the account whose password the attacker knew became
+  verified. Now sign-up takes only an address and stores no password, and the confirmation link is where the person chooses
+  the password (`POST /auth/verify-email` takes `{token, password}`; the web app opens a "Choose your password" form). Any
+  password an existing unconfirmed account holds is replaced when its link is used. Sign-up answers `202` with the same text
+  for every address, and a repeat sign-up for an unconfirmed address leaves the account alone and sends a new link. Without
+  SMTP nothing changes. **API clients:** `/auth/verify-email` now requires `password`, and `/auth/register` answers `202`
+  (no body fields) when email is configured.
+- **Security:** the login token no longer goes in URLs. `?access_token=` is refused everywhere (401). Speaker clips,
+  downloads and WebSockets use `?ticket=` from the new `POST /api/jobs/{id}/ticket`: a random ticket bound to the user, job
+  and purpose, valid 60 seconds and once for downloads and WebSockets, 5 minutes and repeatedly for clips (seeking). The web
+  app asks for a ticket on every play and every download click. Download links used to answer 401 (a router-wide header
+  check ignored the query); they work again. Tickets are in memory, so a restart ends them.
 - **New:** `VTT_FFMPEG_TIMEOUT` (seconds) is an optional ceiling on every ffmpeg call. Core already applies it to its own
   calls (0.7.0); the server's upload probe and speaker-clip cut now honour it too. Production and edge compose set `3600`.
 - **Change:** a job whose ffmpeg call times out now fails with "Preparing the audio took too long and was stopped"

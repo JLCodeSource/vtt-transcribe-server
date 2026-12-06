@@ -9,7 +9,8 @@
     /** set while the account waits for its email to be confirmed: offers to send the link again */
     onresend?: (event: CustomEvent<{ email: string }>) => void;
     onlogin?: (event: CustomEvent<{ email: string; password: string }>) => void;
-    onregister?: (event: CustomEvent<{ email: string; password: string }>) => void;
+    /** password is left out when the emailed link will set it */
+    onregister?: (event: CustomEvent<{ email: string; password?: string }>) => void;
   }
 
   let { loading = false, error = '', notice = '', onresend, onlogin, onregister }: Props = $props();
@@ -18,6 +19,9 @@
   let password = $state('');
   let oauthProviders = $state<string[]>([]);
   let isRegisterMode = $state(false);
+  // Whether sign-up is confirmed by an emailed link, which is where the person chooses their password
+  let linkSetsPassword = $state(false);
+  const askForPassword = $derived(!(isRegisterMode && linkSetsPassword));
 
   onMount(async () => {
     try {
@@ -25,6 +29,7 @@
       if (response.ok) {
         const data = await response.json();
         oauthProviders = data.providers || [];
+        linkSetsPassword = data.email_verification === true;
       }
     } catch {
       // OAuth providers not available
@@ -36,7 +41,7 @@
 
     if (isRegisterMode && onregister) {
       const customEvent = new CustomEvent('register', {
-        detail: { email, password },
+        detail: askForPassword ? { email, password } : { email },
       });
       onregister(customEvent);
       return;
@@ -127,10 +132,14 @@
         />
       </div>
 
-      <div class="form-group">
-        <label for="password">Password</label>
-        <input id="password" type="password" bind:value={password} disabled={loading} required />
-      </div>
+      {#if askForPassword}
+        <div class="form-group">
+          <label for="password">Password</label>
+          <input id="password" type="password" bind:value={password} disabled={loading} required />
+        </div>
+      {:else}
+        <p class="hint">We will email you a link. You choose your password when you confirm.</p>
+      {/if}
 
       <button type="submit" disabled={loading} class="primary lg submit-button">
         {#if loading}
@@ -198,6 +207,11 @@
 
   label {
     font-weight: 600;
+    font-size: var(--text-sm);
+  }
+
+  .hint {
+    color: var(--text-muted);
     font-size: var(--text-sm);
   }
 

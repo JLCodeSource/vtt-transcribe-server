@@ -96,9 +96,13 @@ if _has_credentials("microsoft"):
 
 
 @router.get("/providers")
-async def get_providers() -> dict[str, list[str]]:
-    """Get list of enabled OAuth providers (only those with both CLIENT_ID and CLIENT_SECRET)."""
-    return {"providers": [name for name in PROVIDERS if _has_credentials(name)]}
+async def get_providers() -> dict[str, Any]:
+    """The sign-in options: enabled OAuth providers (only those with both CLIENT_ID and CLIENT_SECRET), and whether a
+    password sign-up is confirmed by an emailed link (which is where the person chooses the password)."""
+    return {
+        "providers": [name for name in PROVIDERS if _has_credentials(name)],
+        "email_verification": email_verification.verification_required(),
+    }
 
 
 def _configured_client(provider: str) -> Any:

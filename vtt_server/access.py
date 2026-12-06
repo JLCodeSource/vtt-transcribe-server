@@ -8,7 +8,11 @@ from typing import Any
 from fastapi import Depends, HTTPException, Request, status
 
 from vtt_server import retention
-from vtt_server.auth import get_current_active_user, get_current_active_user_header_or_query
+from vtt_server.auth import (
+    get_clip_user,
+    get_current_active_user,
+    get_download_user,
+)
 from vtt_server.jobqueue import ACTIVE
 from vtt_server.models import User
 
@@ -80,15 +84,29 @@ def may_access(job: dict[str, Any], user: User) -> bool:
     return bool(user.is_superuser or (job.get("user_id") is not None and job.get("user_id") == user.id))
 
 
-async def owned_job(
-    job_id: str,
-    user: User = Depends(get_current_active_user_header_or_query),
-) -> dict[str, Any]:
-    """The job, if it exists and belongs to the caller. Others get 404 so job ids cannot be probed."""
+def _owned(job_id: str, user: User) -> dict[str, Any]:
     job = _jobs().get(job_id)
     if job is None or not may_access(job, user):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
     return job
+
+
+async def owned_job(
+    job_id: str,
+    user: User = Depends(get_current_active_user),
+) -> dict[str, Any]:
+    """The job, if it exists and belongs to the caller. Others get 404 so job ids cannot be probed."""
+    return _owned(job_id, user)
+
+
+async def owned_job_for_clip(job_id: str, user: User = Depends(get_clip_user)) -> dict[str, Any]:
+    """:func:`owned_job` for the speaker clip, which an <audio src> may fetch with a clip ticket instead of a header."""
+    return _owned(job_id, user)
+
+
+async def owned_job_for_download(job_id: str, user: User = Depends(get_download_user)) -> dict[str, Any]:
+    """:func:`owned_job` for a download, which a plain link may fetch with a download ticket instead of a header."""
+    return _owned(job_id, user)
 
 
 def check_capacity(user: User) -> None:
