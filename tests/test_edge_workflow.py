@@ -112,7 +112,7 @@ def test_the_smoke_job_waits_for_the_box_then_runs_smoke_sh_expecting_the_built_
     assert "scripts/edge-smoke-wait.sh" in wait["run"]
     assert "$GITHUB_SHA" in wait["run"]
     assert "deploy/aws-test/smoke.sh" in smoke["run"]
-    assert "SMOKE_EXPECT_SERVER_SHA=\"$GITHUB_SHA\"" in smoke["run"]
+    assert 'SMOKE_EXPECT_SERVER_SHA="$GITHUB_SHA"' in smoke["run"]
     assert smoke_job()["steps"].index(wait) < smoke_job()["steps"].index(smoke)
 
 

@@ -37,8 +37,7 @@ def stubs(tmp_path: Path) -> Path:
     write_executable(bin_dir / "sleep", '#!/bin/sh\necho "sleep $*" >> "$LOG"\n')
     write_executable(
         bin_dir / "gh",
-        '#!/bin/sh\necho "gh $*" >> "$LOG"\n'
-        'case "$*" in "issue list"*) printf %s "$EXISTING_ISSUE" ;; esac\n',
+        '#!/bin/sh\necho "gh $*" >> "$LOG"\ncase "$*" in "issue list"*) printf %s "$EXISTING_ISSUE" ;; esac\n',
     )
     return bin_dir
 
