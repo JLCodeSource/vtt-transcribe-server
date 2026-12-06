@@ -71,7 +71,56 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
     ("DELETE", "/api/jobs/{job_id}/diarizations/{dia_id}"): ("owner", "JOB_ROUTES"),
     ("DELETE", "/api/jobs/{job_id}/translations/{language}"): ("owner", "JOB_ROUTES"),
     ("POST", "/api/jobs/{job_id}/translate"): ("owner", "JOB_ROUTES"),
+    ("GET", "/user/jobs/{job_id}"): ("owner", "test_access_control::test_history_routes_are_per_user"),
+    ("DELETE", "/user/jobs/{job_id}"): ("owner", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
+    ("DELETE", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
+    ("DELETE", "/api/tokens/{token_id}"): ("owner", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("WS", "/ws/jobs/{job_id}"): ("owner", "test_access_control::test_websocket_refuses_another_users_job"),
+    # Administrators only: each has a row in ADMIN_ROUTES below, which is refused to anonymous and ordinary users.
+    # Any signed-in user, acting only as themselves: the id comes from the token, so there is nothing to guess.
+    ("GET", "/api/engines"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/transcribe"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/detect-language"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/translate"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/diarize"): ("user", "test_access::test_api_requires_login"),
+    ("GET", "/api/jobs"): ("user", "test_access_control::test_job_list_shows_only_own_jobs"),
+    ("GET", "/user/jobs/"): ("user", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/user/jobs/stats/summary"): ("user", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/api-keys/"): ("user", "test_access_control::test_api_keys_are_per_user"),
+    ("POST", "/api-keys/"): ("user", "test_access_control::test_api_keys_are_per_user"),
+    ("GET", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("POST", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("GET", "/api/profile"): ("user", "test_token_of_a_deactivated_account_is_refused"),
+    ("PATCH", "/api/profile"): ("user", "test_profile"),
+    ("DELETE", "/api/profile"): ("user", "test_access_control::test_user_deleting_their_account_removes_their_data"),
+    ("PUT", "/api/profile/openai-key"): ("user", "test_profile"),
+    ("DELETE", "/api/profile/openai-key"): ("user", "test_profile"),
+    ("GET", "/auth/me"): ("user", "test_forged_and_malformed_tokens_are_refused"),
+    ("POST", "/auth/change-password"): ("user", "test_auth"),
+    # Public on purpose: sign-up and sign-in cannot need a session, and each is rate limited or gives uniform errors.
+    ("POST", "/auth/register"): ("public", "sign-up"),
+    ("POST", "/auth/token"): ("public", "sign-in"),
+    ("POST", "/auth/verify-email"): ("public", "the emailed link is the credential"),
+    ("POST", "/auth/resend-verification"): ("public", "answers the same for every address"),
+    ("GET", "/oauth/providers"): ("public", "lists which sign-in buttons to show"),
+    ("GET", "/oauth/login/{provider}"): ("public", "starts the provider sign-in"),
+    ("GET", "/oauth/callback/{provider}"): ("public", "the provider's redirect back; checks its signed state"),
+    ("GET", "/health"): ("public", "liveness probe for the load balancer"),
+    ("GET", "/"): ("public", "welcome message (moves to /api-info when the UI is served)"),
+    ("GET", "/openapi.json"): ("public", "FastAPI's own API description"),
+    ("GET", "/docs"): ("public", "FastAPI's own API docs"),
+    ("GET", "/docs/oauth2-redirect"): ("public", "FastAPI's own API docs"),
+    ("GET", "/redoc"): ("public", "FastAPI's own API docs"),
+    ("MOUNT", "/"): ("public", "the built web UI: static files, sign-in happens in the page"),
 }
+# Every /admin route in ADMIN_ROUTES below is administrators only; the table lists them by pattern so none is forgotten.
+AUDIT.update(
+    {
+        (m, p.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")): ("admin", "ADMIN_ROUTES")
+        for m, p, _ in ADMIN_ROUTES
+    }
+)
 
 
 def _walk(routes: list[BaseRoute], prefix: str = "") -> set[tuple[str, str]]:
