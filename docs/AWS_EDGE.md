@@ -540,7 +540,20 @@ step 5 (uploads made since then are only in the bucket).
 3. `cd ~/vtt-edge && ./update.sh` (or wait up to 5 minutes for the timer). It pulls the pinned release, creates the volumes
    (handing them to the server's user), and starts the database and server, waiting for their health checks.
 4. Check: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env ps`,
-   `curl -s https://vtt-transcribe.co.uk/health` (`version` is the pinned release), then `deploy/aws-test/audit.sh <ip>`.
+   `curl -s https://vtt-transcribe.co.uk/health` (`version` is the pinned release).
+5. Create the first administrator. A new production has none, and without one every sign-up waits as pending and nobody is
+   told (the server logs a warning, and `prod-admin` fails in the audit). Sign up at `https://vtt-transcribe.co.uk` with the
+   address that will administer it (or sign in with Google or GitHub, if enabled), then on the box:
+
+   ```bash
+   cd ~/vtt-edge
+   docker compose -p vtt-prod exec -T server python -m vtt_server.manage approve EMAIL
+   docker compose -p vtt-prod exec -T server python -m vtt_server.manage promote EMAIL
+   ```
+
+   `approve` accepts the waiting sign-up and `promote` grants administrator rights. Sign in again to see the admin page.
+   From then on, new sign-ups appear there as pending and each active administrator gets an email about them.
+6. Run `deploy/aws-test/audit.sh <ip>`: `prod-admin` passes once an active administrator exists.
 
 ### Upgrading and rolling back
 
@@ -793,7 +806,7 @@ address (from elsewhere `ssh` and the box checks cannot connect).
 
 A box that is correct but not finished fails some checks on purpose, and the audit is not weakened for it:
 
-- `prod-smtp` until `PROD_SMTP_HOST` is set in `.env`; `user-data-off-root` until production's database is on the data
+- `prod-smtp` until `PROD_SMTP_HOST` is set in `.env`; `prod-admin` until the first administrator exists ("First time", step 5); `user-data-off-root` until production's database is on the data
   volume (and `--cleanup` is done); `prod-images` if the release tag is not a `<version>-local` yet.
 - `banner` and `http-redirect` until DNS points at the box and Caddy has its certificate (they read the public name).
 
@@ -830,6 +843,7 @@ The edge smoke test (`smoke.sh`, see "Edge smoke test") runs `audit.sh` when giv
 | `maintenance-prod`, `maintenance-edge` (box) | Informational: each says whether that site's maintenance is `on` or `off`, and passes either way. Each fails only if its key in `.env` (`VTT_MAINTENANCE_PROD` or `_EDGE`, else the older `VTT_MAINTENANCE`) differs from what the running Caddy was created with (run `./update.sh`), or is neither `on` nor `off`. |
 | `prod-smtp` (box) | `PROD_SMTP_HOST` in `.env` is set and is not Mailpit, MailHog or loopback. Until the operator fills it in this fails, and production stays down. |
 | `prod-oauth` (box) | Optional sign-in ("Sign-in with Google and GitHub" under Production): passes with no provider set, and fails when `PROD_GOOGLE_CLIENT_ID` or `PROD_GITHUB_CLIENT_ID` is set without its secret. Prints only set or unset, never a value. |
+| `prod-admin` (box) | Production has at least one active administrator (`manage list` in the production server, counting accounts flagged `admin` and not `inactive`). Fails while there is none, or production is not running: sign-ups would wait as pending with nobody to tell. Prints the count, never an address. Fix: "First time", step 5. |
 | `timer` (box) | `vtt-edge-update.timer` is active. |
 | `backup-timer` (box) | `vtt-edge-backup.timer` is active. (That a backup actually succeeded is `backup-state/last-success`, below.) |
 | `user-data-off-root` (box) | No user data on the OS drive: `/srv/vtt-pgdata/pgdata` is on the mounted data volume (not `/`), the production database container binds exactly that folder (not a Docker volume), production's media store is `s3`, the old `vtt-prod_pgdata`, `_data` and `_uploads` volumes are gone, and `vtt-prod_jobs` holds no file older than a day. Fails until the migration and its `--cleanup` are done. |

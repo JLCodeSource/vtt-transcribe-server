@@ -309,3 +309,14 @@ check_imds_guard() {
   verdict imds-guard "$problems" "containers other than production's server can reach the instance role:" \
     "only production's server ($allowed) can reach the instance role"
 }
+
+# check_prod_admin: stdin is `manage list` from production's server (rows "<id> TAB <email> TAB <flags>", flags being
+# admin, inactive, pending). Sign-ups wait as pending until an administrator approves them, and the request-received
+# email goes to the administrators: with none, nobody hears about a request. Passes with one or more active (admin and
+# not inactive) administrators and prints only the count, never an address. Nothing readable (production down) fails too.
+check_prod_admin() {
+  admins=$(awk -F'\t' '$1 ~ /^[0-9]+$/ && NF >= 3 { flags = " " $3 " "; if (flags ~ / admin / && flags !~ / inactive /) count++ } END { print count + 0 }')
+  problem=""
+  [ "$admins" -gt 0 ] || problem=" production has no active administrator, or its accounts could not be read: sign-ups wait unseen (on the box: docker compose -p vtt-prod exec -T server python -m vtt_server.manage promote EMAIL)"
+  verdict prod-admin "$problem" "nobody can approve sign-ups:" "$admins active administrator(s)"
+}

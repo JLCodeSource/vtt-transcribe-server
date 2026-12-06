@@ -4,6 +4,10 @@
 DIR="${AUDIT_DIR:-$HOME/vtt-edge}"
 cd "$DIR" || { echo "FAIL box: $DIR not found"; exit 1; }
 
+# Production's containers (compose project vtt-prod), named once for every probe below.
+PROD_SERVER=vtt-prod-server-1
+PROD_DB=vtt-prod-db-1
+
 # env_value <KEY>: the value docker compose uses for KEY in .env, i.e. the last one (empty if absent).
 env_value() { sed -n "s/^$1=//p" .env | tail -n 1; }
 
@@ -85,11 +89,15 @@ verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metada
 jobs_volume=$(docker volume inspect --format '{{.Mountpoint}}' vtt-prod_jobs 2>/dev/null)
 {
   echo "pgdata-mount $(findmnt -n -o TARGET --target /srv/vtt-pgdata/pgdata 2>/dev/null || echo missing)"
-  echo "db-source $(docker inspect vtt-prod-db-1 --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Source}}{{end}}{{end}}' 2>/dev/null)"
-  echo "media-store $(docker inspect vtt-prod-server-1 --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VTT_MEDIA_STORE=//p')"
+  echo "db-source $(docker inspect "$PROD_DB" --format '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Type}}:{{.Source}}{{end}}{{end}}' 2>/dev/null)"
+  echo "media-store $(docker inspect "$PROD_SERVER" --format '{{range .Config.Env}}{{println .}}{{end}}' 2>/dev/null | sed -n 's/^VTT_MEDIA_STORE=//p')"
   echo "old-volumes $(docker volume ls -q | grep -xE 'vtt-prod_(pgdata|data|uploads)' | tr '\n' ' ')"
   echo "stale-cache $([ -n "$jobs_volume" ] && sudo find "$jobs_volume" -type f -mmin +1440 | wc -l)"
 } | check_user_data_off_root
+
+# Production needs an active administrator, or sign-ups wait with nobody told. `manage list` prints id, email and flags;
+# the check keeps only the count. A stopped production prints nothing, which fails.
+docker exec "$PROD_SERVER" python -m vtt_server.manage list </dev/null 2>/dev/null | check_prod_admin
 
 # Only production's server container may reach the instance role (imds-guard.sh); iptables needs root.
 { sudo iptables -S DOCKER-USER; sudo iptables -S VTT-IMDS; } 2>/dev/null | check_imds_guard
