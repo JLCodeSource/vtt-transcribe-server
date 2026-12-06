@@ -4,9 +4,10 @@ import Admin from '../components/Admin.svelte';
 import ChangePassword from '../components/ChangePassword.svelte';
 import Navigation from '../components/Navigation.svelte';
 import { ok } from './helpers/fetchMock';
-import { installAdminFetch } from './helpers/adminFetch';
+import { installAdminFetch, makeTier } from './helpers/adminFetch';
 
 let api: ReturnType<typeof installAdminFetch>['api'];
+let state: ReturnType<typeof installAdminFetch>['state'];
 
 const user = (over: Record<string, unknown> = {}) => ({
   id: 2,
@@ -32,7 +33,7 @@ const calls = () => api.mock.calls as Array<[string, RequestInit?]>;
 
 describe('Admin', () => {
   beforeEach(() => {
-    ({ api } = installAdminFetch());
+    ({ api, state } = installAdminFetch());
     vi.stubGlobal(
       'confirm',
       vi.fn(() => true)
@@ -164,7 +165,7 @@ describe('Navigation admin entry', () => {
   });
 
   describe('tiers, retention and usage', () => {
-    beforeEach(() => ({ api } = installAdminFetch()));
+    beforeEach(() => ({ api, state } = installAdminFetch()));
     afterEach(() => vi.unstubAllGlobals());
 
     const row = () => screen.getByText('alice@example.com').closest('tr') as HTMLElement;
@@ -197,22 +198,59 @@ describe('Navigation admin entry', () => {
       expect(within(row()).getByText('override')).toBeTruthy();
     });
 
-    it('moves a user to the tier the administrator names', async () => {
+    it('moves a user to the tier picked from the list', async () => {
       const f = api;
+      state.tiers = [makeTier({ name: 'basic', is_default: true }), makeTier({ name: 'extended' })];
       withUser();
       f.mockResolvedValueOnce(ok(user({ tier: 'extended' })));
       withUser({ tier: 'extended' });
-      vi.stubGlobal(
-        'prompt',
-        vi.fn(() => 'extended')
-      );
       renderAdmin();
       await screen.findByText('alice@example.com');
-      await fireEvent.click(within(row()).getByText('Change tier'));
-      await waitFor(() => expect(row().textContent).toContain('extended'));
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      expect(picker.value).toBe('basic');
+      expect(Array.from(picker.options).map((o) => o.value)).toEqual(['basic', 'extended']);
+      await fireEvent.change(picker, { target: { value: 'extended' } });
+      await waitFor(() =>
+        expect(
+          (within(row()).getByLabelText('Tier for alice@example.com') as HTMLSelectElement).value
+        ).toBe('extended')
+      );
       expect(calls()[1][0]).toBe('/admin/users/2/tier');
       expect(calls()[1][1]?.method).toBe('PUT');
       expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({ tier: 'extended' });
+      expect(screen.queryByText('Change tier')).toBeNull();
+    });
+
+    it("shows the API's refusal and puts the picker back on the user's tier", async () => {
+      state.tiers = [makeTier({ name: 'basic', is_default: true }), makeTier({ name: 'extended' })];
+      withUser();
+      api.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'Tier not found' }),
+      });
+      renderAdmin();
+      await screen.findByText('alice@example.com');
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      await fireEvent.change(picker, { target: { value: 'extended' } });
+      await waitFor(() =>
+        expect(screen.getByRole('alert').textContent).toContain('Tier not found')
+      );
+      expect(picker.value).toBe('basic');
+    });
+
+    it('still shows a tier that is missing from the list', async () => {
+      withUser({ tier: 'retired' });
+      renderAdmin();
+      await screen.findByText('alice@example.com');
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      expect(picker.value).toBe('retired');
     });
 
     it.each([
