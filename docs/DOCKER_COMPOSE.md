@@ -218,6 +218,7 @@ See `.env.example` for complete list. Key variables:
 |----------|----------|---------|-------------|
 | `OPENAI_API_KEY` | Yes | - | OpenAI API key for Whisper |
 | `SECRET_KEY` | Yes | - | JWT signing key (32+ chars) |
+| `SESSION_SECRET` | Yes | - | OAuth state cookie key (32+ chars), shared by all workers |
 | `POSTGRES_PASSWORD` | Yes | - | Database password |
 | `API_WORKERS` | No | 4 | Uvicorn worker processes |
 | `WORKER_CONCURRENCY` | No | 2 | Concurrent transcription jobs |
