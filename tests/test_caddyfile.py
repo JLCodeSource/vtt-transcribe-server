@@ -125,7 +125,11 @@ def test_the_page_is_readable_on_phones_in_light_and_dark(page: str) -> None:
 
 
 def test_the_page_knows_which_site_it_serves_from_the_snippets_second_argument(page: str) -> None:
-    assert '<body class="{args[1]}">' in page
+    assert '<body class="{args[1]}" data-vtt-maintenance>' in page  # smoke.sh and audit.sh find the page by the marker
+
+
+def test_the_title_comes_from_the_snippets_third_argument(page: str) -> None:
+    assert "<title>vtt-transcribe: {args[2]}</title>" in page
 
 
 def test_the_edge_notice_says_test_environment_and_links_production(page: str) -> None:
@@ -133,6 +137,7 @@ def test_the_edge_notice_says_test_environment_and_links_production(page: str) -
 
     assert edge, "expected an element with class edge-only"
     assert "test environment" in edge.group(0)
+    assert "down for maintenance" not in edge.group(0).lower()
     assert "not open to users" in edge.group(0)
     assert 'href="https://vtt-transcribe.co.uk"' in edge.group(0)
 
@@ -151,11 +156,11 @@ def test_each_notice_is_shown_only_on_its_own_site(page: str) -> None:
 
 
 def test_edge_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_EDGE:off} edge" in sites[f"edge.{DOMAIN}"]
+    assert "import maintenance {$VTT_MAINTENANCE_EDGE:off} edge \"test environment\"" in sites[f"edge.{DOMAIN}"]
 
 
 def test_production_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_PROD:off} prod" in sites[DOMAIN]
+    assert "import maintenance {$VTT_MAINTENANCE_PROD:off} prod \"down for maintenance\"" in sites[DOMAIN]
 
 
 def test_neither_site_reads_the_other_sites_switch(sites: dict[str, str]) -> None:
