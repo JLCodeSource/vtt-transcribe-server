@@ -80,7 +80,7 @@ def test_a_wrong_password_on_an_unverified_account_is_still_a_plain_401(client: 
 
 
 def verify(client: TestClient, token: str) -> Any:
-    return client.post("/auth/verify-email", json={"token": token})
+    return client.post("/auth/verify-email", json={"token": token, "password": PASSWORD})
 
 
 def test_the_link_verifies_the_account_once_and_then_sign_in_works(client: TestClient, smtp: list[Any]) -> None:

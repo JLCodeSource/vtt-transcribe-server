@@ -74,9 +74,17 @@ class Token(BaseModel):
 
 
 class EmailToken(BaseModel):
-    """The token from a verification link."""
+    """The token from a verification link, and the password its holder chooses for the account."""
 
     token: str
+    password: str
+
+    @field_validator("password")
+    @classmethod
+    def _password_acceptable(cls, value: str) -> str:
+        if problem := password_problem(value):
+            raise ValueError(problem)
+        return value
 
 
 class EmailAddress(BaseModel):
@@ -176,8 +184,11 @@ async def login(
 
 @router.post("/verify-email", response_model=UserResponse)
 async def verify_email(data: EmailToken, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User:
-    """Confirm an email address with the token from its link (single use; 400 when unknown, used or expired)."""
-    user = await email_verification.confirm_token(db, data.token)
+    """Confirm an email address with the token from its link and set the account's password (single use; 400 when bad).
+
+    The password comes from the person confirming, never from sign-up, so nobody else's choice survives confirmation.
+    """
+    user = await email_verification.confirm_token(db, data.token, data.password)
     if user is None:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=email_verification.BAD_LINK)
     if user.approval == APPROVAL_PENDING:

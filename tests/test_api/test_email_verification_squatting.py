@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import confirm_email
+from tests.test_api.conftest import PASSWORD, confirm_email
 from tests.test_api.test_oauth_audit import FRONTEND, callback
 from vtt_server.app import app
 from vtt_server.models import User
@@ -45,7 +45,7 @@ def test_the_real_owner_signing_up_replaces_an_unverified_account(client: TestCl
     assert sign_up(client, SQUATTER).status_code == 201
     assert sign_up(client, OWNER).status_code == 201
     confirm_email(client, smtp, EMAIL)
-    assert sign_in(client, OWNER) == 200
+    assert sign_in(client, PASSWORD) == 200
     assert sign_in(client, SQUATTER) == 401
 
 
@@ -57,14 +57,14 @@ def test_the_squatters_link_stops_working_once_the_account_is_replaced(
     sign_up(client, OWNER)
     assert len(accounts(three_users)) == 1
     old = str(first.get_body(preferencelist=("plain",)).get_content()).split("Confirmation code: ")[-1].split()[0]
-    assert client.post("/auth/verify-email", json={"token": old}).status_code == 400
+    assert client.post("/auth/verify-email", json={"token": old, "password": OWNER}).status_code == 400
 
 
 def test_a_verified_account_still_cannot_be_signed_up_over(client: TestClient, smtp: list[Any]) -> None:
     sign_up(client, SQUATTER)
     confirm_email(client, smtp, EMAIL)
     assert sign_up(client, OWNER).status_code == 400
-    assert sign_in(client, SQUATTER) == 200
+    assert sign_in(client, PASSWORD) == 200
 
 
 def test_a_verified_oauth_sign_in_takes_over_an_unverified_password_account(

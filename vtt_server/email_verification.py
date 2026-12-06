@@ -14,6 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from vtt_server import mailer
+from vtt_server.auth import get_password_hash
 from vtt_server.models import User
 
 DEFAULT_LINK_HOURS = 24
@@ -58,12 +59,17 @@ def _expired(moment: datetime | None) -> bool:
     return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)) <= datetime.now(UTC)
 
 
-async def confirm_token(db: AsyncSession, token: str) -> User | None:
-    """Mark the account the (unused, unexpired) ``token`` belongs to as verified and spend the token; None if it is no good."""
+async def confirm_token(db: AsyncSession, token: str, password: str) -> User | None:
+    """Verify the account the (unused, unexpired) ``token`` belongs to, set its password and spend the token; None if no good.
+
+    The password is the one chosen by whoever holds the link, so one picked earlier by anyone else (an attacker who signed
+    up with this address) is replaced and never works.
+    """
     query = select(User).where(User.verification_token_hash == _digest(token))
     user = (await db.execute(query)).scalar_one_or_none()
     if user is None or _expired(user.verification_expires_at):
         return None
+    user.hashed_password = get_password_hash(password)
     user.email_verified = True
     user.verification_token_hash = None
     user.verification_expires_at = None
