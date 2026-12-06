@@ -4,6 +4,14 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Security:** the server refuses to start with a `SESSION_SECRET` shorter than 32 characters, and with none when
+  `ENVIRONMENT=production`. A random per-process secret made OAuth sign-in fail across restarts and workers. Outside
+  production a missing one still falls back to a random one, with a warning. `docker-compose.yml` now requires and
+  passes `SESSION_SECRET` (it used to leave it out, so each worker had its own), and `scripts/generate_secrets.py`
+  prints one. **Upgrading:** add a `SESSION_SECRET` (32+ characters) to your `.env`.
+- **Security:** the transcript line patterns used for export no longer contain an overlapping whitespace group (CodeQL
+  `py/polynomial-redos`). Output is unchanged.
+
 ## 0.5.0
 
 Security fixes for a server open to the public. Sign-up can no longer be pre-hijacked, the login token never appears in a
