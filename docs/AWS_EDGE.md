@@ -83,6 +83,8 @@ config or the state. Don't print or copy that file.
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
+   Neither site sets `CORS_ORIGINS`: Caddy serves the UI and the API from one origin, so cross-origin browser access
+   stays off. Add the setting to the box's `.env` only if a separate site must call the API (`*` is refused).
 4. `deploy.sh` has already run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH); with DNS and
    certificates in, re-run it by hand if you deployed with `DEPLOY_SKIP_AUDIT=1`.
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
@@ -886,6 +888,13 @@ were measured on it; the budget is `deploy/aws-test/memory-budget.yml`.
   `ffmpeg -i` call (argument list, 10 s timeout; a hung probe is refused with `422`, an unreadable length is let through
   and the job reports the bad file itself). Set `0` to switch the limit off, or raise it on a bigger instance (about 1.1 GB
   per 10 minutes with diarization). For longer recordings use `engine=openai` or a bigger instance.
+- **Every ffmpeg call is bounded, and production caps it at an hour.** Core scales its conversion timeout to the length a
+  file claims (at least 60 s), so a crafted header could ask for days. Both compose files set `VTT_FFMPEG_TIMEOUT=3600`
+  (seconds), which caps core's calls and the server's own probe and speaker clip. A conversion of a real file takes a
+  small fraction of its length, so an hour never cuts off a legitimate job; a hung one is killed, the job fails with a
+  plain "took too long" message and the worker takes the next job. Change it in `compose.prod.yml` and `compose.yml`
+  together (`tests/test_prod_compose.py` and `tests/test_edge_compose.py` pin it); nothing here is deployed until the
+  next release is rolled out.
 - **Swap: 2 GB** (the box already has a 2 GB file). It is what absorbs the ~550 MB overshoot above, plus bursts. Less than
   ~1 GB breaks the budget (`tests/test_memory_budget.py` checks that the caps fit RAM plus the swap in the file).
 - **A killed server is restarted** (`restart: unless-stopped`) and re-queues the job that was running, but only

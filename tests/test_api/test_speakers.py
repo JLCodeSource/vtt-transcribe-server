@@ -125,6 +125,16 @@ class TestSpeakerEndpoints:
             r = client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip")
         assert r.status_code == 504
 
+    def test_the_ffmpeg_ceiling_shortens_the_clip_timeout(self, client, job, tmp_path, monkeypatch):
+        monkeypatch.setenv("VTT_FFMPEG_TIMEOUT", "5")
+        audio = tmp_path / "in.mp3"
+        audio.write_bytes(b"x")
+        jobs[job]["audio_path"] = str(audio)
+        proc = MagicMock(returncode=0, stdout=b"RIFFwav")
+        with patch("vtt_server.routes.speakers.subprocess.run", return_value=proc) as run:
+            assert client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip").status_code == 200
+        assert run.call_args.kwargs["timeout"] == 5
+
     def test_translate_job_keeps_speakers_and_exports_translation(self, client, job):
         client.put(f"/api/jobs/{job}/speakers/SPEAKER_00", json={"name": "Alice"})
         fake = "\n".join(
@@ -223,6 +233,24 @@ class TestPipeline:
         assert jobs["p2"]["status"] == "failed"
         assert "could not be downloaded" in jobs["p2"]["error"]  # friendly wording; the raw text stays in the log
         jobs.pop("p2")
+
+    def test_ffmpeg_timeout_fails_the_job_with_a_clear_message_and_the_next_job_still_runs(self):
+        from vtt_transcribe.ffmpeg import FFmpegTimeoutError
+
+        hang = FFmpegTimeoutError("convert to WAV: ffmpeg timed out after 60s and was killed", ["ffmpeg", "-i", "a.mp3"], 60)
+        jobs["t1"] = {"job_id": "t1", "status": "pending"}
+        jobs["t2"] = {"job_id": "t2", "status": "pending"}
+        with patch("vtt_server.routes.transcription.VideoTranscriber") as vt:
+            vt.return_value.detect_language.return_value = "en"
+            vt.return_value.transcribe.side_effect = [hang, "[00:00:00 - 00:00:10] hello"]
+            asyncio.run(_process_transcription("t1", b"x", "a.mp3", "k", False))
+            asyncio.run(_process_transcription("t2", b"x", "b.mp3", "k", False))
+        assert jobs["t1"]["status"] == "failed"
+        assert "took too long" in jobs["t1"]["error"]
+        assert "ffmpeg" not in jobs["t1"]["error"].lower()
+        assert jobs["t2"]["status"] == "completed"
+        purge_job("t1")
+        purge_job("t2")
 
 
 class TestEngineSeam:

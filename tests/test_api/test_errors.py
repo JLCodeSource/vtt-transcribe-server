@@ -1,6 +1,7 @@
 """Failure messages shown to users never leak paths, commands or library internals."""
 
 import pytest
+from vtt_transcribe.ffmpeg import FFmpegTimeoutError
 
 from vtt_server.errors import GENERIC, friendly_error
 
@@ -33,3 +34,16 @@ def test_unknown_failures_use_the_generic_message() -> None:
 
 def test_accepts_plain_strings() -> None:
     assert friendly_error("something odd") == GENERIC
+
+
+def test_a_timed_out_ffmpeg_says_it_took_too_long_not_that_the_file_is_unreadable() -> None:
+    exc = FFmpegTimeoutError(
+        "convert to WAV: ffmpeg timed out after 600s and was killed", ["ffmpeg", "-i", "/app/jobs/abc/input.mp3"], 600
+    )
+
+    message = friendly_error(exc)
+
+    assert "took too long" in message
+    assert "could not be read" not in message
+    assert "/app" not in message
+    assert "600" not in message

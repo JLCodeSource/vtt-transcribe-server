@@ -90,6 +90,12 @@ def test_production_runs_the_budgeted_model_and_hostname(server: dict) -> None:
     assert env["FRONTEND_URL"] == env["VTT_PUBLIC_URL"] == "https://vtt-transcribe.co.uk"
 
 
+def test_production_caps_every_ffmpeg_call_at_an_hour(server: dict) -> None:
+    """Core scales ffmpeg's timeout to the input's claimed length; the ceiling stops a file that claims days (bead
+    vtt-security-server-ffmpeg-timeout)."""
+    assert server["environment"]["VTT_FFMPEG_TIMEOUT"] == "3600"
+
+
 def test_postgresql_keeps_its_data_on_the_data_volume_and_never_on_the_root_disk(prod: dict) -> None:
     """/srv/vtt-pgdata/pgdata exists only on the mounted EBS volume (mount-data-volume.sh). With create_host_path off,
     compose refuses to start the database when the volume is not mounted instead of creating the folder on /."""

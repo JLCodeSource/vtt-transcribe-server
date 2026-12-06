@@ -138,7 +138,7 @@ make lint
 - **Framework**: FastAPI with async/await support
 - **Job Processing**: Asynchronous background tasks
 - **File Handling**: Temporary files cleaned up automatically
-- **CORS**: Enabled for all origins (configure for production)
+- **CORS**: Off by default; list allowed origins (never `*`) in `CORS_ORIGINS`
 
 ## Roadmap
 
@@ -157,7 +157,7 @@ This is the foundational implementation for v0.4.0. Future enhancements:
 
 For production use, configure:
 
-1. **CORS origins**: Update `app.py` to restrict origins
+1. **CORS origins**: leave `CORS_ORIGINS` empty unless a separate site calls the API, then list its origins
 2. **HTTPS**: Use a reverse proxy (nginx, Caddy)
 3. **Workers**: Run with multiple workers (`uvicorn --workers 4`)
 4. **File limits**: Configure max upload size
