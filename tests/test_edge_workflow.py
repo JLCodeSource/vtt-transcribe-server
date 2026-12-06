@@ -85,3 +85,49 @@ def test_both_the_moving_and_the_sha_tag_are_pushed_after_the_smoke_test() -> No
     assert "docker push ${{ env.IMAGE }}:${{ matrix.tag }}" in push["run"]
     assert "docker push ${{ env.IMAGE }}:${{ matrix.sha_tag }}" in push["run"]
     assert [step for step in steps[step_index("Push images") :] if pushes(step)] == [push]
+
+
+def smoke_job() -> dict:
+    return yaml.safe_load(EDGE_WORKFLOW.read_text())["jobs"]["smoke"]
+
+
+def smoke_step(name: str) -> dict:
+    (step,) = [step for step in smoke_job()["steps"] if step.get("name") == name]
+    return step
+
+
+def test_the_smoke_test_runs_after_the_images_are_published() -> None:
+    assert smoke_job()["needs"] == "edge"
+
+
+def test_the_smoke_job_may_only_read_the_code_and_write_issues() -> None:
+    assert smoke_job()["permissions"] == {"contents": "read", "issues": "write"}
+    assert "issues" not in edge_job()["permissions"]
+
+
+def test_the_smoke_job_waits_for_the_box_then_runs_smoke_sh_expecting_the_built_commit() -> None:
+    wait = smoke_step("Wait for the box to pick up the build")
+    smoke = smoke_step("Smoke-test the edge")
+
+    assert "scripts/edge-smoke-wait.sh" in wait["run"]
+    assert "$GITHUB_SHA" in wait["run"]
+    assert "deploy/aws-test/smoke.sh" in smoke["run"]
+    assert "SMOKE_EXPECT_SERVER_SHA=\"$GITHUB_SHA\"" in smoke["run"]
+    assert smoke_job()["steps"].index(wait) < smoke_job()["steps"].index(smoke)
+
+
+def test_a_failure_reports_through_one_issue_with_the_workflows_own_token() -> None:
+    report = smoke_step("Open or update the edge smoke issue")
+
+    assert report["if"] == "failure()"
+    assert "scripts/edge-smoke-issue.sh" in report["run"]
+    assert report["env"]["GH_TOKEN"] == "${{ secrets.GITHUB_TOKEN }}"
+    assert report["env"]["GH_REPO"] == "${{ github.repository }}"
+
+
+def test_no_smoke_step_reaches_into_the_box() -> None:
+    text = "\n".join(step.get("run", "") for step in smoke_job()["steps"])
+
+    for forbidden in ("ssh", "SMOKE_AUDIT", "scp", "aws "):
+        assert forbidden not in text
+    assert "https://edge.vtt-transcribe.co.uk" in smoke_job()["env"]["EDGE_URL"]
