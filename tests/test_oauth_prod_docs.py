@@ -1,4 +1,4 @@
-"""docs/AWS_EDGE.md tells the maintainer the exact callback URLs to register: they must be the ones the routes serve."""
+"""docs/AWS_EDGE.md tells the operator the exact callback URLs to register: they must be the ones the routes serve."""
 
 from pathlib import Path
 

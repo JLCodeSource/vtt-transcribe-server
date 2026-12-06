@@ -1,4 +1,4 @@
-"""scripts/check_commits.py: the commit rules for a pull request's own commits (beads vtt-z6b, vtt-commit-lint-no-empty)."""
+"""scripts/check_commits.py: the commit rules for a pull request's own commits."""
 
 from __future__ import annotations
 

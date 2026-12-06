@@ -1,4 +1,4 @@
-"""prune-images.sh: after each update the box removes the Docker images nothing uses (bead vtt-edge-image-cleanup).
+"""prune-images.sh: after each update the box removes the Docker images nothing uses.
 
 docker is a stub over two text files: `images` ("<id> <repository>:<tag>" per image, as `docker image ls` lists them)
 and `containers` ("<container id> <image id>", running or stopped). `docker image rm` logs its argument and drops the

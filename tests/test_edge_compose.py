@@ -76,7 +76,7 @@ def test_the_caddyfile_is_mounted_read_only_and_the_acme_email_comes_from_env(st
 
 
 def test_the_edge_server_is_capped_so_it_leaves_room_for_production_on_2_gb(stack: dict) -> None:
-    """Measured 2026-12-01 (bead vtt-prod-sizing): a 10-minute local job peaks at ~1.1 GB, so edge may not hold 1.5 GB."""
+    """Measured 2026-12-01: a 10-minute local job peaks at ~1.1 GB, so edge may not hold 1.5 GB."""
     server = stack["services"]["server"]
 
     assert server["mem_limit"] == "600m"
