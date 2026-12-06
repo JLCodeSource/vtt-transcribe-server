@@ -1,9 +1,15 @@
 """CORS: no cross-origin access unless an origin is listed in CORS_ORIGINS, and never ``*`` with credentials."""
 
+import re
+from pathlib import Path
+
 import pytest
+import yaml
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from tests import EDGE_COMPOSE, PROD_COMPOSE
+from vtt_server.app import app
 from vtt_server.cors import configure_cors
 
 LISTED = "https://app.example.test"
@@ -51,8 +57,6 @@ def test_a_wildcard_is_refused_at_start_up(raw: str) -> None:
 
 
 def test_the_real_app_allows_no_foreign_origin_by_default() -> None:
-    from vtt_server.app import app
-
     reply = TestClient(app).get("/health", headers={"Origin": FOREIGN})
     assert "access-control-allow-origin" not in reply.headers
     preflight = TestClient(app).options(
@@ -63,10 +67,6 @@ def test_the_real_app_allows_no_foreign_origin_by_default() -> None:
 
 def test_production_and_edge_set_no_extra_origins() -> None:
     """Characterisation: Caddy serves the UI and API from one origin, so neither box lists a CORS origin."""
-    import yaml
-
-    from tests import EDGE_COMPOSE, PROD_COMPOSE
-
     for path in (EDGE_COMPOSE, PROD_COMPOSE):
         stack = yaml.safe_load(path.read_text())
         assert "CORS_ORIGINS" not in stack["services"]["server"]["environment"], path.name
@@ -77,8 +77,6 @@ def test_the_shipped_dev_config_allows_no_origin_by_default() -> None:
     """The Vite dev server proxies /api, so even local development needs no CORS origin."""
     import re
     from pathlib import Path
-
-    import yaml
 
     root = Path(__file__).parent.parent
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
