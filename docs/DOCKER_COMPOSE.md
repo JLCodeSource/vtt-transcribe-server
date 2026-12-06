@@ -1,6 +1,6 @@
 # Docker Compose Setup Guide
 
-This guide explains how to run vtt-transcribe using Docker Compose for local development with a complete stack (API, database, and optional frontend).
+This guide explains how to run vtt-transcribe-server with Docker Compose: the API, PostgreSQL, a local mail relay and an optional frontend.
 
 ## Quick Start
 
@@ -13,8 +13,6 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
    ```bash
    # Install API extras (includes cryptography package)
    uv sync
-   # OR use the make command
-   # make install-api
    
    # Use the built-in secret generator
    uv run python scripts/generate_secrets.py
@@ -29,6 +27,7 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
    # Generated secrets - Add these to your .env file
    SECRET_KEY=<random-hex-string>
    ENCRYPTION_KEY=<base64-fernet-key>
+   SESSION_SECRET=<random-hex-string>
    ```
 
 3. **Edit `.env` and set required variables:**
@@ -42,11 +41,14 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
    # REQUIRED: Paste the ENCRYPTION_KEY from generator output
    ENCRYPTION_KEY=paste-generated-encryption-key-here
    
+   # Also paste SESSION_SECRET (it signs the OAuth sign-in session)
+   SESSION_SECRET=paste-generated-session-secret-here
+
    # REQUIRED: Generate a secure password for the database
    POSTGRES_PASSWORD=choose-a-secure-password
    ```
    
-   ⚠️ **All variables above are REQUIRED**. Docker Compose will fail to start if any are missing.
+   `OPENAI_API_KEY`, `SECRET_KEY`, `ENCRYPTION_KEY` and `POSTGRES_PASSWORD` are required: Docker Compose refuses to start if any is missing.
 
 4. **Start services:**
    ```bash
@@ -64,6 +66,7 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
 
    You should see:
    - `vtt-transcribe-db` (healthy)
+   - `vtt-transcribe-mail`
    - `vtt-transcribe-api` (healthy)
    - `vtt-transcribe-frontend` (if using --profile frontend)
 
@@ -76,23 +79,20 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
 
 ```
 ┌─────────────┐
-│  Frontend   │ (Optional, port 3000)
-│Svelte + Vite│
-│ TypeScript  │
+│  Frontend   │ (optional, port 3000: nginx serving the built web app
+│ nginx+Svelte│  and proxying /api and /ws to the API)
 └──────┬──────┘
        │
        ▼
 ┌─────────────┐      ┌──────────────┐
 │  API Server │◄────►│  PostgreSQL  │
 │  FastAPI    │      │  Database    │
-└──────┬──────┘      └──────────────┘
-       │                     ▲
-       │                     │
-       ▼                     │
-┌─────────────┐             │
-│   Worker    │─────────────┘
-│  Background │
-│    Jobs     │
+│  + job queue│      └──────────────┘
+└──────┬──────┘
+       │
+       ▼
+┌─────────────┐
+│ Mail relay  │ (Postfix, reachable from the other containers only)
 └─────────────┘
 ```
 
@@ -102,7 +102,7 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
 - **Port:** 5432
 - **Credentials:** See `.env` file
 - **Data:** Persisted in `postgres_data` volume
-- **Schema:** created and upgraded by the API itself at startup (`vtt_server.database.init_db`: missing tables and columns are added). There is no SQL init script; one used to ship in `docker/` and its UUID-keyed tables did not match the application, so sign-up failed on a fresh database
+- **Schema:** created and upgraded by the API itself at startup (`vtt_server.database.init_db`: missing tables and columns are added). There is no SQL init script.
 
 ### API Server (FastAPI)
 - **Port:** 8000
@@ -110,15 +110,17 @@ This guide explains how to run vtt-transcribe using Docker Compose for local dev
 - **Health:** http://localhost:8000/health
 - **Docs:** http://localhost:8000/docs
 
-### Worker
-- **Purpose:** Processes transcription jobs in background
-- **Concurrency:** Configurable via `WORKER_CONCURRENCY`
-- **Shares:** Same database and uploads volume as API
+### Job queue
+There is no separate worker service. The API process runs one job at a time, in order, from a queue stored in the
+database; run a single API container.
+
+### Mail relay
+- **Service:** `mail` (Postfix). It delivers mail itself, or through `RELAYHOST` if set. Set `SMTP_HOST` to use your own server instead.
 
 ### Frontend (Optional)
 - **Port:** 3000
 - **Enable:** Add `--profile frontend` to docker compose commands
-- **Status:** To be implemented (placeholder service)
+- **What it is:** nginx serving the built web app and proxying `/api` and `/ws` to the API (the API can also serve the UI itself, in the `api-ui` image)
 
 ## Common Operations
 
@@ -176,18 +178,11 @@ docker compose exec api python -c "import vtt_transcribe; print(vtt_transcribe._
 
 ## Development Workflow
 
-### Hot Reload (Development Mode)
-Edit `.env`:
-```bash
-API_RELOAD=true
-```
-
-Then restart:
+### Rebuild after a code change
 ```bash
 docker compose up -d --build api
 ```
-
-Changes to Python code will auto-reload the API server.
+For live reload while editing, run the server and the Vite dev server from a checkout instead (see the README, "Develop").
 
 ### Running Tests
 ```bash
@@ -219,14 +214,15 @@ See `.env.example` for complete list. Key variables:
 | `OPENAI_API_KEY` | Yes | - | OpenAI API key for Whisper |
 | `SECRET_KEY` | Yes | - | JWT signing key (32+ chars) |
 | `POSTGRES_PASSWORD` | Yes | - | Database password |
-| `API_WORKERS` | No | 4 | Uvicorn worker processes |
-| `WORKER_CONCURRENCY` | No | 2 | Concurrent transcription jobs |
+| `SESSION_SECRET` | Recommended | random per start | Signs the OAuth sign-in session; set it so sessions survive a restart |
+| `ENCRYPTION_KEY` | Yes | - | Fernet key protecting stored API keys |
 | `LOG_LEVEL` | No | INFO | Logging verbosity |
 
 ## Volumes
 
 - **postgres_data:** Database files (persistent)
-- **upload_data:** Uploaded audio/video files
+- **job_data:** Uploaded audio and job files (`VTT_DATA_DIR`), so queued jobs survive a restart
+- **upload_data:** Scratch upload directory
 - **./logs:** Application logs (bind mount to host)
 
 ## Networking
@@ -241,7 +237,8 @@ All services communicate via `vtt-network` bridge network. Service names resolve
 
 1. **Required environment variables (set in .env):**
    - `OPENAI_API_KEY` - Get from OpenAI platform
-   - `SECRET_KEY` - Generate with: `python -c "import secrets; print(secrets.token_urlsafe(32))"`
+   - `SECRET_KEY` - 32 characters or more; generate with `scripts/generate_secrets.py`
+   - `ENCRYPTION_KEY` - generate with `scripts/generate_secrets.py`
    - `POSTGRES_PASSWORD` - Use a strong random password
 
    Docker Compose will fail to start if these are not set.
@@ -288,24 +285,13 @@ docker compose logs api
 docker compose exec api env | grep DATABASE_URL
 ```
 
-### Worker not processing jobs
+### Jobs stay queued
 ```bash
-# Check API logs
-docker compose logs api
-
-# Verify it can connect to database
-docker compose exec api env | grep DATABASE_URL
+# Jobs run one at a time; check what the API is doing
+docker compose logs --tail=100 api
 ```
-
-## Next Steps
-
-- Implement frontend (currently placeholder)
-- Setup CI/CD for Docker images
-- Add monitoring (Prometheus/Grafana)
-- Configure production reverse proxy
 
 ## Related Documentation
 
-- [Docker Hub Guide](DOCKER_HUB.md)
-- [API Documentation](../README.md#api-usage)
-- [Contributing Guide](CONTRIBUTING.md)
+- [Docker setup and networking](DOCKER_SETUP.md)
+- [Project README](../README.md)
