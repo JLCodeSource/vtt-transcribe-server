@@ -1,8 +1,10 @@
 """Proof that an account's owner can read mail sent to its address: a single-use, time-limited link.
 
 The link carries a random token; only its SHA-256 is stored on the user, so a copy of the database cannot be turned into
-working links. Verification is required only while the server can send email (``mailer.email_configured``): without
-SMTP no link can be delivered, so sign-ups are recorded as verified and the administrator's approval is the only check.
+working links. The link also sets the password: sign-up stores none, and confirming takes the one the link-holder
+chooses, so nobody who merely typed an address can pick the password its owner then confirms. Verification is required
+only while the server can send email (``mailer.email_configured``): without SMTP no link can be delivered, so sign-ups
+are recorded as verified and the administrator's approval is the only check.
 """
 
 import hashlib
