@@ -47,6 +47,11 @@ ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
 ]
 
 
+def _admin_pattern(path: str) -> str:
+    """The route pattern an ADMIN_ROUTES path stands for (the concrete ids put back as path parameters)."""
+    return path.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")
+
+
 # The access-control audit table: every route in the app, what guards it, and where that guard is tested.
 # Kinds: "public" (no sign-in needed, with the reason), "user" (any signed-in user, acting only as themselves),
 # "admin" (administrators only), "owner" (takes an id of something a user owns: the caller gets 404 for anyone else's).
@@ -121,7 +126,7 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
 # Every /admin route in ADMIN_ROUTES below is administrators only; the table lists them by pattern so none is forgotten.
 AUDIT.update(
     {
-        (m, p.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")): ("admin", "ADMIN_ROUTES")
+        (m, _admin_pattern(p)): ("admin", "ADMIN_ROUTES")
         for m, p, _ in ADMIN_ROUTES
     }
 )
@@ -176,7 +181,7 @@ def snapshot(maker: async_sessionmaker[AsyncSession]) -> list[tuple[Any, ...]]:
 
 
 def test_admin_route_table_covers_every_admin_route() -> None:
-    declared = {(m, p.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")) for m, p, _ in ADMIN_ROUTES}
+    declared = {(m, _admin_pattern(p)) for m, p, _ in ADMIN_ROUTES}
     actual = {
         (method.upper(), path)
         for path, operations in app.openapi()["paths"].items()
@@ -296,6 +301,5 @@ def _unresolved_references() -> list[tuple[str, str, str]]:
 
 
 def test_every_guard_named_in_the_audit_table_exists() -> None:
-    assert not _unresolved_references(), (
-        f"AUDIT rows whose guard is not a real test (module::test): {_unresolved_references()}"
-    )
+    unresolved = _unresolved_references()
+    assert not unresolved, f"AUDIT rows whose guard is not a real test (module::test): {unresolved}"
