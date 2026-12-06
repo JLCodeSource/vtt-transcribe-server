@@ -18,9 +18,23 @@ def matrix_by_tag() -> dict[str, dict]:
 
 
 def published_tags() -> str:
-    """Every tag the workflow can publish, as the text of its build-and-push step's `tags` input."""
-    steps = [step for step in edge_job()["steps"] if "docker/build-push-action" in step.get("uses", "")]
-    return "\n".join(step["with"]["tags"] for step in steps)
+    """Every tag the workflow can publish: the `tags` of a build step and the image names of any `docker push` or
+    `docker tag` command."""
+    parts = []
+    for step in edge_job()["steps"]:
+        if "docker/build-push-action" in step.get("uses", ""):
+            parts.append(step["with"]["tags"])
+        parts.append(step.get("run", ""))
+    return "\n".join(parts)
+
+
+def step_index(name: str) -> int:
+    names = [step.get("name", "") for step in edge_job()["steps"]]
+    return names.index(name)
+
+
+def pushes(step: dict) -> bool:
+    return step.get("with", {}).get("push") is True or "docker push" in step.get("run", "")
 
 
 def test_each_image_also_gets_an_immutable_tag_naming_the_full_commit() -> None:
@@ -43,3 +57,31 @@ def test_the_rollback_docs_pin_a_sha_tag_not_a_digest() -> None:
     assert "vtt-edge-sha-tags" not in rollback
     assert "SERVER_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server:sha-<full sha>" in rollback
     assert "edge-local-sha-<full sha>" in rollback
+
+
+def test_the_image_is_built_to_the_local_daemon_and_not_pushed_by_the_build() -> None:
+    build = edge_job()["steps"][step_index("Build image")]
+
+    assert build["with"]["load"] is True
+    assert not pushes(build)
+    assert "vtt-edge-smoke" in build["with"]["tags"]
+
+
+def test_the_built_image_is_smoke_tested_against_the_built_shas_before_anything_is_pushed() -> None:
+    steps = edge_job()["steps"]
+    smoke = steps[step_index("Smoke-test the built image")]
+
+    assert "scripts/edge-image-smoke.sh" in smoke["run"]
+    assert smoke["env"]["BUILD_SHA"] == "${{ github.sha }}"
+    assert smoke["env"]["CORE_SHA"] == "${{ steps.core.outputs.sha }}"
+    assert not any(pushes(step) for step in steps[: step_index("Smoke-test the built image") + 1])
+
+
+def test_both_the_moving_and_the_sha_tag_are_pushed_after_the_smoke_test() -> None:
+    steps = edge_job()["steps"]
+    push = steps[step_index("Push images")]
+
+    assert step_index("Push images") > step_index("Smoke-test the built image")
+    assert "docker push ${{ env.IMAGE }}:${{ matrix.tag }}" in push["run"]
+    assert "docker push ${{ env.IMAGE }}:${{ matrix.sha_tag }}" in push["run"]
+    assert [step for step in steps[step_index("Push images") :] if pushes(step)] == [push]
