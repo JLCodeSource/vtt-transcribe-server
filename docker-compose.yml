@@ -65,6 +65,8 @@ services:
       # Security
       SECRET_KEY: ${SECRET_KEY:?SECRET_KEY must be set in .env file}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY must be set in .env file}
+      # Signs the OAuth state cookie; every worker needs the same one (32+ characters)
+      SESSION_SECRET: ${SESSION_SECRET:?SESSION_SECRET must be set in .env file}
       JWT_ALGORITHM: ${JWT_ALGORITHM:-HS512}
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       

@@ -4,6 +4,7 @@
 This script generates cryptographically secure keys required for the application:
 - SECRET_KEY: Used for JWT token signing
 - ENCRYPTION_KEY: Used for API key encryption (Fernet format)
+- SESSION_SECRET: Signs the OAuth state cookie (the server needs 32+ characters, and one in production)
 
 Usage:
     python scripts/generate_secrets.py [--format env|shell]
@@ -76,16 +77,19 @@ def main() -> None:
 
     secret_key = generate_secret_key()
     encryption_key = generate_encryption_key()
+    session_secret = generate_secret_key()
 
     # Note: This script intentionally outputs newly generated secrets to stdout
     # for user configuration. These are NOT production secrets being leaked.
     if args.format == "shell":
         sys.stdout.write(f"export SECRET_KEY='{secret_key}'\n")  # nosec - intentional output for configuration
         sys.stdout.write(f"export ENCRYPTION_KEY='{encryption_key}'\n")  # nosec - intentional output for configuration
+        sys.stdout.write(f"export SESSION_SECRET='{session_secret}'\n")  # nosec - intentional output for configuration
     else:  # env format
         sys.stdout.write("# Generated secrets - Add these to your .env file\n")
         sys.stdout.write(f"SECRET_KEY={secret_key}\n")  # nosec - intentional output for configuration
         sys.stdout.write(f"ENCRYPTION_KEY={encryption_key}\n")  # nosec - intentional output for configuration
+        sys.stdout.write(f"SESSION_SECRET={session_secret}\n")  # nosec - intentional output for configuration
 
 
 if __name__ == "__main__":
