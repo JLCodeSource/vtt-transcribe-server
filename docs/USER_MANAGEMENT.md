@@ -2,7 +2,7 @@
 
 ## Overview
 
-The User Management system (Epic wq5) adds multi-user support to vtt-transcribe with secure authentication, encrypted API key storage, and job history tracking.
+The user management system gives vtt-transcribe multiple users with secure authentication, encrypted API key storage, and job history tracking.
 
 ## Features
 
@@ -32,13 +32,13 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 ```sql
 - id: Primary key
 - email: Unique email address, stored trimmed and lower-cased; the login name
-- username: Retired (before 0.4 it was the login name). Kept because existing databases have it NOT NULL UNIQUE:
-  old accounts keep their value, new ones get a random placeholder. Never shown or looked up.
+- username: Unused. Kept because the column is NOT NULL UNIQUE in databases created by earlier releases: those
+  accounts keep their value, new ones get a random placeholder. Never shown or looked up.
 - hashed_password: Bcrypt-hashed password
 - is_active: Account status flag
 - is_superuser: Admin privileges flag
-- approval: "pending" (a sign-up waiting for an administrator) or "approved"; databases from before approvals get the
-  column with every existing account approved
+- approval: "pending" (a sign-up waiting for an administrator) or "approved"; accounts that predate the column are
+  approved
 - created_at: Account creation timestamp
 - updated_at: Last modification timestamp
 ```
@@ -103,10 +103,10 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 - `DELETE /api-keys/{key_id}` - Delete API key
 
 ### Job History
-- `GET /job-history/` - List user's transcription jobs (with filtering)
-- `GET /job-history/{job_id}` - Get detailed job information
-- `DELETE /job-history/{job_id}` - Delete job from history
-- `GET /job-history/stats/summary` - Get user statistics
+- `GET /user/jobs/` - List user's transcription jobs (with filtering)
+- `GET /user/jobs/{job_id}` - Get detailed job information
+- `DELETE /user/jobs/{job_id}` - Delete job from history
+- `GET /user/jobs/stats/summary` - Get user statistics
 
 ## Setup
 
@@ -193,17 +193,17 @@ curl -X POST http://localhost:8000/api-keys/ \
 ### List Jobs
 ```bash
 # All jobs
-curl http://localhost:8000/job-history/ \
+curl http://localhost:8000/user/jobs/ \
   -H "Authorization: Bearer eyJ..."
 
 # Filter by status
-curl http://localhost:8000/job-history/?status_filter=completed \
+curl http://localhost:8000/user/jobs/?status_filter=completed \
   -H "Authorization: Bearer eyJ..."
 ```
 
 ### Get Job Statistics
 ```bash
-curl http://localhost:8000/job-history/stats/summary \
+curl http://localhost:8000/user/jobs/stats/summary \
   -H "Authorization: Bearer eyJ..."
 ```
 
@@ -229,14 +229,14 @@ curl http://localhost:8000/job-history/stats/summary \
 2. Never commit `.env` files to version control
 3. Use PostgreSQL for production (better concurrency than SQLite)
 4. Enable HTTPS in production
-5. Implement rate limiting for authentication endpoints
+5. Leave the built-in rate limits on (sign-in, sign-up, OAuth and job submission; see the README settings table)
 6. Regularly rotate API keys
 7. Monitor failed login attempts
 
 ## Database Migrations
 
-On start-up the server adds any columns a newer version introduced and stores every email trimmed and lower-cased (0.4
-made the email the login name). Every account keeps its id, jobs and keys. If two accounts' emails differ only in letter
+On start-up the server adds any columns a newer version introduced and stores every email trimmed and lower-cased (the
+email is the login name). Every account keeps its id, jobs and keys. If two accounts' emails differ only in letter
 case or spaces, the server **refuses to start** and names them (for example `alice@example.com: accounts 2, 5`), and
 changes nothing: merging would hand one person's jobs to another. Change or delete all but one of each by hand (for
 example `UPDATE users SET email = 'alice+old@example.com' WHERE id = 5`), then start again.
@@ -259,13 +259,8 @@ alembic upgrade head
 
 ## Testing
 
-Tests for the user management API are located in `tests/test_api/`, including:
-- `test_auth.py` - Authentication endpoints
-
-Run tests:
-```bash
-make test
-```
+Tests for the user management API are in `tests/test_api/` (for example `test_auth.py` for the authentication endpoints).
+Run them with `scripts/check.sh`, or `uv run pytest tests/test_api/`.
 
 ## Architecture Notes
 
@@ -285,18 +280,10 @@ make test
 - HTTP 404 for missing resources
 - Detailed error messages in development mode
 
-## Future Enhancements
+## Not included
 
-Potential improvements:
-- Password reset flow (email-based)
-- Two-factor authentication (TOTP)
-- API rate limiting per user
-- User quotas and billing
-- Team/organization support
-- SSO integration (OAuth2 providers)
-- Audit logging
-- Key rotation automation
-
+The server has no two-factor authentication, billing, team or organisation accounts, audit log or automatic API-key
+rotation. Rate limits exist (see the README's settings table), and an administrator can reset a user's password.
 
 ## Administration
 

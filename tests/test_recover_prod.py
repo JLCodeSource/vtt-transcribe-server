@@ -1,5 +1,4 @@
-"""recover-prod.sh: restore a named backup into the LIVE production stack, behind an explicit confirmation (bead
-vtt-backup-prod-recovery).
+"""recover-prod.sh: restore a named backup into the LIVE production stack, behind an explicit confirmation.
 
 docker is a stub that records its arguments and plays aws (downloads write small fake backup files into the mounted
 directory), pg_restore, psql and the server's health check, so the tests need neither Docker nor AWS.

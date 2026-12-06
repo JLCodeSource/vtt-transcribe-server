@@ -1,6 +1,6 @@
 """The 2 GB t3.small budget: every container is capped, the caps fit RAM plus swap, and production can run a job.
 
-Numbers come from the 2026-12-01 measurement (bead vtt-prod-sizing, docs/AWS_EDGE.md "What fits in 2 GB").
+Numbers come from a measurement on the target box (docs/AWS_EDGE.md "What fits in 2 GB").
 """
 
 import re

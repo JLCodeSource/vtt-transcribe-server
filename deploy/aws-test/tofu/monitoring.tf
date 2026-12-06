@@ -18,7 +18,7 @@ provider "aws" {
 variable "monitor_production" {
   type        = bool
   default     = true
-  description = "Watch https://vtt-transcribe.co.uk/health. On since production went live (2026-12-02); set false (and apply) while production is deliberately down, or the alarm fires."
+  description = "Watch https://vtt-transcribe.co.uk/health. On by default; set false (and apply) while production is deliberately down, or the alarm fires."
 }
 
 # --- Where alerts go --------------------------------------------------------------------------------------------------

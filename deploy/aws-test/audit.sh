@@ -1,5 +1,5 @@
 #!/bin/sh
-# Exposure audit for the AWS box. Run from your laptop; safe to re-run (read-only: it changes nothing).
+# Exposure audit for the AWS box. Run from an address the security group allows to ssh; safe to re-run (read-only: it changes nothing).
 #   deploy/aws-test/audit.sh <box-ip-or-host> [ssh-key]
 # Prints PASS/FAIL per check and exits 1 if any failed, or if the box checks could not run to the end (ssh failed, no "END box"). deploy.sh runs it at its end and fails the deploy on a FAIL. See docs/AWS_EDGE.md ("Security audit") for the check list.
 # Run it from an allow-listed address: the port scan then sees 22 as well as 80/443. From elsewhere only 80/443 should

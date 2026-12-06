@@ -9,15 +9,15 @@
 # - Nothing publishes a host port. Caddy (in the edge project) reaches the server over the "prod" network it shares
 #   with it, and the server trusts X-Forwarded-For from Caddy's fixed address there and nobody else.
 # - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
-# - No user data on the OS drive (vtt-storage-capacity): uploads live in the S3 media bucket (tofu/media.tf), the jobs
+# - No user data on the OS drive: uploads live in the S3 media bucket (tofu/media.tf), the jobs
 #   volume is only a processing cache, and PostgreSQL's data is on its own EBS volume mounted at /srv/vtt-pgdata. The
 #   server reaches S3 with the box's role (no keys anywhere); imds-guard.sh lets only its fixed addresses reach the
-#   metadata service. migrate-prod-storage.sh moved the data here and writes PROD_MEDIA_BUCKET.
+#   metadata service. A box that started on Docker volumes is moved here once by migrate-prod-storage.sh, which writes PROD_MEDIA_BUCKET.
 name: vtt-prod
 
 services:
   # PostgreSQL, not SQLite: the server supports it (asyncpg is a dependency, the same URL the main compose uses), it keeps
-  # the data off the application volume, and it is what the backup bead (vtt-o7j) dumps. Reached on the default network only.
+  # the data off the application volume, and it is what the nightly backup dumps. Reached on the default network only.
   db:
     image: postgres:16.9-alpine
     restart: unless-stopped

@@ -1,4 +1,4 @@
-# Backups of PRODUCTION (bead vtt-o7j): a private S3 bucket that holds the nightly dump and files, the role the box uses
+# Backups of PRODUCTION: a private S3 bucket that holds the nightly dump and files, the role the box uses
 # to write to it, and daily EBS snapshots. Edge is test data and is not backed up. The script that fills the bucket is
 # deploy/aws-test/backup-prod.sh; the restore drill is in docs/AWS_EDGE.md ("Backups and restore").
 #

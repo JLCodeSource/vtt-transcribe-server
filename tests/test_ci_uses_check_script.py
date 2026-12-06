@@ -1,4 +1,4 @@
-"""CI runs the same commands as scripts/check.sh, so local checks and CI cannot drift (bead vtt-ci-check-script).
+"""CI runs the same commands as scripts/check.sh, so local checks and CI cannot drift.
 
 The backend and frontend jobs call `scripts/check.sh python` and `scripts/check.sh frontend`; the two groups together
 must cover every step the script lists, and no job may run a check command of its own beside them.

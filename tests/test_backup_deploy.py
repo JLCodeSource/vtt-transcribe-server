@@ -1,4 +1,4 @@
-"""The nightly backup is shipped by deploy.sh, run by a systemd timer, and watched by the audit (bead vtt-o7j)."""
+"""The nightly backup is shipped by deploy.sh, run by a systemd timer, and watched by the audit."""
 
 import re
 

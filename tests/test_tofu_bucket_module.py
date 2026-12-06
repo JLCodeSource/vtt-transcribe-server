@@ -1,4 +1,4 @@
-"""tofu/modules/private_bucket: the hardening the backup and media buckets share, written once (bead vtt-tofu-bucket-module).
+"""tofu/modules/private_bucket: the hardening the backup and media buckets share, written once.
 
 Both buckets call the module; `moved` blocks map each existing state address onto it, so a plan shows no add and no destroy.
 """

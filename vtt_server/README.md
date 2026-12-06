@@ -1,173 +1,49 @@
-# vtt-transcribe-server API (vtt_server)
+# vtt_server
 
-REST API for transcribing audio and video files using OpenAI's Whisper model.
+The FastAPI application of vtt-transcribe-server: accounts, a one-at-a-time job queue, retention, email and the versions
+of every output (original, translations, speaker identifications). The project README, in the repository root, covers
+installing, running and configuring it; this page is a map of the package.
 
-## Quick Start
-
-### Installation
-
-Install with API support:
+## Run it
 
 ```bash
-uv sync   # from the vtt-transcribe-server repo root
+uv sync                  # from the repository root
+uv run vtt-server init   # writes ./.env with generated SECRET_KEY, ENCRYPTION_KEY and SESSION_SECRET
+uv run vtt-server        # http://127.0.0.1:8000
 ```
 
-### Running the Server
+- **Interactive API reference:** `http://localhost:8000/docs` (Swagger UI), `/redoc` and `/openapi.json`. They list every
+  route with its request and response shapes, so this page does not repeat them.
+- **Health:** `GET /health` reports `status`, the server `version`, the core's `core_version` and the build commits.
+- **Web app:** served at `/` when it has been built (`sh scripts/build_ui.sh` from the repository root); without it the
+  server is API only.
 
-Start the development server:
+## Layout
 
-```bash
-uv run vtt-server
-```
-
-The API will be available at `http://localhost:8000`
-
-- **API Documentation**: http://localhost:8000/docs
-- **Alternative Docs**: http://localhost:8000/redoc
-- **OpenAPI Schema**: http://localhost:8000/openapi.json
-
-## API Endpoints
-
-### Health Check
-
-```bash
-GET /health
-```
-
-Returns the health status and version of the API.
-
-**Response:**
-```json
-{
-  "status": "healthy",
-  "version": "0.3.1"
-}
-```
-
-### Create Transcription Job
-
-```bash
-POST /transcribe
-```
-
-Upload an audio or video file for transcription.
-
-**Request:**
-- `file`: Audio/video file (multipart/form-data)
-- `api_key`: OpenAI API key (form field)
-
-**Supported formats**: MP3, MP4, WAV, M4A, OGG
-
-**Response:**
-```json
-{
-  "job_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "pending",
-  "message": "Transcription job created"
-}
-```
-
-**Example:**
-```bash
-curl -X POST "http://localhost:8000/transcribe" \
-  -F "file=@audio.mp3" \
-  -F "api_key=sk-..."
-```
-
-### Get Job Status
-
-```bash
-GET /jobs/{job_id}
-```
-
-Check the status of a transcription job.
-
-**Response (Pending):**
-```json
-{
-  "job_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "pending",
-  "filename": "audio.mp3"
-}
-```
-
-**Response (Completed):**
-```json
-{
-  "job_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "completed",
-  "filename": "audio.mp3",
-  "result": "[00:00 - 00:05] Hello, this is a test transcript..."
-}
-```
-
-**Response (Failed):**
-```json
-{
-  "job_id": "550e8400-e29b-41d4-a716-446655440000",
-  "status": "failed",
-  "filename": "audio.mp3",
-  "error": "API authentication failed"
-}
-```
-
-## Development
-
-### Running Tests
-
-```bash
-# Run API tests only
-pytest tests/test_api/ -v
-
-# Run all tests
-make test
-```
-
-### Code Quality
-
-```bash
-# Format code
-make format
-
-# Lint code
-make lint
-```
-
-## Architecture
-
-- **Framework**: FastAPI with async/await support
-- **Job Processing**: Asynchronous background tasks
-- **File Handling**: Temporary files cleaned up automatically
-- **CORS**: Off by default; list allowed origins (never `*`) in `CORS_ORIGINS`
-
-## Roadmap
-
-This is the foundational implementation for v0.4.0. Future enhancements:
-
-- [ ] WebSocket support for real-time progress updates
-- [ ] User authentication and API key management
-- [ ] Database integration for job persistence
-- [ ] Speaker diarization endpoints
-- [ ] Translation endpoints
-- [ ] Web frontend
+| Path | What it holds |
+|---|---|
+| `app.py` | The application: middleware (sessions, CORS, body-size limit), routers, start-up and the retention sweep |
+| `routes/` | HTTP routes: `auth`, `oauth`, `transcription` (`/api/...`), `speakers`, `profile`, `admin`, `admin_tiers`, `tokens`, `api_keys`, `jobs` (history), `tickets`, `websockets`, `health` |
+| `jobqueue.py`, `jobstore.py` | The queue (one worker, strictly in order) and the database rows behind it, reloaded at start-up |
+| `engines.py` | The `openai` and `local` engines; `local` needs the `local` extra |
+| `retention.py`, `usage.py` | Retention policies and what a user has stored |
+| `media.py` | Where uploaded audio lives: `VTT_DATA_DIR`, or an S3 bucket with `VTT_MEDIA_STORE=s3` |
+| `mailer.py`, `email_verification.py` | Outgoing email and the sign-up confirmation link |
+| `manage.py` | Operator commands: `python -m vtt_server.manage list`, `approve EMAIL`, `promote EMAIL` |
+| `mcp_server.py` | `vtt-mcp`, the MCP client bridge (see [docs/MCP.md](../docs/MCP.md)) |
 
 ## Configuration
 
-### Production Deployment
+Settings come from the environment and `./.env`; the table in the repository README lists them all with their defaults.
+Cross-origin browser access is off unless `CORS_ORIGINS` lists origins (never `*`). Run **one** server process: the queue,
+tickets and rate limits live inside it. For production, put it behind an HTTPS reverse proxy such as Caddy.
 
-For production use, configure:
+## Tests
 
-1. **CORS origins**: leave `CORS_ORIGINS` empty unless a separate site calls the API, then list its origins
-2. **HTTPS**: Use a reverse proxy (nginx, Caddy)
-3. **Workers**: Run with multiple workers (`uvicorn --workers 4`)
-4. **File limits**: Configure max upload size
-5. **Rate limiting**: Add rate limiting middleware
-
-### Environment Variables
-
-- `OPENAI_API_KEY`: Default API key (optional, can be provided per-request)
-- `PORT`: Server port (default: 8000)
-- `HOST`: Server host (default: 0.0.0.0)
+```bash
+uv run pytest tests/test_api/ -v     # API tests
+scripts/check.sh                     # every check, in containers
+```
 
 ## License
 

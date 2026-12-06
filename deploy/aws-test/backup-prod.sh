@@ -6,9 +6,9 @@
 #   db.dump        pg_dump -Fc of the vtt database (restore with pg_restore): accounts, jobs, every transcript version
 #   tables.txt     "<table>|<row count>" for every table, taken from the live database: what a restore must find
 #   SHA256SUMS     checksums of the two files above, uploaded LAST: a prefix without it is an unfinished backup
-# No files: production keeps no user files on the box (vtt-storage-capacity). Job audio is in the versioned media bucket
+# No files: production keeps no user files on the box. Job audio is in the versioned media bucket
 # and is deleted with its job; copying it here would keep a deleted user's audio for the backups' 30 days. Backups taken
-# before the move also hold files.tar.gz (the old volumes); restore-prod-backup.sh fetches whatever SHA256SUMS lists.
+# on the older layout also hold files.tar.gz (the old volumes); restore-prod-backup.sh fetches whatever SHA256SUMS lists.
 # The box writes with its instance role (tofu/backups.tf: put/list/get, no delete). The AWS CLI is a pinned image run on
 # the host network: the host's own traffic to the metadata service, never subject to imds-guard.sh's container rules.
 #

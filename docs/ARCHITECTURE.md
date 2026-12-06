@@ -14,7 +14,7 @@ How the three vtt repositories build and publish, and how the server runs on the
 ## Builds and publishing
 
 Every push to `main` builds `edge` images; a version tag (`v*`) builds a release. PyPI publishing goes through TestPyPI
-first and waits for the maintainer's approval in the `testpypi` and `pypi` environments.
+first and waits for a reviewer's approval in the `testpypi` and `pypi` environments.
 
 ```mermaid
 flowchart LR
@@ -63,7 +63,7 @@ flowchart TB
   user --> cf --> eip["Elastic IP"]
 
   subgraph aws["AWS eu-west-2"]
-    eip --> sg["Security group<br/>80/443 open, 22 from the maintainer only"]
+    eip --> sg["Security group<br/>80/443 open, 22 from the operator's address only"]
     subgraph ec2["EC2 t3.small (ufw, fail2ban, unattended upgrades)"]
       caddy["Caddy 2.8.4<br/>Let's Encrypt, HSTS<br/>maintenance switch: 503 except /health"]
       subgraph edgeProj["compose project vtt-edge (test data)"]
@@ -109,8 +109,8 @@ flowchart TB
   budget --> sns
   r53 -->|alarms| sns2
   r53 -.->|HTTPS| cf
-  brevo["Brevo SMTP relay"]
-  prodSrv -->|"welcome and job emails"| brevo
+  smtp["SMTP relay (the operator's choice)"]
+  prodSrv -->|"sign-up and job emails"| smtp
 ```
 
 ## How a change reaches the box
@@ -134,7 +134,7 @@ sequenceDiagram
     Host->>GHCR: pull that release tag (must be X.Y.Z-local)
     Host->>Host: recreate production only if the tag changed
   end
-  Dev->>GH: tag vX.Y.Z (maintainer)
+  Dev->>GH: tag vX.Y.Z
   GH->>CI: release.yml
   CI->>GHCR: X.Y.Z, X.Y.Z-local
   Dev->>GH: PR bumps prod-release.env to X.Y.Z-local

@@ -84,7 +84,7 @@ verdict backup-timer "$([ "$state" = active ] || echo "vtt-edge-backup.timer is 
 code=$(curl -s -o /dev/null -m5 -w '%{http_code}' http://169.254.169.254/latest/meta-data/)
 verdict imds "$([ "$code" = 401 ] || echo "HTTP $code without a token")" "metadata service answers without a token: " "metadata service needs a token (IMDSv2)"
 
-# No user data on the OS drive (vtt-storage-capacity): PostgreSQL on its volume, media in S3, the old volumes gone, and
+# No user data on the OS drive: PostgreSQL on its volume, media in S3, the old volumes gone, and
 # nothing older than a day in the processing cache. Each probe prints one "<key> <value>" line.
 jobs_volume=$(docker volume inspect --format '{{.Mountpoint}}' vtt-prod_jobs 2>/dev/null)
 {
