@@ -41,15 +41,15 @@ def accounts(maker: async_sessionmaker[AsyncSession]) -> list[User]:
     return asyncio.run(read())
 
 
-def test_the_real_owner_signing_up_replaces_an_unverified_account(client: TestClient, smtp: list[Any]) -> None:
-    assert sign_up(client, SQUATTER).status_code == 201
-    assert sign_up(client, OWNER).status_code == 201
+def test_the_real_owner_signing_up_is_not_blocked_by_an_unverified_account(client: TestClient, smtp: list[Any]) -> None:
+    assert sign_up(client, SQUATTER).status_code == 202
+    assert sign_up(client, OWNER).status_code == 202
     confirm_email(client, smtp, EMAIL)
     assert sign_in(client, PASSWORD) == 200
     assert sign_in(client, SQUATTER) == 401
 
 
-def test_the_squatters_link_stops_working_once_the_account_is_replaced(
+def test_the_earlier_link_stops_working_once_a_new_one_is_sent(
     client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
 ) -> None:
     sign_up(client, SQUATTER)
@@ -63,8 +63,9 @@ def test_the_squatters_link_stops_working_once_the_account_is_replaced(
 def test_a_verified_account_still_cannot_be_signed_up_over(client: TestClient, smtp: list[Any]) -> None:
     sign_up(client, SQUATTER)
     confirm_email(client, smtp, EMAIL)
-    assert sign_up(client, OWNER).status_code == 400
+    assert sign_up(client, OWNER).status_code == 202  # the same answer as for any address: nothing reveals the account
     assert sign_in(client, PASSWORD) == 200
+    assert sign_in(client, OWNER) == 401
 
 
 def test_a_verified_oauth_sign_in_takes_over_an_unverified_password_account(

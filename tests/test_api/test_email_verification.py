@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD, confirm_email
 from vtt_server.app import app
+from vtt_server.auth import get_password_hash
 from vtt_server.models import User
 
 NEW = {"email": "carol@example.com", "password": PASSWORD}
@@ -52,8 +53,7 @@ def test_sign_up_sends_a_link_and_leaves_the_account_unverified(
     client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
 ) -> None:
     r = client.post("/auth/register", json=NEW)
-    assert r.status_code == 201
-    assert r.json()["email_verified"] is False
+    assert r.status_code == 202
     (message,) = confirmations(smtp)
     token = link_token(message)
     user = stored(three_users)
@@ -67,15 +67,30 @@ def sign_in(client: TestClient, password: str = PASSWORD) -> Any:
     return client.post("/auth/token", data={"username": "carol@example.com", "password": password})
 
 
-def test_an_unverified_account_cannot_sign_in_and_is_told_to_check_its_email(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
-    client.post("/auth/register", json=NEW)
+def legacy_unverified(three_users: async_sessionmaker[AsyncSession]) -> None:
+    """An unverified account that has a real password: one made before the link chose the password (or by an operator)."""
+
+    async def add() -> None:
+        async with three_users() as db:
+            db.add(User(email="carol@example.com", hashed_password=get_password_hash(PASSWORD), email_verified=False))
+            await db.commit()
+
+    asyncio.run(add())
+
+
+def test_an_unverified_account_cannot_sign_in_and_is_told_to_check_its_email(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    legacy_unverified(three_users)
     r = sign_in(client)
     assert r.status_code == 403
     assert r.json()["detail"] == "Check your email: confirm your address with the link we sent before signing in."
 
 
-def test_a_wrong_password_on_an_unverified_account_is_still_a_plain_401(client: TestClient, smtp: list[Any]) -> None:  # noqa: ARG001
-    client.post("/auth/register", json=NEW)
+def test_a_wrong_password_on_an_unverified_account_is_still_a_plain_401(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    legacy_unverified(three_users)
     assert sign_in(client, "not-the-password").status_code == 401
 
 
@@ -114,7 +129,7 @@ def test_an_expired_link_does_not_verify_the_account(
     token = link_token(confirmations(smtp)[0])
     expire_link(three_users)
     assert verify(client, token).status_code == 400
-    assert sign_in(client).status_code == 403
+    assert stored(three_users).email_verified is False
 
 
 def test_the_administrators_hear_of_the_request_once_the_email_is_confirmed(client: TestClient, smtp: list[Any]) -> None:

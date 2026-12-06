@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD, bearer, confirm_email
+from tests.test_api.conftest import PASSWORD, bearer, confirm_email, sign_up_for_id
 from vtt_server.app import app
 
 
@@ -17,9 +17,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
 
 def request_account(client: TestClient, email: str) -> int:
     """Sign up as ``email``; the new account's id."""
-    r = client.post("/auth/register", json={"email": email, "password": PASSWORD})
-    assert r.status_code == 201, r.text
-    return int(r.json()["id"])
+    return sign_up_for_id(client, email)
 
 
 def to(message: Any) -> str:
