@@ -103,11 +103,12 @@ export const storageText = (bytes: number | null): string =>
 export const bufferText = (bytes: number | null): string =>
   bytes === null ? FOLLOWS_PLATFORM : sizeText(bytes);
 
+const RETENTION_TEXT: Record<string, string> = {
+  keep: 'kept until deleted',
+  delete: 'deleted after download',
+};
+
 export const tierRetentionText = (tier: Tier): string =>
   tier.retention_mode === 'hold'
     ? `${tier.retention_days} days`
-    : tier.retention_mode === 'keep'
-      ? 'kept until deleted'
-      : tier.retention_mode === 'delete'
-        ? 'deleted after download'
-        : FOLLOWS_PLATFORM;
+    : (RETENTION_TEXT[tier.retention_mode ?? ''] ?? FOLLOWS_PLATFORM);
