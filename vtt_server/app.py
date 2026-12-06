@@ -9,11 +9,11 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from vtt_server import database, email_verification, jobqueue, retention
 from vtt_server._version import __version__
+from vtt_server.cors import configure_cors
 from vtt_server.database import EmailCaseConflictError, init_db
 from vtt_server.routes import (
     admin,
@@ -124,13 +124,8 @@ app.add_middleware(
     https_only=https_only,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Cross-origin access is off unless CORS_ORIGINS lists origins (the web UI is served from the API's own origin).
+configure_cors(app, os.getenv("CORS_ORIGINS"))
 
 # Public routes
 app.include_router(health.router)
