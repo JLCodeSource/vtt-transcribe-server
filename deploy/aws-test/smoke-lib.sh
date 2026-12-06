@@ -48,7 +48,8 @@ check_api_refusal() {
   esac
 }
 
-# is_maintenance <status>: stdin is the body of GET /. Succeeds when Caddy is answering with its maintenance page (503).
+# is_maintenance <status>: stdin is the body of GET /. Succeeds when Caddy is answering with its maintenance page: a 503 whose
+# <body> carries data-vtt-maintenance (both sites' pages do; a crashed upstream's 503 does not).
 is_maintenance() {
   [ "$1" = 503 ] && grep -q 'data-vtt-maintenance'
 }
