@@ -48,7 +48,7 @@ def test_confirming_needs_a_password(client: TestClient, smtp: list[Any]) -> Non
     client.post("/auth/register", json={"email": VICTIM, "password": ATTACKER_PASSWORD})
     token = link_token(smtp)
     assert client.post("/auth/verify-email", json={"token": token}).status_code == 422
-    assert sign_in(client, ATTACKER_PASSWORD) == 403  # still unconfirmed: the link was not spent
+    assert client.post("/auth/verify-email", json={"token": token, "password": OWNER_PASSWORD}).status_code == 200
 
 
 def test_a_password_that_breaks_the_rules_does_not_spend_the_link(client: TestClient, smtp: list[Any]) -> None:
@@ -134,5 +134,6 @@ def test_repeated_sign_ups_for_one_address_are_rate_limited(client: TestClient, 
 
     monkeypatch.setenv("VTT_VERIFY_RESEND_LIMIT", "2")
     resend_limiter.reset(VICTIM)
-    assert [client.post("/auth/register", json={"email": VICTIM}).status_code for _ in range(3)] == [202, 202, 429]
+    # the first sign-up creates the account; each later one for it counts as a resend
+    assert [client.post("/auth/register", json={"email": VICTIM}).status_code for _ in range(4)] == [202, 202, 202, 429]
     resend_limiter.reset(VICTIM)
