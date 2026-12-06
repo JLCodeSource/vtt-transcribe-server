@@ -1,7 +1,8 @@
 name: Edge images
 
 # Latest-build ("edge") images for the test environment: every push to main publishes
-# ghcr.io/jlcodesource/vtt-transcribe-server:edge (lean) and :edge-local (--extra local), with the core
+# ghcr.io/jlcodesource/vtt-transcribe-server:edge (lean) and :edge-local (--extra local), each also tagged by commit
+# (:sha-<full sha>, :edge-local-sha-<full sha>) for rollback, with the core
 # (vtt-transcribe) built from ITS main branch. Not for production. Never touches PyPI, tags or releases (see release.yml).
 
 on:
@@ -33,9 +34,11 @@ jobs:
           - tag: edge
             sync_args: ""
             cache: edge-lean
+            sha_tag: sha-${{ github.sha }}
           - tag: edge-local
             sync_args: "--extra local"
             cache: edge-local
+            sha_tag: edge-local-sha-${{ github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -69,7 +72,9 @@ jobs:
             CORE_SHA=${{ steps.core.outputs.sha }}
             BUILD_SHA=${{ github.sha }}
           push: true
-          tags: ${{ env.IMAGE }}:${{ matrix.tag }}
+          tags: |
+            ${{ env.IMAGE }}:${{ matrix.tag }}
+            ${{ env.IMAGE }}:${{ matrix.sha_tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
