@@ -51,7 +51,11 @@ export const formFromTier = (tier: Tier): TierForm => ({
 });
 
 /** A blank field is null (follow the platform); anything else must be a number of at least 0. */
-const optionalAmount = (text: string, label: string, toBytes: (n: number) => number) => {
+const optionalAmount = (
+  text: string,
+  label: string,
+  toBytes: (n: number) => number
+): { error: string } | { value: number | null } => {
   if (text.trim() === '') return { value: null };
   const n = Number(text);
   if (!Number.isFinite(n) || n < 0) return { error: `${label} must be a number, 0 or more.` };
