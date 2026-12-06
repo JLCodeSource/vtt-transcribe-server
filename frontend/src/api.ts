@@ -233,11 +233,12 @@ export const adminListTiers = (token: string) => request<Tier[]>('/admin/tiers',
 export const adminCreateTier = (token: string, name: string, settings: TierSettingsBody) =>
   request<Tier>('/admin/tiers', authed(token, json('POST', { name, ...settings })));
 
+const adminTier = (name: string) => `/admin/tiers/${encodeURIComponent(name)}`;
 export const adminEditTier = (token: string, name: string, settings: TierSettingsBody) =>
-  request<Tier>(`/admin/tiers/${encodeURIComponent(name)}`, authed(token, json('PATCH', settings)));
+  request<Tier>(adminTier(name), authed(token, json('PATCH', settings)));
 
 export const adminDeleteTier = (token: string, name: string) =>
-  requestNoBody(`/admin/tiers/${encodeURIComponent(name)}`, authed(token, { method: 'DELETE' }));
+  requestNoBody(adminTier(name), authed(token, { method: 'DELETE' }));
 
 export const adminListRequests = (token: string) =>
   request<RegistrationRequestList>('/admin/requests', authed(token));
