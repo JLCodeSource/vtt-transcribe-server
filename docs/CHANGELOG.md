@@ -4,6 +4,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Security:** the login token no longer goes in URLs. `?access_token=` is refused everywhere (401). Speaker clips,
+  downloads and WebSockets use `?ticket=` from the new `POST /api/jobs/{id}/ticket`: a random ticket bound to the user, job
+  and purpose, valid 60 seconds and once for downloads and WebSockets, 5 minutes and repeatedly for clips (seeking). The web
+  app asks for a ticket on every play and every download click. Download links used to answer 401 (a router-wide header
+  check ignored the query); they work again. Tickets are in memory, so a restart ends them.
+
 ## 0.4.0
 
 Accounts for a public server: email-only sign-in, email verification, admin approval of sign-ups, tiers with per-user

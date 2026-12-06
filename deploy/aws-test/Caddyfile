@@ -2,6 +2,10 @@
 # certificates by itself for every named site below, and redirects plain HTTP on :80 to HTTPS. The ACME contact
 # address comes from ACME_EMAIL in the box's .env (make-env.sh); no address lives in the repo.
 #
+# No site has a "log" directive, so Caddy keeps no access log and no URL (query string included) is written down here;
+# tests/test_caddyfile.py pins that. If you add one, delete the query from the logged URI (request>uri query { delete ticket })
+# and the other query keys: media, download and WebSocket URLs carry a short-lived ?ticket=, never the login token.
+#
 # Never add trusted_proxies: Caddy then overwrites any X-Forwarded-For a client sends, which is what lets the server
 # trust that header from Caddy's fixed address (FORWARDED_ALLOW_IPS in compose.yml).
 {

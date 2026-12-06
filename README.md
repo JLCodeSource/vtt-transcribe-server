@@ -341,8 +341,12 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 Before exposing an instance to the internet:
 
 - **Serve it over HTTPS** (for example Caddy in front). Passwords and tokens are otherwise sent in clear text.
-- Audio-clip and WebSocket URLs carry the token as `?access_token=` because browsers cannot set headers there; keep HTTPS on
-  and avoid logging query strings in your proxy.
+- The login token is only ever sent in the `Authorization` header, never in a URL (`?access_token=` is refused). Speaker
+  clips, downloads from the Jobs page and WebSockets, which cannot send a header, use a ticket instead: `POST /api/jobs/{id}/ticket`
+  `{"purpose": "clip"|"download"|"ws"}` returns a random ticket for `?ticket=`, bound to that user, job and purpose. Download and
+  WebSocket tickets last 60 seconds and work once; a clip ticket lasts 5 minutes and works repeatedly (an audio element
+  asks for the same URL again on every seek). Tickets live in server memory, so they do not survive a restart. Still keep
+  HTTPS on; the bundled Caddy keeps no access log.
 - Generate real `SECRET_KEY`, `ENCRYPTION_KEY` and `SESSION_SECRET` values (`scripts/generate_secrets.py`) and never reuse the examples.
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
   `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.

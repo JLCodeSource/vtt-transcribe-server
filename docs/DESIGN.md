@@ -166,18 +166,31 @@ All under `/api`, JSON unless noted, signed-in users only; jobs are scoped to th
 | `DELETE /jobs/{id}/translations/{language}` | delete one translation (never the original) **[done]** |
 | `PUT /jobs/{id}/diarizations/active` `{id}` / `PUT /jobs/{id}/diarizations/{id}` `{label}` / `DELETE /jobs/{id}/diarizations/{id}` | switch the active version / name a version / delete one (not the last) **[done]** |
 | `GET /jobs/{id}/speakers` | per speaker: `id`, `name`, `display_name`, `seconds`, `segment_count`, `sample_text`, up to 3 `samples` (longest turns, capped 8 s) **[done]** |
-| `GET /jobs/{id}/speakers/{sid}/clip[?start&end]` | WAV excerpt cut from the stored audio with ffmpeg (<= 15 s); plain `<audio src>` target **[done]** |
+| `GET /jobs/{id}/speakers/{sid}/clip[?start&end]` | WAV excerpt cut from the stored audio with ffmpeg (<= 15 s); plain `<audio src>` target, authorised by `?ticket=` (clip ticket) **[done]** |
+| `POST /jobs/{id}/ticket` `{purpose: clip\|download\|ws}` | a short-lived ticket for `?ticket=` (see "Tickets" below); owner or administrator, `Authorization` header only **[done]** |
 | `PUT /jobs/{id}/speakers/{sid}` `{name}` / `PUT .../speakers/names` `{names}` | rename one / many; blank clears **[done]** |
 | `POST /jobs/{id}/speakers/merge` `{source_ids, target_id}` | fold voices that are one person; target keeps its name **[done]** |
 | `POST /jobs/{id}/speakers/{sid}/split` `{segment_indices}` | move the picked lines to a new speaker (`new_speaker_id`) **[done]** |
 | `POST /jobs/{id}/rediarize` `{num_speakers}` | run diarization on the stored audio again: **adds** a version (`new_diarization`) and activates it; the others are kept **[done]** |
-| `GET /jobs/{id}/download?format=txt\|vtt\|srt\|json&language=&diarization=&bilingual=` | export one chosen pair with `Name: text` (VTT uses `<v Name>`); `bilingual=true` = original and translation together; `translated=true` is the old "latest translation" flag **[done]** |
+| `GET /jobs/{id}/download?format=txt\|vtt\|srt\|json&language=&diarization=&bilingual=` | export one chosen pair with `Name: text` (VTT uses `<v Name>`); `bilingual=true` = original and translation together; `translated=true` is the old "latest translation" flag; a plain link authorises with `?ticket=` (download ticket) **[done]** |
 | `DELETE /jobs/{id}` | forget job + delete audio **[done]** |
 
 Existing `/detect-language` and `/translate` (raw text) stay as they were. `user/jobs/*` history routes are unchanged.
 
 Decisions worth knowing:
 
+- **The login token never goes in a URL; tickets do.** An `<audio src>`, a download link and a WebSocket cannot send
+  `Authorization`, and query strings end up in proxy logs, browser history and `Referer`. So a signed-in client calls
+  `POST /api/jobs/{id}/ticket` (header only) and puts the returned random string in `?ticket=`.
+  - A ticket is bound to one user, one job and one purpose (`clip`, `download` or `ws`), is kept in server memory
+    (`vtt_server/tickets.py`; one process, like the job table) and is useless as a bearer token or on any other route.
+  - `download` and `ws` tickets last 60 seconds and are used once. A `clip` ticket lasts 5 minutes and can be used
+    repeatedly, because an audio element repeats its request on every seek; the web app asks for a new one on every play.
+  - Why a ticket on the WebSocket URL and not a first message: the same dependency, ownership check and refusal path
+    serve all three URL kinds, and a connection that fails to authenticate is refused before it is accepted.
+  - A ticket is checked against the user's current state when it is used: a deactivated or not-yet-approved account is
+    refused. Changing a password does not cancel live tickets (they are gone within 5 minutes).
+  - `?access_token=` is not read anywhere; a link that still carries one gets 401. Personal API tokens are header-only too.
 - **Split is line-based, not embedding-based.** The web app re-clusters voice embeddings in the browser; core does not
   expose embeddings, so the server lets the reviewer pick the lines that belong to someone else, and offers `rediarize`
   with a corrected `num_speakers` for the automatic route. If core later exposes embeddings (or a `split` helper) the
