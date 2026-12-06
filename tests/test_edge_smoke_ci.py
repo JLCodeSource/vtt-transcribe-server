@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import run_with_stub_bin, write_executable
+from tests import recorded_calls, run_with_stub_bin, write_executable
 
 SCRIPTS = Path(__file__).parent.parent / "scripts"
 WAIT = SCRIPTS / "edge-smoke-wait.sh"
@@ -44,8 +44,7 @@ def stubs(tmp_path: Path) -> Path:
 
 
 def calls(tmp_path: Path, command: str) -> list[str]:
-    log = tmp_path / "log"
-    return [line for line in log.read_text().splitlines() if line.startswith(command)] if log.exists() else []
+    return recorded_calls(tmp_path / "log", command)
 
 
 def wait(stubs: Path, tmp_path: Path, *answers: str, **env: str):

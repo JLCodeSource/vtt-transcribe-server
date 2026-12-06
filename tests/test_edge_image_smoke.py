@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import run_with_stub_bin, write_executable
+from tests import recorded_calls, run_with_stub_bin, write_executable
 
 SCRIPT = Path(__file__).parent.parent / "scripts" / "edge-image-smoke.sh"
 SERVER_SHA = "a" * 40
@@ -48,7 +48,7 @@ def run(stubs: Path, tmp_path: Path, body: str, **env: str):
 
 
 def calls(tmp_path: Path) -> list[str]:
-    return (tmp_path / "log").read_text().splitlines()
+    return recorded_calls(tmp_path / "log", "")
 
 
 def test_passes_when_health_reports_the_built_shas(stubs: Path, tmp_path: Path) -> None:
