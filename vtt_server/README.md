@@ -23,7 +23,7 @@ uv run vtt-server        # http://127.0.0.1:8000
 | Path | What it holds |
 |---|---|
 | `app.py` | The application: middleware (sessions, CORS, body-size limit), routers, start-up and the retention sweep |
-| `routes/` | HTTP routes: `auth`, `oauth`, `transcription` (`/api/...`), `speakers`, `versions`, `profile`, `admin`, `admin_tiers`, `tokens`, `api_keys`, `job_history`, `tickets` |
+| `routes/` | HTTP routes: `auth`, `oauth`, `transcription` (`/api/...`), `speakers`, `profile`, `admin`, `admin_tiers`, `tokens`, `api_keys`, `jobs` (history), `tickets`, `websockets`, `health` |
 | `jobqueue.py`, `jobstore.py` | The queue (one worker, strictly in order) and the database rows behind it, reloaded at start-up |
 | `engines.py` | The `openai` and `local` engines; `local` needs the `local` extra |
 | `retention.py`, `usage.py` | Retention policies and what a user has stored |
