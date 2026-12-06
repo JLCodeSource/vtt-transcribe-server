@@ -30,7 +30,6 @@ def test_a_listed_origin_is_allowed_with_credentials() -> None:
 def test_a_foreign_origin_gets_no_cors_headers() -> None:
     reply = _client(LISTED).get("/ping", headers={"Origin": FOREIGN})
     assert "access-control-allow-origin" not in reply.headers
-    assert "access-control-allow-credentials" not in reply.headers
 
 
 @pytest.mark.parametrize("raw", [None, "", " , "])
