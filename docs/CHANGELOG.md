@@ -12,6 +12,11 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 - **Security:** the transcript line patterns used for export no longer contain an overlapping whitespace group (CodeQL
   `py/polynomial-redos`). Output is unchanged.
 
+- **New:** the Admin page has a **Tiers** section: every tier with its storage, retention, buffer and user count, and forms to
+  create, edit and delete tiers in GB, MB and days (the API keeps bytes). Input is checked before it is sent, and the API's
+  refusal (for example deleting a tier that users are on) is shown.
+- **Change:** a user's tier on the Admin page is a picker fed by the tier list, replacing the "Change tier" prompt.
+
 ## 0.5.0
 
 Security fixes for a server open to the public. Sign-up can no longer be pre-hijacked, the login token never appears in a

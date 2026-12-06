@@ -1,7 +1,8 @@
 name: Edge images
 
 # Latest-build ("edge") images for the test environment: every push to main publishes
-# ghcr.io/jlcodesource/vtt-transcribe-server:edge (lean) and :edge-local (--extra local), with the core
+# ghcr.io/jlcodesource/vtt-transcribe-server:edge (lean) and :edge-local (--extra local), each also tagged by commit
+# (:sha-<full sha>, :edge-local-sha-<full sha>) for rollback, with the core
 # (vtt-transcribe) built from ITS main branch. Not for production. Never touches PyPI, tags or releases (see release.yml).
 
 on:
@@ -33,12 +34,16 @@ jobs:
           - tag: edge
             sync_args: ""
             cache: edge-lean
+            sha_tag: sha-${{ github.sha }}
           - tag: edge-local
             sync_args: "--extra local"
             cache: edge-local
+            sha_tag: edge-local-sha-${{ github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Resolve core main to a commit
         id: core
@@ -57,7 +62,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push
+      - name: Build image
         uses: docker/build-push-action@v7
         with:
           context: .
@@ -68,8 +73,9 @@ jobs:
             CORE_REF=${{ steps.core.outputs.sha }}
             CORE_SHA=${{ steps.core.outputs.sha }}
             BUILD_SHA=${{ github.sha }}
-          push: true
-          tags: ${{ env.IMAGE }}:${{ matrix.tag }}
+          load: true
+          push: false
+          tags: vtt-edge-smoke:${{ matrix.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
             org.opencontainers.image.revision=${{ github.sha }}
@@ -77,3 +83,49 @@ jobs:
             io.vtt.core.revision=${{ steps.core.outputs.sha }}
           cache-from: type=gha,scope=${{ matrix.cache }}
           cache-to: type=gha,mode=max,scope=${{ matrix.cache }}
+
+      # Nothing is pushed unless the image starts and /health reports the commits it was built from.
+      - name: Smoke-test the built image
+        env:
+          BUILD_SHA: ${{ github.sha }}
+          CORE_SHA: ${{ steps.core.outputs.sha }}
+        run: scripts/edge-image-smoke.sh "vtt-edge-smoke:${{ matrix.tag }}" "$BUILD_SHA" "$CORE_SHA"
+
+      # The image that passed is the image that is pushed, under its moving tag and its commit tag.
+      - name: Push images
+        run: |
+          docker tag "vtt-edge-smoke:${{ matrix.tag }}" ${{ env.IMAGE }}:${{ matrix.tag }}
+          docker tag "vtt-edge-smoke:${{ matrix.tag }}" ${{ env.IMAGE }}:${{ matrix.sha_tag }}
+          docker push ${{ env.IMAGE }}:${{ matrix.tag }}
+          docker push ${{ env.IMAGE }}:${{ matrix.sha_tag }}
+
+  # After a publish: wait for the box to pick the build up (it polls every 5 minutes), then run the live smoke test
+  # against the public edge URL. Public HTTPS only: nothing here reaches into the box. While edge is in maintenance the
+  # smoke test passes on Caddy's page as long as /health reports this build. A failure opens or updates ONE issue.
+  smoke:
+    needs: edge
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      EDGE_URL: https://edge.vtt-transcribe.co.uk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Wait for the box to pick up the build
+        run: scripts/edge-smoke-wait.sh "$EDGE_URL" "$GITHUB_SHA" 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Smoke-test the edge
+        run: SMOKE_EXPECT_SERVER_SHA="$GITHUB_SHA" deploy/aws-test/smoke.sh "$EDGE_URL" 2>&1 | tee -a "$RUNNER_TEMP/smoke.log"
+
+      - name: Open or update the edge smoke issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/edge-smoke-issue.sh "$RUNNER_TEMP/smoke.log" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$GITHUB_SHA"

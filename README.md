@@ -8,10 +8,10 @@ This repo was extracted (with full git history) from
 
 ## Status
 
-**Maintenance mode.** Security fixes, plus one grouped minor/patch dependency update a month; no new features are planned. Issues are welcome.
+**Maintenance mode.** Security fixes only; no new features are planned. Issues and pull requests are welcome but may be answered slowly.
 
-- Latest release: [0.5.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.5.0) (PyPI and GHCR).
-- Production: https://vtt-transcribe.co.uk. Edge (latest `main`, test data): https://edge.vtt-transcribe.co.uk.
+- Latest release: [0.4.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.4.0) (PyPI and GHCR).
+- The hosted service is at https://vtt-transcribe.co.uk. The test environment at https://edge.vtt-transcribe.co.uk is not open to users.
 
 ## Install and run
 
@@ -246,8 +246,9 @@ and `VTT_DEFAULT_RETENTION_DAYS` until an administrator edits it. A storage allo
 Administrators manage tiers under `/admin/tiers` (list, `POST` to create, `PATCH /{name}` to edit, `DELETE /{name}`; a tier
 with users cannot be deleted, and names never change), move a user with `PUT /admin/users/{id}/tier`, and force a user's
 retention with `PUT /admin/users/{id}/retention` (`{"mode": "default"}` clears it). The Admin page shows each user's tier,
-storage used against the allowance and retention in force, and offers **Change tier** and **Override retention**. Profile
-shows the user's tier and what it keeps.
+storage used against the allowance and retention in force, and offers a tier picker and **Override retention**. Profile
+shows the user's tier and what it keeps. The Admin page's **Tiers** section lists every tier with its user count and lets an
+administrator create, edit and delete tiers (see [docs/USER_MANAGEMENT.md](docs/USER_MANAGEMENT.md#tiers-on-the-admin-page)).
 
 Retention is resolved highest first: the administrator's **override**, the job's own choice, the user's profile default, the
 **tier's** retention, the platform default. Changes reach existing jobs at once: a job whose retention the user did not
