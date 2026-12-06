@@ -132,9 +132,14 @@ def test_token_in_query_works_for_media_urls_but_only_for_the_owner(client: Test
 
 def test_websocket_owner_only(client: TestClient) -> None:
     make_job("j1", 2)
-    with client.websocket_connect(f"/ws/jobs/j1?access_token={token_of(login(client, 'alice'))}") as ws:
+    alice, bob = login(client, "alice"), login(client, "bob")
+    ticket = client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=alice).json()["ticket"]
+    with client.websocket_connect(f"/ws/jobs/j1?ticket={ticket}") as ws:
         assert ws.receive_json()["job_id"] == "j1"
-    with client.websocket_connect(f"/ws/jobs/j1?access_token={token_of(login(client, 'bob'))}") as ws:
+    assert client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=bob).status_code == 404
+    ticket = client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=alice).json()["ticket"]
+    del jobs["j1"]  # gone between asking for the ticket and connecting
+    with client.websocket_connect(f"/ws/jobs/j1?ticket={ticket}") as ws:
         assert ws.receive_json()["error"] == "Job not found"
 
 
