@@ -26,6 +26,7 @@ PROBES = [
     ("check_user_data_off_root", "findmnt -n -o TARGET --target /srv/vtt-pgdata/pgdata"),
     ("check_user_data_off_root", "docker volume ls -q"),
     ("check_user_data_off_root", "-type f -mmin +1440"),
+    ("check_prod_admin", "docker exec vtt-prod-server-1 python -m vtt_server.manage list"),
     ("check_imds_guard", "sudo iptables -S DOCKER-USER"),
     ("check_imds_guard", "sudo iptables -S VTT-IMDS"),
 ]

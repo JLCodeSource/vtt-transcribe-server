@@ -309,3 +309,6 @@ check_imds_guard() {
   verdict imds-guard "$problems" "containers other than production's server can reach the instance role:" \
     "only production's server ($allowed) can reach the instance role"
 }
+
+# check_prod_admin: stub, filled in by the next commit.
+check_prod_admin() { :; }

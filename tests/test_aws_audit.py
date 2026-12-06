@@ -837,3 +837,49 @@ def test_imds_guard_fails_when_any_other_container_could_reach_the_role(rules: s
 
     assert status == 1
     assert out.startswith("FAIL imds-guard")
+
+
+# ---- prod-admin: production needs an active administrator to approve sign-ups ----------------------------------
+
+LISTING = "1\talice@example.com\tadmin\n2\tbob@example.com\t\n3\tcarol@example.com\tpending\n"
+
+
+def test_prod_admin_passes_and_counts_active_administrators() -> None:
+    status, out = check("check_prod_admin", LISTING + "4\tdave@example.com\tadmin\n")
+
+    assert status == 0, out
+    assert out.startswith("PASS prod-admin")
+    assert "2 active administrator" in out
+
+
+def test_prod_admin_never_prints_an_address() -> None:
+    _, out = check("check_prod_admin", LISTING)
+
+    assert "example.com" not in out
+
+
+@pytest.mark.parametrize(
+    "listing",
+    [
+        "2\tbob@example.com\t\n3\tcarol@example.com\tpending\n",
+        "1\talice@example.com\tadmin inactive\n",
+        "7\tadmin@example.com\t\n",
+        "",
+    ],
+    ids=["no administrator", "only an inactive one", "an address that merely says admin", "nothing readable"],
+)
+def test_prod_admin_fails_while_production_has_no_active_administrator(listing: str) -> None:
+    status, out = check("check_prod_admin", listing)
+
+    assert status == 1
+    assert out.startswith("FAIL prod-admin")
+    assert "manage promote" in out
+    assert "example.com" not in out
+
+
+def test_prod_admin_ignores_lines_that_are_not_account_rows() -> None:
+    """A log line or traceback on stdout is not an administrator."""
+    status, out = check("check_prod_admin", "INFO admin ready\nTraceback (most recent call last):\n")
+
+    assert status == 1
+    assert out.startswith("FAIL prod-admin")
