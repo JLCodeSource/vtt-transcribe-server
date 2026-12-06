@@ -125,6 +125,16 @@ class TestSpeakerEndpoints:
             r = client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip")
         assert r.status_code == 504
 
+    def test_the_ffmpeg_ceiling_shortens_the_clip_timeout(self, client, job, tmp_path, monkeypatch):
+        monkeypatch.setenv("VTT_FFMPEG_TIMEOUT", "5")
+        audio = tmp_path / "in.mp3"
+        audio.write_bytes(b"x")
+        jobs[job]["audio_path"] = str(audio)
+        proc = MagicMock(returncode=0, stdout=b"RIFFwav")
+        with patch("vtt_server.routes.speakers.subprocess.run", return_value=proc) as run:
+            assert client.get(f"/api/jobs/{job}/speakers/SPEAKER_01/clip").status_code == 200
+        assert run.call_args.kwargs["timeout"] == 5
+
     def test_translate_job_keeps_speakers_and_exports_translation(self, client, job):
         client.put(f"/api/jobs/{job}/speakers/SPEAKER_00", json={"name": "Alice"})
         fake = "\n".join(

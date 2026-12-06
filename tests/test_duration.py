@@ -2,6 +2,7 @@
 
 import stat
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -47,6 +48,34 @@ def test_probe_gives_up_on_a_hung_ffmpeg(bin_dir: Path, tmp_path: Path, monkeypa
 
     with pytest.raises(duration.ProbeTimeoutError):
         duration.probe(tmp_path / "a.mp3")
+
+
+def test_the_ffmpeg_ceiling_shortens_the_probe_timeout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("VTT_FFMPEG_TIMEOUT", "3")
+    seen: list[float] = []
+
+    def fake_run(cmd: list[str], **kwargs: float) -> MagicMock:
+        seen.append(kwargs["timeout"])
+        return MagicMock(stderr=b"")
+
+    monkeypatch.setattr(duration.subprocess, "run", fake_run)
+    duration.probe(tmp_path / "a.mp3")
+
+    assert seen == [3]
+
+
+def test_the_ffmpeg_ceiling_never_lengthens_the_probe_timeout(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("VTT_FFMPEG_TIMEOUT", "3600")
+    seen: list[float] = []
+
+    def fake_run(cmd: list[str], **kwargs: float) -> MagicMock:
+        seen.append(kwargs["timeout"])
+        return MagicMock(stderr=b"")
+
+    monkeypatch.setattr(duration.subprocess, "run", fake_run)
+    duration.probe(tmp_path / "a.mp3")
+
+    assert seen == [duration.PROBE_TIMEOUT_SECONDS]
 
 
 @pytest.mark.parametrize("output", ["Duration: N/A, bitrate: N/A", "nothing useful", ""])
