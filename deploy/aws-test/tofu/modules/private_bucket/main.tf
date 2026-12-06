@@ -1,4 +1,4 @@
-# One private S3 bucket, hardened the same way wherever it is used (bead vtt-tofu-bucket-module): ACLs off, public access
+# One private S3 bucket, hardened the same way wherever it is used: ACLs off, public access
 # blocked, SSE-S3 encryption, versioning, a TLS-only policy, and a lifecycle that clears old versions and delete markers.
 # Used for the backup bucket (backups.tf) and the media bucket (media.tf); each keeps its own retention numbers.
 

@@ -1,4 +1,4 @@
-# Production media and the PostgreSQL data volume (bead vtt-storage-capacity): no user data on the box's OS drive.
+# Production media and the PostgreSQL data volume: no user data on the box's OS drive.
 #
 # Uploaded audio lives in a private bucket the production server reads and writes through the box's role
 # (VTT_MEDIA_STORE=s3, vtt_server/media.py); the box keeps only a processing cache that is safe to lose. The app deletes

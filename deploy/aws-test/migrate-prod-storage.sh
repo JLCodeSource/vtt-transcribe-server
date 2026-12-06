@@ -1,7 +1,9 @@
 #!/bin/sh
-# Move PRODUCTION onto the storage layout with no user data on the OS drive (bead vtt-storage-capacity,
-# docs/AWS_EDGE.md "Storage: no user data on the OS drive"). Run on the box by the operator, from ~/vtt-edge, after
-# `tofu apply` (media bucket, data volume) and deploy.sh (which mounts the volume and ships this script):
+# ONE-OFF: move PRODUCTION onto the storage layout with no user data on the OS drive. It applies only to a box whose
+# production stack still keeps its database and uploads in Docker volumes on the OS drive; a box that was set up on the
+# current layout never needs it (docs/AWS_EDGE.md, "One-off migrations"; layout: "Storage: no user data on the OS drive").
+# Run on the box by the operator, from ~/vtt-edge, after `tofu apply` (media bucket, data volume) and deploy.sh (which
+# mounts the volume and ships this script):
 #   ./migrate-prod-storage.sh             move the data; safe to re-run, also after a failure at any step
 #   ./migrate-prod-storage.sh --cleanup   afterwards, once checked: delete the old pgdata, data and uploads volumes
 #

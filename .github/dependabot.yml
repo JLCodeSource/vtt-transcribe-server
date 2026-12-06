@@ -1,4 +1,4 @@
-# Maintenance mode: security updates only (bead vtt-maintenance-mode).
+# Maintenance mode: security updates only.
 # open-pull-requests-limit: 0 switches off routine version-update PRs but keeps Dependabot security updates
 # (a repository setting, enabled), which still open PRs for advisories under their own fixed limit.
 # Routine bumps are done by hand, deliberately. The ecosystems stay listed so security updates cover them.

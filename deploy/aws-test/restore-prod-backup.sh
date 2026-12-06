@@ -6,7 +6,7 @@
 # Steps: pick the backup (the latest COMPLETE one: it has SHA256SUMS) -> download SHA256SUMS and every file it lists ->
 # verify checksums -> start a scratch PostgreSQL -> pg_restore -> compare every table's row count with the backup's
 # tables.txt (the core tables must exist) -> tear the scratch stack down. A backup is the database only: job audio is in
-# the media bucket (vtt-storage-capacity). Backups from before that also list files.tar.gz, which is fetched and verified. Prints "RESTORE OK <backup>" and exits 0, or says
+# the media bucket. Backups made on the older layout (user files in Docker volumes) also list files.tar.gz, which is fetched and verified. Prints "RESTORE OK <backup>" and exits 0, or says
 # "RESTORE FAILED" on stderr and exits 1. The scratch database needs about 100 MB of RAM (capped at 192m).
 set -eu
 cd "$(dirname "$0")"
