@@ -97,13 +97,24 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
-    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it."""
+    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it.
+
+    The owner chooses ``PASSWORD`` as they confirm.
+    """
     mine = [m for m in sent if str(m["To"]) == email and m["Subject"] == mailer.CONFIRM_SUBJECT]
     body = str(mine[-1].get_body(preferencelist=("plain",)).get_content())
     found = re.search(r"(?:#verify-email=|Confirmation code: )([\w-]+)", body)
     assert found, body
-    done = client.post("/auth/verify-email", json={"token": found.group(1)})
+    done = client.post("/auth/verify-email", json={"token": found.group(1), "password": PASSWORD})
     assert done.status_code == 200, done.text
+
+
+def sign_up_for_id(client: TestClient, email: str) -> int:
+    """Sign up as ``email`` (the server answers 201 without email, 202 with it); the new account's id, from the admin list."""
+    r = client.post("/auth/register", json={"email": email, "password": PASSWORD})
+    assert r.status_code in (201, 202), r.text
+    pending = client.get("/admin/requests", headers=bearer(client, "admin@example.com")).json()["requests"]
+    return int(next(p["id"] for p in pending if p["email"] == email))
 
 
 def bearer(client: TestClient, email: str) -> dict[str, str]:

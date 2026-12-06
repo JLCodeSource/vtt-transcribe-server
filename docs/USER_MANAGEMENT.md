@@ -81,9 +81,13 @@ The User Management system (Epic wq5) adds multi-user support to vtt-transcribe 
 ## API Endpoints
 
 ### Authentication
-- `POST /auth/register` - Create an account: `{"email", "password"}`. `400 Email is already registered` when the email
-  exists in any letter case; `403 This email cannot register here.` when an administrator blocked it. Answers
-  `{id, email, is_active, is_superuser, must_change_password, approval}`; a new account's `approval` is `"pending"`.
+- `POST /auth/register` - Create an account. With email configured (`SMTP_HOST`): `{"email"}` only (a password, if sent, is
+  ignored and never stored); answers `202 {"detail": ...}` with the same text whether the address is new, waiting for its link
+  or already confirmed, and emails a confirmation link to new and waiting addresses. The person chooses the password when
+  they use the link (`POST /auth/verify-email` with `{"token", "password"}`). Without email: `{"email", "password"}`; `400 Email
+  is already registered` when the email exists in any letter case; answers `201
+  {id, email, is_active, is_superuser, must_change_password, approval}`, a new account's `approval` is `"pending"`. Either way
+  `403 This email cannot register here.` when an administrator blocked it.
 - `POST /auth/token` - Sign in (OAuth2 password form). The form's `username` field carries the **email**, in any letter
   case; a wrong email or password is `401 Incorrect email or password`. The token's `sub` is the account id.
 - `GET /auth/me` - The signed-in account, the same fields as registration (no username). It answers for a pending account
@@ -154,6 +158,7 @@ uv run python scripts/init_db.py
 
 ### User Registration
 ```bash
+# Without SMTP (the password is set here); with SMTP send only the email: the emailed link sets the password
 curl -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
   -d '{

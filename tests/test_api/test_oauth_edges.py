@@ -85,7 +85,7 @@ def test_callback_sends_the_person_back_when_authorisation_fails_unexpectedly(
 def test_microsoft_is_listed_once_it_has_credentials(empty_db_client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("MICROSOFT_CLIENT_ID", "id")
     monkeypatch.setenv("MICROSOFT_CLIENT_SECRET", "secret")
-    assert empty_db_client.get("/oauth/providers").json() == {"providers": ["microsoft"]}
+    assert empty_db_client.get("/oauth/providers").json()["providers"] == ["microsoft"]
 
 
 @pytest.fixture

@@ -19,6 +19,7 @@
   import {
     changeSessionPassword,
     clearStoredSession,
+    confirmEmailAddress,
     loadAccount,
     resolveStartup,
     storeSession,
@@ -28,6 +29,7 @@
   import AwaitingApproval from './components/AwaitingApproval.svelte';
   import RegistrationRequests from './components/RegistrationRequests.svelte';
   import ChangePassword from './components/ChangePassword.svelte';
+  import ConfirmEmail from './components/ConfirmEmail.svelte';
   import Jobs from './components/Jobs.svelte';
   import Profile from './components/Profile.svelte';
   import Login from './components/Login.svelte';
@@ -49,6 +51,8 @@
   // Shown on the sign-in page: a message that is not an error, and whether to offer a new confirmation link
   let loginNotice = $state('');
   let awaitingEmail = $state(false);
+  // The token from a confirmation link, while the person confirming chooses their password
+  let confirmToken = $state<string | null>(null);
   let loginLoading = $state(false);
   let isAdmin = $state(false);
   let mustChangePassword = $state(false);
@@ -78,7 +82,8 @@
   onMount(() => {
     (async () => {
       const outcome = await resolveStartup();
-      if (outcome.kind === 'notice') loginNotice = outcome.message;
+      if (outcome.kind === 'confirm-email') confirmToken = outcome.token;
+      else if (outcome.kind === 'notice') loginNotice = outcome.message;
       else if (outcome.kind === 'error') loginError = outcome.message;
       else if (outcome.kind === 'signed-in') {
         if (outcome.fresh) startSession(outcome.token, outcome.email);
@@ -182,7 +187,7 @@
   const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
     withLoginState(() => signIn(event.detail.email, event.detail.password));
 
-  const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
+  const handleRegister = (event: CustomEvent<{ email: string; password?: string }>) =>
     withLoginState(async () => {
       const registerResponse = await fetch('/auth/register', {
         method: 'POST',
@@ -203,7 +208,9 @@
       const created = (await registerResponse.json().catch(() => ({}))) as {
         email_verified?: boolean;
       };
-      if (created.email_verified === false) {
+      // 202: a link was sent (if the address can sign up), with no account to sign in to yet. 201 with
+      // email_verified false is the same from servers before the link chose the password.
+      if (registerResponse.status === 202 || created.email_verified === false) {
         // The account cannot be used until its owner confirms the address, so there is nothing to sign in to yet
         loginNotice =
           'Check your email: we sent a link to confirm your address. Open it, then sign in.';
@@ -211,8 +218,13 @@
         return;
       }
 
-      await signIn(event.detail.email, event.detail.password);
+      await signIn(event.detail.email, event.detail.password ?? '');
     });
+
+  async function handleConfirmEmail(password: string) {
+    loginNotice = await confirmEmailAddress(confirmToken as string, password);
+    confirmToken = null;
+  }
 
   const handleResend = (event: CustomEvent<{ email: string }>) =>
     withLoginState(async () => {
@@ -331,6 +343,10 @@
 {#if !isAuthenticated && showPrivacy}
   <div class="auth-wrapper">
     <Privacy onclose={() => (showPrivacy = false)} />
+  </div>
+{:else if !isAuthenticated && confirmToken}
+  <div class="auth-wrapper">
+    <ConfirmEmail onsubmit={handleConfirmEmail} />
   </div>
 {:else if !isAuthenticated}
   <div class="auth-wrapper">

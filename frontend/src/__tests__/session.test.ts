@@ -10,6 +10,7 @@ import { changePassword, fetchMe, verifyEmail } from '../api';
 import {
   changeSessionPassword,
   clearStoredSession,
+  confirmEmailAddress,
   loadAccount,
   resolveStartup,
   storeSession,
@@ -165,30 +166,34 @@ describe('resolveStartup: OAuth fragment', () => {
 });
 
 describe('resolveStartup: email-verification fragment', () => {
-  it('confirms the address and says an administrator must approve it', async () => {
+  it('asks for a password instead of confirming at once, and clears the fragment', async () => {
     visit('#verify-email=tok');
-    vi.mocked(verifyEmail).mockResolvedValue(me());
-    expect(await resolveStartup()).toEqual({
-      kind: 'notice',
-      message: 'Your email is confirmed. You can sign in once an administrator approves it.',
-    });
-    expect(verifyEmail).toHaveBeenCalledWith('tok');
+    expect(await resolveStartup()).toEqual({ kind: 'confirm-email', token: 'tok' });
+    expect(verifyEmail).not.toHaveBeenCalled(); // the person confirming chooses the password first
     expect(window.location.hash).toBe('');
-  });
-
-  it('reports why confirming failed', async () => {
-    visit('#verify-email=tok');
-    vi.mocked(verifyEmail).mockRejectedValue(new Error('Link expired'));
-    expect(await resolveStartup()).toEqual({ kind: 'error', message: 'Link expired' });
   });
 
   it('beats a stored session', async () => {
     localStorage.setItem('access_token', 'stored');
     localStorage.setItem('email', 'dana@example.com');
     visit('#verify-email=tok');
-    vi.mocked(verifyEmail).mockResolvedValue(me());
-    expect(await resolveStartup()).toMatchObject({ kind: 'notice' });
+    expect(await resolveStartup()).toMatchObject({ kind: 'confirm-email' });
     expect(fetchMe).not.toHaveBeenCalled();
+  });
+});
+
+describe('confirmEmailAddress', () => {
+  it('sends the token with the chosen password and says an administrator must approve', async () => {
+    vi.mocked(verifyEmail).mockResolvedValue(me());
+    expect(await confirmEmailAddress('tok', 'chosen-password')).toBe(
+      'Your email is confirmed. You can sign in once an administrator approves it.'
+    );
+    expect(verifyEmail).toHaveBeenCalledWith('tok', 'chosen-password');
+  });
+
+  it('passes the failure on', async () => {
+    vi.mocked(verifyEmail).mockRejectedValue(new Error('Link expired'));
+    await expect(confirmEmailAddress('tok', 'chosen-password')).rejects.toThrow('Link expired');
   });
 });
 

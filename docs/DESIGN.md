@@ -102,16 +102,26 @@ parameter, so tests inject the clock. Running or queued jobs are never swept.
 ### Email verification
 
 `vtt_server/email_verification.py`. A password sign-up (only while `mailer.email_configured()`, because a link needs SMTP)
-gets `users.email_verified = false` and a random token whose SHA-256 and expiry sit in `verification_token_hash` and
-`verification_expires_at`; `POST /auth/verify-email` finds the user by hash, checks expiry, marks them verified and clears the
-hash, so a link works once. `/auth/token` refuses an unverified account with 403 after the password checks out. The column's
+takes only an address: `routes/auth.register` creates the user with `email_verified = false`, a throwaway password hash nobody
+knows, and a random token whose SHA-256 and expiry sit in `verification_token_hash` and `verification_expires_at`.
+`POST /auth/verify-email` takes `{token, password}`, finds the user by hash, checks expiry, stores the password hash, marks them
+verified and clears the token, so a link works once. The password therefore comes only from whoever holds the link, which
+closes pre-hijacking: an attacker who signs up with a victim's address (and any password) cannot make the victim confirm an
+account whose password the attacker knows. The earlier design stored the sign-up password and verified it in place, which
+allowed exactly that. The link-holder choosing the password was preferred to "a repeat sign-up changes nothing", which
+would not have helped: the first sign-up alone, with the attacker's password, is the attack. The web app learns which mode
+applies from `email_verification` in `GET /oauth/providers`, hides the sign-up password field, and `#verify-email=<token>` opens
+the `ConfirmEmail` form instead of confirming at once. Without SMTP, sign-up takes a password and `201` as before. `/auth/token` refuses an unverified account with 403 after the password checks out. The column's
 server default is true, so the start-up migration (`_add_missing_columns`) marks every existing account verified. Combining
 with approval: verification is first and approval second, independent flags. The admin API exposes `email_verified`, and
 `approve` and `make-admin` return 409 for an unverified account (the `manage` CLI does not: an operator with the database is
 already trusted). The "request received" and new-request mails go out after verification, so an unconfirmed address is only
-ever sent the link. Squatting: `is_unclaimed(user)` (unverified, password) accounts hold nothing, so a new password sign-up
-(`routes/auth.register`) or a trusted OAuth identity (`routes/oauth.get_or_create_oauth_user`) deletes and replaces them; an
-unverified account can never have been used because sign-in needs verification. Unconfirmed accounts are purged by the sweep
+ever sent the link. Squatting: `is_unclaimed(user)` (unverified, password) accounts hold nothing. A repeat sign-up for one
+(`routes/auth._sign_up_by_link`) leaves it as it is and sends a fresh link (replacing the old token; per-address limit shared
+with resend), a trusted OAuth identity (`routes/oauth.get_or_create_oauth_user`) deletes and replaces it, and a confirmed
+account is never touched. Sign-up answers `202` with the same body for a new, an unconfirmed and a confirmed address, so it
+does not reveal which have accounts (blocked emails still get `403`). An unverified account can never have been used because
+sign-in needs verification. Unconfirmed accounts are purged by the sweep
 loop (`purge_unverified`). OAuth identities set `email_trusted` only for Google `email_verified` and GitHub's primary verified
 address; accounts created that way are verified.
 

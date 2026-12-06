@@ -153,4 +153,33 @@ describe('Login', () => {
       expect(screen.getByRole('heading', { name: /Sign In/i })).toBeTruthy();
     });
   });
+
+  describe('when sign-up is confirmed by an emailed link', () => {
+    const linkMode = {
+      ok: true,
+      json: async () => ({ providers: [], email_verification: true }),
+    };
+
+    it('leaves the password to the link: no password field at sign-up, and none is sent', async () => {
+      fetchMock.mockResolvedValue(linkMode);
+      const onregister = vi.fn();
+      render(Login, { props: { onregister } });
+      await fireEvent.click(screen.getByRole('button', { name: /register/i }));
+      await waitFor(() => expect(screen.queryByLabelText(/password/i)).toBeNull());
+      expect(screen.getByText(/choose your password when you confirm/i)).toBeTruthy();
+      await fireEvent.input(screen.getByLabelText(/email/i), {
+        target: { value: 'a@example.com' },
+      });
+      await fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+      expect(onregister).toHaveBeenCalledWith(
+        expect.objectContaining({ detail: { email: 'a@example.com' } })
+      );
+    });
+
+    it('still asks for the password when signing in', async () => {
+      fetchMock.mockResolvedValue(linkMode);
+      render(Login, { props: { onregister: vi.fn() } });
+      expect(await screen.findByLabelText(/password/i)).toBeTruthy();
+    });
+  });
 });
