@@ -236,6 +236,9 @@ export const adminCreateTier = (token: string, name: string, settings: TierSetti
 export const adminEditTier = (token: string, name: string, settings: TierSettingsBody) =>
   request<Tier>(`/admin/tiers/${encodeURIComponent(name)}`, authed(token, json('PATCH', settings)));
 
+export const adminDeleteTier = (token: string, name: string) =>
+  requestNoBody(`/admin/tiers/${encodeURIComponent(name)}`, authed(token, { method: 'DELETE' }));
+
 export const adminListRequests = (token: string) =>
   request<RegistrationRequestList>('/admin/requests', authed(token));
 /** Approve, reject or block a pending sign-up (reject and block delete the request). */

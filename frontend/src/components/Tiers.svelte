@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { adminCreateTier, adminEditTier } from '../api';
+  import { adminCreateTier, adminDeleteTier, adminEditTier } from '../api';
   import { errorText } from '../format';
   import {
     bufferText,
@@ -28,11 +28,24 @@
   let editing = $state<string | null>(null);
   let formError = $state('');
   let saving = $state(false);
+  let actionError = $state('');
 
   function openForm(tier: Tier | null) {
     form = tier ? formFromTier(tier) : emptyTierForm();
     editing = tier?.name ?? null;
     formError = '';
+  }
+
+  async function remove(tier: Tier) {
+    if (!confirm(`Delete the tier ${tier.name}? Users cannot be on it, and this cannot be undone.`))
+      return;
+    actionError = '';
+    try {
+      await adminDeleteTier(token, tier.name);
+      await onchange();
+    } catch (err: unknown) {
+      actionError = errorText(err, 'Could not delete the tier.');
+    }
   }
 
   async function submit(e: Event) {
@@ -61,6 +74,7 @@
 <section class="tiers">
   <h3>Tiers</h3>
   {#if error}<p class="notice error" role="alert">{error}</p>{/if}
+  {#if actionError}<p class="notice error" role="alert">{actionError}</p>{/if}
 
   <div class="table-wrap">
     <table class="data-table" aria-label="Tiers">
@@ -91,6 +105,16 @@
               >
                 Edit
               </button>
+              {#if !t.is_default}
+                <button
+                  type="button"
+                  class="sm"
+                  aria-label={`Delete ${t.name}`}
+                  onclick={() => remove(t)}
+                >
+                  Delete
+                </button>
+              {/if}
             </td>
           </tr>
         {:else}
