@@ -47,10 +47,10 @@ check_open_ports() {
 check_banner() {
   page=$(cat)
   passed="the edge page says it is test data"
-  if printf '%s' "$page" | grep -qi 'down for maintenance'; then
+  if printf '%s' "$page" | grep -q 'data-vtt-maintenance'; then
     passed="edge is in maintenance (Caddy's page); the app's banner is checked once it is back"
   fi
-  verdict banner "$(printf '%s' "$page" | grep -qi 'test data\|down for maintenance' || echo " no 'test data only' (or no answer)")" \
+  verdict banner "$(printf '%s' "$page" | grep -qi 'test data\|data-vtt-maintenance' || echo " no 'test data only' (or no answer)")" \
     "the edge page does not say it is test data:" "$passed"
 }
 
