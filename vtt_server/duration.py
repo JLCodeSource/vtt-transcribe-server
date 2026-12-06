@@ -2,9 +2,9 @@
 
 The probe is ``ffmpeg -i <file>`` with no output: ffmpeg prints the container's duration and lists its streams and exits
 at once, without decoding. One call tells the length, whether the file is media at all, and whether it has audio.
-(The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers in core
-releases newer than the one it pins.) It runs as an argument list, never through a shell, and is killed
-after :data:`PROBE_TIMEOUT_SECONDS`.
+(The image bundles only the static ffmpeg binary, no ffprobe, and this probe also needs the container check and the
+stream list that core's duration probe does not return.) It runs as an argument list, never through a shell, and is
+killed after :data:`PROBE_TIMEOUT_SECONDS` (or the shorter ``VTT_FFMPEG_TIMEOUT`` ceiling).
 """
 
 import logging
