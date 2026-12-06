@@ -83,6 +83,10 @@ def test_the_edge_server_is_capped_so_it_leaves_room_for_production_on_2_gb(stac
     assert server["environment"]["VTT_LOCAL_MODEL"] == "tiny"  # test data: the cheapest model is enough on edge
 
 
+def test_the_edge_server_caps_every_ffmpeg_call_like_production(stack: dict) -> None:
+    assert stack["services"]["server"]["environment"]["VTT_FFMPEG_TIMEOUT"] == "3600"
+
+
 def test_production_publishes_no_host_port() -> None:
     """Characterisation: the production stack is reached only through Caddy (its `prod` network), like edge."""
     stack = yaml.safe_load(PROD_COMPOSE.read_text())
