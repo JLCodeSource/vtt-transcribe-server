@@ -416,8 +416,10 @@ redirects there. Edge and its data are untouched.
   (`172.31.41.20` there, `172.31.42.20` on the default network): the only containers the IMDS guard lets reach the role.
 - **Not started until configured.** `update-prod.sh` prints `SKIP production: set in .env: ...` (and exits 0) while
   `PROD_SMTP_HOST` or `PROD_SMTP_FROM` is empty, so Caddy answers 502 for the apex and nothing runs on made-up mail settings.
-  It also prints `SKIP production: storage not migrated yet` until `migrate-prod-storage.sh` has written `PROD_MEDIA_BUCKET`
-  (the running stack is left alone).
+  It also prints `SKIP production: storage not migrated yet` until `PROD_MEDIA_BUCKET` is set in `.env` (the running
+  stack is left alone). On a new box the bucket comes from `tofu output media_bucket` (see "First-time production setup");
+  on a box that started on Docker volumes, `migrate-prod-storage.sh` writes it (see "One-off: moving an existing
+  production onto this layout").
 
 ### Sign-in with Google and GitHub
 
@@ -460,7 +462,7 @@ the organisation should own it):
    `https://vtt-transcribe.co.uk/oauth/callback/github` (GitHub accepts one URL per app). Leave "Enable Device Flow" off.
 3. "Register application". Copy the Client ID, then "Generate a new client secret" and copy it at once (GitHub shows it once).
 
-**3. Put the values on the box** (you run this; nothing goes in the repo, in chat or in shell history). It prompts for each
+**3. Put the values on the box** (nothing goes in the repo, in chat or in shell history). It prompts for each
 value on the box (`read -rsp` does not echo the secrets), appends the lines to `~/vtt-edge/.env`, and applies them. Run it
 once per provider you want; leave a provider out to keep it off:
 
@@ -482,8 +484,8 @@ values but prints only whether each is set, and the two secrets are part of the 
 
 ## Storage: no user data on the OS drive
 
-Decided 2026-12-02 (bead `vtt-storage-capacity`): production keeps no user data on the box's root volume. The root disk
-holds the OS, Docker images, the model download and a short-lived processing cache, nothing else.
+Production keeps no user data on the box's root volume. The root disk holds the OS, Docker images, the model download
+and a short-lived processing cache, nothing else.
 
 | Data | Where | Kept |
 | --- | --- | --- |
@@ -512,21 +514,26 @@ holds the OS, Docker images, the model download and a short-lived processing cac
 - **Backups** hold the database only (see "Backups and restore"): the audio is already off the box, versioned, and deleted
   with its job; copying it into 30-day backups would keep a deleted user's audio a month longer than the bucket does.
 - **Audit:** `user-data-off-root` and `imds-guard` (see "Security audit").
-- **Cost (London, 2026):** the 5 GB gp3 volume about USD 0.46 a month, its incremental snapshots cents; S3 Standard about
+- **Cost (London, list prices):** the 5 GB gp3 volume about USD 0.46 a month, its incremental snapshots cents; S3 Standard about
   USD 0.024 per GB-month (cents at today's size); requests, IAM and the AWS-managed key free. About **USD 0.5 a month** now.
 
-### Moving production onto it (you run these, in order; nothing here was applied)
+### One-off: moving an existing production onto this layout
 
-Production has no real users yet and is in maintenance. Each step says what to check before the next.
+Applies only to a box whose production stack was set up earlier with its database and uploads in Docker volumes on the OS
+drive (`vtt-prod_pgdata`, `vtt-prod_data`, `vtt-prod_uploads`). A box set up on the current layout (the media bucket and
+data volume from the start) never runs this: skip to "First-time production setup". `audit.sh` shows which case a box is
+in: `user-data-off-root` fails with `old volumes still hold data` until the migration and its `--cleanup` are done.
+
+Run the steps in order. Each says what to check before the next.
 
 1. **Back up first**, with the scripts the box runs today (they still archive the old volumes):
    `ssh ubuntu@<ip> 'sudo systemctl start vtt-edge-backup.service && cat ~/vtt-edge/backup-state/last-success'`.
    The daily EBS snapshot of the root volume is a second copy.
-2. **Release the server code** (the S3 media store, PR 1 of this bead): tag `v0.4.0` (the maintainer's approval) and wait for
-   `ghcr.io/jlcodesource/vtt-transcribe-server:0.4.0-local`. Then merge a PR that sets `VTT_SERVER_TAG=0.4.0-local` in
-   `prod-release.env`. Production does not move yet: the new `update-prod.sh` holds it back until step 5 (after step 4),
+2. **Release the server code** with the S3 media store (server 0.4.0 or later): tag the release and wait for
+   `ghcr.io/jlcodesource/vtt-transcribe-server:<version>-local`. Then merge a PR that sets `VTT_SERVER_TAG=<version>-local`
+   in `prod-release.env`. Production does not move yet: the new `update-prod.sh` holds it back until step 5 (after step 4),
    and the box still runs the old `update-prod.sh`, which only upgrades the image on the old layout until then.
-3. **OpenTofu** (spends money: approval): `cd deploy/aws-test/tofu && ./tofu.sh init -backend-config=backend.hcl && ./tofu.sh plan`.
+3. **OpenTofu** (it creates billable resources, so review first): `cd deploy/aws-test/tofu && ./tofu.sh init -backend-config=backend.hcl && ./tofu.sh plan`.
    Read it: exactly **10 to add, 0 to change, 0 to destroy** (the media bucket and its 6 settings, the role policy
    `vtt-box-media`, the data volume and its attachment). Anything else: stop. Then `./tofu.sh apply`, and
    `./tofu.sh output media_bucket`.
@@ -539,30 +546,36 @@ Production has no real users yet and is in maintenance. Each step says what to c
    copies PostgreSQL's data directory onto the volume, writes `PROD_MEDIA_BUCKET`, brings production up on the new layout
    with `update-prod.sh` and compares the row counts. It ends with `MIGRATED`. If it stops anywhere, read the message and
    run it again: every step is skipped or redone safely, and the old volumes are untouched.
-6. **Check:** `curl -s https://vtt-transcribe.co.uk/health` (`version` 0.4.0; `/health` answers through maintenance),
+6. **Check:** `curl -s https://vtt-transcribe.co.uk/health` (`version` is the new release; `/health` answers even in maintenance),
    `deploy/aws-test/audit.sh <ip>` (`user-data-off-root` now fails only on `old volumes still hold data`), and a backup
    plus the drill: `sudo systemctl start vtt-edge-backup.service && ./restore-prod-backup.sh` (`RESTORE OK`).
 7. **Clean up** (permanently deletes the old `vtt-prod_pgdata`, `vtt-prod_data` and `vtt-prod_uploads` volumes; the root
    volume's snapshots keep them 7 more days): `./migrate-prod-storage.sh --cleanup`, then `audit.sh` again: all pass.
 
 **Rolling back before step 7:** the old volumes are intact. Stop production (`docker compose -p vtt-prod down`), deploy the
-previous `deploy/aws-test` (check out the commit before this change, run its `deploy.sh`), revert the `prod-release.env`
-PR, delete `PROD_MEDIA_BUCKET` from `.env` and run `./update.sh`: production comes back on the old volumes as it was at
-step 5 (uploads made since then are only in the bucket).
+`deploy/aws-test` folder from before the layout change (check out the commit before it and run its `deploy.sh`), revert the
+`prod-release.env` PR, delete `PROD_MEDIA_BUCKET` from `.env` and run `./update.sh`: production comes back on the old
+volumes as it was at step 5 (uploads made since then are only in the bucket).
 
-### First time (you run these)
+### First-time production setup
 
-1. `deploy/aws-test/deploy.sh <ip>` as for edge (see "First deploy / refresh"). It ships the production files and adds the
-   `PROD_*` lines to the box's `.env`. Production is skipped, as above.
+For a new box, or one with no production yet. Run the steps in order.
+
+1. Apply the OpenTofu config (`tofu.sh apply`: it creates the media bucket and the data volume), then
+   `deploy/aws-test/deploy.sh <ip>` as for edge (see "First deploy / refresh"). It ships the production files, mounts the data
+   volume and adds the `PROD_*` lines to the box's `.env`. Production is skipped, as above. Put the bucket name from
+   `tofu output media_bucket` into `.env` as `PROD_MEDIA_BUCKET`.
 2. On the box, fill in real SMTP in `~/vtt-edge/.env` (`PROD_SMTP_HOST`, `PROD_SMTP_FROM`, and `PROD_SMTP_USER` /
-   `PROD_SMTP_PASSWORD` if the relay needs a login). Nothing in the repo holds them.
+   `PROD_SMTP_PASSWORD` if the relay needs a login). Nothing in the repo holds them. The sign-up confirmation link, approvals and job
+   notifications are all sent through this relay.
 3. `cd ~/vtt-edge && ./update.sh` (or wait up to 5 minutes for the timer). It pulls the pinned release, creates the volumes
    (handing them to the server's user), and starts the database and server, waiting for their health checks.
 4. Check: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env ps`,
    `curl -s https://vtt-transcribe.co.uk/health` (`version` is the pinned release).
 5. Create the first administrator. A new production has none, and without one every sign-up waits as pending and nobody is
    told (the server logs a warning, and `prod-admin` fails in the audit). Sign up at `https://vtt-transcribe.co.uk` with the
-   address that will administer it (or sign in with Google or GitHub, if enabled), then on the box:
+   address that will administer it (with email configured, the sign-up emails a link and the person sets the password when
+   confirming it; or sign in with Google or GitHub, if enabled), then on the box:
 
    ```bash
    cd ~/vtt-edge
@@ -570,13 +583,13 @@ step 5 (uploads made since then are only in the bucket).
    docker compose -p vtt-prod exec -T server python -m vtt_server.manage promote EMAIL
    ```
 
-   `approve` accepts the waiting sign-up and `promote` grants administrator rights. Sign in again to see the admin page.
+   `approve` accepts the waiting sign-up and `promote` grants administrator rights (promoting also approves, so `promote` alone is enough). Sign in again to see the admin page.
    From then on, new sign-ups appear there as pending and each active administrator gets an email about them.
 6. Run `deploy/aws-test/audit.sh <ip>`: `prod-admin` passes once an active administrator exists.
 
 ### Upgrading and rolling back
 
-**Upgrade** = a PR that changes the one line in `deploy/aws-test/prod-release.env` (for example to `0.3.0-local`), merged to
+**Upgrade** = a PR that changes the one line in `deploy/aws-test/prod-release.env` (for example to `0.5.0-local`), merged to
 `main`. **Rollback** = revert that PR. Either way the box applies it with no manual step: every 5 minutes `update.sh`
 runs `update-prod.sh`, which
 
