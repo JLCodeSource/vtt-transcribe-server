@@ -59,9 +59,7 @@ def test_a_wildcard_is_refused_at_start_up(raw: str) -> None:
 def test_the_real_app_allows_no_foreign_origin_by_default() -> None:
     reply = TestClient(app).get("/health", headers={"Origin": FOREIGN})
     assert "access-control-allow-origin" not in reply.headers
-    preflight = TestClient(app).options(
-        "/health", headers={"Origin": FOREIGN, "Access-Control-Request-Method": "GET"}
-    )
+    preflight = TestClient(app).options("/health", headers={"Origin": FOREIGN, "Access-Control-Request-Method": "GET"})
     assert "access-control-allow-origin" not in preflight.headers
 
 
@@ -75,9 +73,6 @@ def test_production_and_edge_set_no_extra_origins() -> None:
 
 def test_the_shipped_dev_config_allows_no_origin_by_default() -> None:
     """The Vite dev server proxies /api, so even local development needs no CORS origin."""
-    import re
-    from pathlib import Path
-
     root = Path(__file__).parent.parent
     compose = yaml.safe_load((root / "docker-compose.yml").read_text())
     assert compose["services"]["api"]["environment"]["CORS_ORIGINS"] == "${CORS_ORIGINS:-}"

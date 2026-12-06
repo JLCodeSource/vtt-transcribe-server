@@ -12,7 +12,8 @@ def configure_cors(app: FastAPI, raw: str | None) -> None:
     """
     origins = [origin.strip() for origin in (raw or "").split(",") if origin.strip()]
     if "*" in origins:
-        raise ValueError("CORS_ORIGINS must list explicit origins; '*' is not allowed with credentials")
+        msg = "CORS_ORIGINS must list explicit origins; '*' is not allowed with credentials"
+        raise ValueError(msg)
     if origins:
         app.add_middleware(
             CORSMiddleware,

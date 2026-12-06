@@ -197,6 +197,7 @@ def _with_edge_banner(html: str) -> str:
 
 
 if _serve_ui:
+
     class _UiFiles(StaticFiles):
         """The built UI; on an edge (``ENVIRONMENT=staging``) server every HTML page gets the test-data banner."""
 
