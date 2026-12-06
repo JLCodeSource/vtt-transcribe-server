@@ -26,6 +26,8 @@ const user = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
+const renderAdmin = () => render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+
 const calls = () => api.mock.calls as Array<[string, RequestInit?]>;
 
 describe('Admin', () => {
@@ -47,7 +49,7 @@ describe('Admin', () => {
         ],
       })
     );
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await screen.findByText('carol@example.com');
     expect(screen.getAllByText('unverified')).toHaveLength(1);
   });
@@ -59,7 +61,7 @@ describe('Admin', () => {
         users: [user(), user({ id: 1, email: 'admin@example.com', is_superuser: true })],
       })
     );
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await screen.findByText('alice@example.com');
     expect(calls()[0][0]).toContain('/admin/users');
     expect((calls()[0][1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
@@ -74,7 +76,7 @@ describe('Admin', () => {
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok(user({ is_active: false })))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ is_active: false })] }));
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Deactivate'));
     await screen.findByText('Activate');
     expect(calls()[1][0]).toBe('/admin/users/2/deactivate');
@@ -86,7 +88,7 @@ describe('Admin', () => {
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok({ user_id: 2, temporary_password: 'tmp-secret-123' }))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ must_change_password: true })] }));
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Reset password'));
     await screen.findByText('tmp-secret-123');
     expect(screen.getByRole('status').textContent).toContain('alice@example.com');
@@ -100,7 +102,7 @@ describe('Admin', () => {
     const f = api;
     f.mockResolvedValue(ok({ total: 1, users: [user()] }));
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Delete'));
     expect(calls().some(([, init]) => init?.method === 'DELETE')).toBe(false);
 
@@ -121,7 +123,7 @@ describe('Admin', () => {
       json: async () => ({ detail: 'Cannot delete the last active administrator' }),
     });
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Delete'));
     await screen.findByText('Cannot delete the last active administrator');
   });
@@ -176,7 +178,7 @@ describe('Navigation admin entry', () => {
         storage_cap_bytes: 10 * 1024 * 1024,
         retention: { mode: 'hold', days: 90 },
       });
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       expect(row().textContent).toContain('extended');
       expect(row().textContent).toContain('3.0 MB of 10.0 MB');
@@ -189,7 +191,7 @@ describe('Navigation admin entry', () => {
         retention: { mode: 'keep', days: null },
         retention_override: { mode: 'keep', days: null },
       });
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       expect(row().textContent).toContain('no limit');
       expect(within(row()).getByText('override')).toBeTruthy();
@@ -204,7 +206,7 @@ describe('Navigation admin entry', () => {
         'prompt',
         vi.fn(() => 'extended')
       );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       await fireEvent.click(within(row()).getByText('Change tier'));
       await waitFor(() => expect(row().textContent).toContain('extended'));
@@ -227,7 +229,7 @@ describe('Navigation admin entry', () => {
         'prompt',
         vi.fn(() => answer)
       );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       await fireEvent.click(within(row()).getByText('Override retention'));
       await waitFor(() => expect(calls().length).toBe(3));
@@ -241,7 +243,7 @@ describe('Navigation admin entry', () => {
         'prompt',
         vi.fn(() => 'for ever')
       );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       await fireEvent.click(within(row()).getByText('Override retention'));
       expect((await screen.findByRole('alert')).textContent).toContain('keep, delete, hold');
