@@ -3931,7 +3931,7 @@ requires-dist = [
     { name = "python-multipart", specifier = ">=0.0.20" },
     { name = "sqlalchemy", extras = ["asyncio"], specifier = ">=2.0.0" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.34.0" },
-    { name = "vtt-transcribe", extras = ["local"], marker = "extra == 'local'", specifier = ">=0.6.2" },
+    { name = "vtt-transcribe", extras = ["local"], marker = "extra == 'local'", specifier = ">=0.7.0" },
     { name = "vtt-transcribe", extras = ["sherpa"], specifier = ">=0.7.0" },
 ]
 provides-extras = ["local"]
