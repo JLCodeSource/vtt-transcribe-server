@@ -3,17 +3,22 @@
 Gaps the audit found have their own test modules next to this one.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import jwt
 import pytest
+from fastapi.routing import APIRoute, APIWebSocketRoute
 from fastapi.testclient import TestClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from starlette.routing import BaseRoute, Mount, Route
 
 from tests import TEST_SECRET_KEY
 from tests.test_api.conftest import PASSWORD
+from tests.test_api.test_access_control import JOB_ROUTES
 from vtt_server import auth
 from vtt_server.app import app
 from vtt_server.models import User
@@ -44,6 +49,107 @@ ADMIN_ROUTES: list[tuple[str, str, dict[str, Any] | None]] = [
 ]
 
 
+def _admin_pattern(path: str) -> str:
+    """The route pattern an ADMIN_ROUTES path stands for (the concrete ids put back as path parameters)."""
+    return path.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")
+
+
+# The access-control audit table: every route in the app, what guards it, and where that guard is tested.
+# Kinds: "public" (no sign-in needed, with the reason), "user" (any signed-in user, acting only as themselves),
+# "admin" (administrators only), "owner" (takes an id of something a user owns: the caller gets 404 for anyone else's).
+# Owner rows say where the cross-user test lives: "JOB_ROUTES" (tests/test_api/test_access_control.py) or "<module>::<test>".
+# test_route_table_covers_every_route fails when a route is added or removed without a row here.
+AUDIT: dict[tuple[str, str], tuple[str, str]] = {
+    ("GET", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/cancel"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/retention"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/download"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/versions"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/segments"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/speakers"): ("owner", "JOB_ROUTES"),
+    ("GET", "/api/jobs/{job_id}/speakers/{speaker_id}/clip"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/speakers/names"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/speakers/{speaker_id}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/speakers/merge"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/speakers/{speaker_id}/split"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/rediarize"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/diarizations/active"): ("owner", "JOB_ROUTES"),
+    ("PUT", "/api/jobs/{job_id}/diarizations/{dia_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}/diarizations/{dia_id}"): ("owner", "JOB_ROUTES"),
+    ("DELETE", "/api/jobs/{job_id}/translations/{language}"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/translate"): ("owner", "JOB_ROUTES"),
+    ("GET", "/user/jobs/{job_id}"): ("owner", "test_access_control::test_history_routes_are_per_user"),
+    ("DELETE", "/user/jobs/{job_id}"): ("owner", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
+    ("DELETE", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
+    ("DELETE", "/api/tokens/{token_id}"): ("owner", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("WS", "/ws/jobs/{job_id}"): ("owner", "test_access_control::test_websocket_refuses_another_users_job"),
+    # Administrators only: each has a row in ADMIN_ROUTES below, which is refused to anonymous and ordinary users.
+    # Any signed-in user, acting only as themselves: the id comes from the token, so there is nothing to guess.
+    ("GET", "/api/engines"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/transcribe"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/detect-language"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/translate"): ("user", "test_access::test_api_requires_login"),
+    ("POST", "/api/diarize"): ("user", "test_access::test_api_requires_login"),
+    ("GET", "/api/jobs"): ("user", "test_access_control::test_job_list_shows_only_own_jobs"),
+    ("GET", "/user/jobs/"): ("user", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/user/jobs/stats/summary"): ("user", "test_access_control::test_history_routes_are_per_user"),
+    ("GET", "/api-keys/"): ("user", "test_access_control::test_api_keys_are_per_user"),
+    ("POST", "/api-keys/"): ("user", "test_access_control::test_api_keys_are_per_user"),
+    ("GET", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("POST", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
+    ("GET", "/api/profile"): ("user", "test_profile::test_profile_requires_login"),
+    ("PATCH", "/api/profile"): ("user", "test_profile::test_retention_default_and_email_opt_out"),
+    ("DELETE", "/api/profile"): ("user", "test_access_control::test_user_deleting_their_account_removes_their_data"),
+    ("PUT", "/api/profile/openai-key"): ("user", "test_profile::test_openai_key_is_stored_encrypted_masked_and_replaceable"),
+    ("DELETE", "/api/profile/openai-key"): (
+        "user",
+        "test_profile::test_openai_key_is_stored_encrypted_masked_and_replaceable",
+    ),
+    ("GET", "/auth/me"): ("user", "test_auth_audit::test_forged_and_malformed_tokens_are_refused"),
+    ("POST", "/auth/change-password"): ("user", "test_auth_token_revocation::test_change_password_leaves_other_users_alone"),
+    # Public on purpose: sign-up and sign-in cannot need a session, and each is rate limited or gives uniform errors.
+    ("POST", "/auth/register"): ("public", "sign-up"),
+    ("POST", "/auth/token"): ("public", "sign-in"),
+    ("POST", "/auth/verify-email"): ("public", "the emailed link is the credential"),
+    ("POST", "/auth/resend-verification"): ("public", "answers the same for every address"),
+    ("GET", "/oauth/providers"): ("public", "lists which sign-in buttons to show"),
+    ("GET", "/oauth/login/{provider}"): ("public", "starts the provider sign-in"),
+    ("GET", "/oauth/callback/{provider}"): ("public", "the provider's redirect back; checks its signed state"),
+    ("GET", "/health"): ("public", "liveness probe for the load balancer"),
+    ("GET", "/"): ("public", "welcome message (moves to /api-info when the UI is served)"),
+    ("GET", "/openapi.json"): ("public", "FastAPI's own API description"),
+    ("GET", "/docs"): ("public", "FastAPI's own API docs"),
+    ("GET", "/docs/oauth2-redirect"): ("public", "FastAPI's own API docs"),
+    ("GET", "/redoc"): ("public", "FastAPI's own API docs"),
+    ("MOUNT", "/"): ("public", "the built web UI: static files, sign-in happens in the page"),
+}
+# Every /admin route in ADMIN_ROUTES below is administrators only; the table lists them by pattern so none is forgotten.
+AUDIT.update({(m, _admin_pattern(p)): ("admin", "ADMIN_ROUTES") for m, p, _ in ADMIN_ROUTES})
+
+
+def _walk(routes: list[BaseRoute], prefix: str = "") -> set[tuple[str, str]]:
+    """Every (method, path) the app serves, through nested routers: websockets as "WS", a mounted app as "MOUNT"."""
+    found: set[tuple[str, str]] = set()
+    for route in routes:
+        nested = getattr(route, "original_router", None)  # FastAPI wraps an included router in one of these
+        if nested is not None:
+            found |= _walk(nested.routes, prefix + route.include_context.prefix)  # type: ignore[attr-defined]
+        elif isinstance(route, APIWebSocketRoute):
+            found.add(("WS", prefix + route.path))
+        elif isinstance(route, (APIRoute, Route)):
+            found |= {(m, prefix + route.path) for m in route.methods or () if m != "HEAD"}
+        elif isinstance(route, Mount):
+            found.add(("MOUNT", prefix + route.path))
+    return found
+
+
+def app_routes() -> set[tuple[str, str]]:
+    # The welcome route moves to /api-info when the web UI is served from the same process (and the UI is mounted).
+    return {(m, "/" if p == "/api-info" else p) for m, p in _walk(app.routes)}
+
+
 @pytest.fixture
 def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa: ARG001
     return TestClient(app)
@@ -72,7 +178,7 @@ def snapshot(maker: async_sessionmaker[AsyncSession]) -> list[tuple[Any, ...]]:
 
 
 def test_admin_route_table_covers_every_admin_route() -> None:
-    declared = {(m, p.replace(str(OTHER), "{user_id}").replace("/tiers/basic", "/tiers/{name}")) for m, p, _ in ADMIN_ROUTES}
+    declared = {(m, _admin_pattern(p)) for m, p, _ in ADMIN_ROUTES}
     actual = {
         (method.upper(), path)
         for path, operations in app.openapi()["paths"].items()
@@ -169,3 +275,45 @@ def test_sign_up_is_rate_limited_per_client_address(client: TestClient, monkeypa
     codes = [client.post("/auth/register", json={**body, "email": f"c{i}@example.com"}).status_code for i in range(4)]
     assert codes == [201, 201, 429, 429]
     register_limiter.hits.clear()
+
+
+def test_route_table_covers_every_route() -> None:
+    actual, declared = app_routes(), set(AUDIT) - {("MOUNT", "/")}  # the UI mount exists only when a built UI is present
+    missing, stale = sorted(actual - declared), sorted(declared - actual)
+    assert not missing, f"routes with no row in AUDIT (add each, with the test that guards it): {missing}"
+    assert not stale, f"AUDIT rows for routes that no longer exist: {stale}"
+
+
+def _unresolved_references() -> list[tuple[str, str, str]]:
+    """Owner and user rows must name a real test as "<module>::<test>" (or JOB_ROUTES); returns the ones that do not."""
+    bad = []
+    for (method, path), (kind, guard) in AUDIT.items():
+        if kind in ("public", "admin") or guard == "JOB_ROUTES":
+            continue
+        module, _, test = guard.partition("::")
+        source = Path(__file__).with_name(f"{module}.py")
+        if not test or not source.is_file() or f"def {test}(" not in source.read_text():
+            bad.append((method, path, guard))
+    return sorted(bad)
+
+
+def test_every_guard_named_in_the_audit_table_exists() -> None:
+    unresolved = _unresolved_references()
+    assert not unresolved, f"AUDIT rows whose guard is not a real test (module::test): {unresolved}"
+
+
+def _job_route_patterns_with_a_cross_user_test() -> set[tuple[str, str]]:
+    """The route patterns the concrete JOB_ROUTES requests hit (the literal route wins over one with an id in its place)."""
+    patterns = [(m, p) for (m, p), (_, guard) in AUDIT.items() if guard == "JOB_ROUTES"]
+    covered = set()
+    for method, path, _ in JOB_ROUTES:
+        bare = path.split("?")[0]
+        hits = [(m, p) for m, p in patterns if m == method and re.fullmatch(re.sub(r"\{[^/]+\}", "[^/]+", p), bare)]
+        if hits:
+            covered.add(min(hits, key=lambda hit: hit[1].count("{")))
+    return covered
+
+
+def test_every_route_the_audit_gives_to_job_routes_is_in_job_routes() -> None:
+    claimed = {(m, p) for (m, p), (_, guard) in AUDIT.items() if guard == "JOB_ROUTES"}
+    assert claimed == _job_route_patterns_with_a_cross_user_test()

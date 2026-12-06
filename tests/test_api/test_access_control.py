@@ -4,6 +4,7 @@ User bob must get 404 (never 403) for alice's ids, exactly as for an id that doe
 may change. Administrators may reach every job. Deleting a user removes their data.
 """
 
+import asyncio
 import copy
 from pathlib import Path
 from typing import Any
@@ -151,8 +152,6 @@ async def _seed_history(maker: async_sessionmaker[AsyncSession]) -> int:
 
 
 def test_history_routes_are_per_user(env: Env) -> None:
-    import asyncio
-
     asyncio.run(_seed_history(env.maker))
     bob, alice = env.login("bob"), env.login("alice")
     assert env.client.get("/user/jobs/", headers=bob).json() == []
@@ -164,7 +163,6 @@ def test_history_routes_are_per_user(env: Env) -> None:
 
 
 def test_api_keys_are_per_user(env: Env) -> None:
-    import asyncio
 
     key_id = asyncio.run(_seed_history(env.maker))
     bob, alice = env.login("bob"), env.login("alice")
@@ -197,7 +195,6 @@ def test_admin_routes_refuse_ordinary_users(env: Env, method: str, path: str) ->
 
 
 def _user_has_nothing_left(env: Env, user_id: int, job_id: str, data_dir: Path) -> None:
-    import asyncio
 
     async def rows() -> tuple[list[Any], list[Any], Any]:
         async with env.maker() as db:
@@ -212,7 +209,6 @@ def _user_has_nothing_left(env: Env, user_id: int, job_id: str, data_dir: Path) 
 
 
 def _alice_with_data(env: Env, data_dir: Path) -> None:
-    import asyncio
 
     alices_job()
     (data_dir / "j1").mkdir()
