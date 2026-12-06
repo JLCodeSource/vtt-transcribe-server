@@ -64,7 +64,16 @@ def test_a_speaker_may_contain_spaces_and_the_text_may_contain_brackets() -> Non
         "[a][00:00:00 - 00:00:00]" + " \x0b" * WORST_CASE,
         "[" + "][" * WORST_CASE,
     ],
-    ids=["open-bracket", "long-speaker", "gap-before-time", "gap-in-time", "gaps-around-dash", "long-gap", "mixed-gap", "brackets"],
+    ids=[
+        "open-bracket",
+        "long-speaker",
+        "gap-before-time",
+        "gap-in-time",
+        "gaps-around-dash",
+        "long-gap",
+        "mixed-gap",
+        "brackets",
+    ],
 )
 def test_a_hostile_line_is_parsed_in_well_under_a_second(line: str) -> None:
     start = time.perf_counter()

@@ -25,7 +25,9 @@ def test_production_refuses_to_start_without_one(missing: str | None) -> None:
 
 
 @pytest.mark.parametrize("environment", ["development", "staging"])
-def test_outside_production_a_missing_secret_falls_back_to_a_random_one(environment: str, caplog: pytest.LogCaptureFixture) -> None:
+def test_outside_production_a_missing_secret_falls_back_to_a_random_one(
+    environment: str, caplog: pytest.LogCaptureFixture
+) -> None:
     first = resolve_session_secret(None, environment)
     second = resolve_session_secret(None, environment)
     assert len(first) >= MIN_SESSION_SECRET_LENGTH
