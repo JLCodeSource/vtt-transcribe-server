@@ -113,11 +113,16 @@ def test_an_api_that_is_down_or_gone_does_not_count_as_a_refusal() -> None:
         assert result.returncode == 1
 
 
-MAINTENANCE_PAGE = "<title>Down for maintenance</title><h1>vtt-transcribe is down for maintenance</h1>"
+MAINTENANCE_PAGE = '<title>vtt-transcribe: down for maintenance</title><body class="prod" data-vtt-maintenance>'
+EDGE_MAINTENANCE_PAGE = '<title>vtt-transcribe: test environment</title><body class="edge" data-vtt-maintenance>'
 
 
 def test_caddys_maintenance_page_is_recognised() -> None:
     assert run_check("is_maintenance", "503", MAINTENANCE_PAGE).returncode == 0
+
+
+def test_edges_maintenance_page_is_recognised_though_it_never_says_down_for_maintenance() -> None:
+    assert run_check("is_maintenance", "503", EDGE_MAINTENANCE_PAGE).returncode == 0
 
 
 def test_a_503_that_is_not_the_maintenance_page_is_not_maintenance() -> None:
