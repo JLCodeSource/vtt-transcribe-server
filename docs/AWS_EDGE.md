@@ -158,9 +158,11 @@ With a site's switch `on`, Caddy answers every request on it (the API and the si
 light and dark, readable on a phone). The page shows the vtt-transcribe logo and a short overview of what it is, with
 links to the three GitHub repositories, PyPI and the in-browser web app, plus a notice for the site:
 
-- **Edge:** "down for maintenance", says this is the test environment and is not open to users, and links
-  `https://vtt-transcribe.co.uk`. Edge is kept in maintenance, so this is its front page.
-- **Production:** "down for maintenance, please come back later".
+- **Edge:** titled "vtt-transcribe: test environment"; says this is the test environment and is not open to users, and
+  links `https://vtt-transcribe.co.uk`. Edge is kept in maintenance, so this is its front page.
+- **Production:** titled "vtt-transcribe: down for maintenance"; says it is down for maintenance, please come back later.
+
+Both pages carry `data-vtt-maintenance` on `<body>`, which `smoke.sh` and `audit.sh` use to recognise them.
 
 `www` still redirects to the apex, which shows the page. **`/health` is the exception:** it still reaches
 the servers on both sites, so the Route 53 health checks and their alarms keep reporting the real servers (no need to
@@ -169,7 +171,8 @@ before.
 
 How it works: `compose.yml` hands `VTT_MAINTENANCE_PROD` and `VTT_MAINTENANCE_EDGE` (each falling back to
 `VTT_MAINTENANCE`, then `off`) to the `caddy` container, and the `Caddyfile` passes each to the `maintenance` snippet
-and the site's name (`import maintenance {$VTT_MAINTENANCE_PROD:off} prod`, or `edge`), which picks the page's notice, when
+the site's name and the title's status text (`import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"`;
+edge passes `edge "test environment"`), which pick the page's notice and title, when
 Caddy loads its config. Only the exact value `on` turns it on. A
 change takes effect when Caddy is recreated, which `update.sh` does by itself: its `docker compose up -d server caddy`
 recreates any container whose environment changed (a recreate takes a second or two; certificates are kept in
@@ -789,7 +792,7 @@ if any fails:
 | `api-auth` | `GET /api/profile` without a token answers 401 or 403. A 200 (open), 404 or 5xx (nothing there to refuse) fails. |
 | `audit` | Only with `SMOKE_AUDIT_HOST`: `audit.sh` is run against the box (it needs ssh from an allow-listed address) and its output shown; any audit `FAIL` fails the smoke test. The audit's checks are not repeated here. |
 
-**Maintenance mode** is recognised from `GET /`: a 503 whose page says "down for maintenance" (Caddy's page, see
+**Maintenance mode** is recognised from `GET /`: a 503 whose page carries the `data-vtt-maintenance` marker (Caddy's page, see
 "Maintenance mode") prints `PASS maintenance`. While it is on, `/health` must still pass, and `signin` and `api-auth`
 pass only on 503, so a route that still answers during maintenance fails. A 503 without that page is a crashed upstream
 and fails.
@@ -833,7 +836,7 @@ The edge smoke test (`smoke.sh`, see "Edge smoke test") runs `audit.sh` when giv
 | Check | Passes when |
 | --- | --- |
 | `ports` (laptop) | Of ports 1-1024 and a list of common service ports, only 22, 80 and 443 answer (8000 and 8080 must not). Mailpit (8025, 1025) and Docker (2375) must not. |
-| `banner` (laptop) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data". The banner is in the server UI's initial HTML. |
+| `banner` (laptop) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data". The banner is in the server UI's initial HTML. While edge is in maintenance, the page carrying `data-vtt-maintenance` passes instead. |
 | `http-redirect` (laptop) | Plain `http://` to each of the edge host, the apex `vtt-transcribe.co.uk` and `www.vtt-transcribe.co.uk` (`AUDIT_REDIRECT_HOSTS` overrides) answers 301/308 to an `https://` location and serves no content. One line per host. |
 | `repo-secrets` (laptop) | `deploy/aws-test/.env` is git-ignored and no tracked file assigns a long `SECRET_KEY`/`SESSION_SECRET`/`ENCRYPTION_KEY`. |
 | `ssh` (box) | `sshd -T` shows password and keyboard-interactive logins off, root login off, public keys on. |
