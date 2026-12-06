@@ -1,9 +1,23 @@
 # The edge stack on the AWS test box
 
-"Edge" is the latest `main` of all three vtt repos, running on the AWS test box. **Test data only; not production.**
+This runbook covers the single AWS box that runs two stacks behind one Caddy:
+
+- **Production** (`https://vtt-transcribe.co.uk`): a pinned release, its own PostgreSQL and generated secrets, open to
+  users.
+- **Edge** (`https://edge.vtt-transcribe.co.uk`): the latest `main` of the vtt repos, with **test data only**. Edge stays
+  in maintenance permanently: Caddy answers with its maintenance page, which is the test environment's front page, and
+  only `/health` reaches the server (see "Maintenance mode").
+
 A push to `main` in `vtt-transcribe` (core, built into the server image) or `vtt-transcribe-server`
 publishes a new `edge` image, and the box picks it up within about 10 minutes (build 2-3 min, plus a poll every 5 min),
 with no manual step. Diagrams of the whole setup: [ARCHITECTURE.md](ARCHITECTURE.md).
+
+**How this page is organised.** Overview and files, URLs, DNS and certificates; first-time setup ("First deploy / refresh",
+then "Production" > "First-time production setup"); day-to-day operations ("Rolling back", "Image clean-up", "Upgrading and
+rolling back" production, "Edge smoke test", "Security audit"); "Maintenance mode"; "Backups and restore"; "Monitoring and
+alerts"; and the **one-off procedures**, each labelled with when it applies: the OpenTofu state migration (under "OpenTofu
+state"), closing port 8000 (under "Debugging through an ssh tunnel") and moving production onto the storage layout (under
+"Storage: no user data on the OS drive").
 
 **The web app is not on the box.** `vtt-transcribe-web` is a standalone static app served by GitHub Pages from its `main`:
 <https://jlcodesource.github.io/vtt-transcribe-web/>.
@@ -14,7 +28,7 @@ Everything is in `deploy/aws-test/`:
 | --- | --- |
 | `compose.yml` | The stack (compose project `vtt-edge`): `server`, `mailpit` and `caddy`, the HTTPS front on the host's 80/443. |
 | `Caddyfile` | Caddy's sites: edge and production each proxied to their server, `www` redirected (see "DNS and certificates"), and the maintenance switch (see "Maintenance mode"). |
-| `smoke.sh`, `smoke-lib.sh` | The live edge smoke test, run from CI or your laptop after an auto-deploy (see "Edge smoke test"). Not copied to the box. |
+| `smoke.sh`, `smoke-lib.sh` | The live edge smoke test, run from CI or any machine that can reach the public name, after an auto-deploy (see "Edge smoke test"). Not copied to the box. |
 | `monitor.sh`, `vtt-monitor.service/.timer` | The on-box monitor: every 5 minutes it publishes disk use (root and the database volume), backup age, a failed-updater flag and a heartbeat to CloudWatch (see "Monitoring and alerts"). |
 | `compose.prod.yml` | The production stack (compose project `vtt-prod`): the pinned release server and its own PostgreSQL (see "Production"). |
 | `prod-release.env` | The ONE place production's release tag is written (`VTT_SERVER_TAG`). Upgrade = change it, rollback = revert it. |
@@ -38,7 +52,7 @@ Everything is in `deploy/aws-test/`:
 | `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy, and in `media.tf` the media bucket, the role's media policy and PostgreSQL's data volume) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
-it is limited to our own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
+it is limited to the project's own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
 pinned and never pulled).
 
 ## URLs
@@ -47,8 +61,8 @@ The box's address is `tofu output public_ip` (an Elastic IP, so it survives rest
 
 | What | URL | Notes |
 | --- | --- | --- |
-| Server (API + UI), HTTPS | `https://edge.vtt-transcribe.co.uk` | Once DNS and certificates are in (below). |
-| Production hostname | `https://vtt-transcribe.co.uk` | The production stack (see "Production"); 502 until it is configured and running. `www` redirects to it. |
+| Edge (test data), HTTPS | `https://edge.vtt-transcribe.co.uk` | Once DNS and certificates are in (below). Always in maintenance: it shows the maintenance page and answers `/health`. |
+| Production hostname | `https://vtt-transcribe.co.uk` | The production stack (see "Production"), open to users once configured; 502 until it is configured and running. `www` redirects to it. |
 | Server health | `https://edge.vtt-transcribe.co.uk/health` | `GET /health` reports `version`, `core_version` and `build.server_sha` / `build.core_sha`. |
 | Server, debug | `http://localhost:8000` through an ssh tunnel | See "Debugging through an ssh tunnel". |
 | Mailpit (every email the server sends) | `http://127.0.0.1:8025` **on the box** | Loopback only: `ssh -L 8025:127.0.0.1:8025 ubuntu@<ip>`, then open `http://localhost:8025`. |
@@ -56,7 +70,7 @@ The box's address is `tofu output public_ip` (an Elastic IP, so it survives rest
 Edge is reachable only through Caddy. Ports 80 and 443 belong to Caddy, which fronts both edge and production.
 Port 8000 (and 8080) is not open in the AWS security group, and the server's port is published on the box's loopback
 only (`127.0.0.1:8000`), so it is not reachable from the internet at all. Caddy reaches the server on the compose
-network. `EDGE_BIND` no longer exists: nothing in `.env` can widen the binding.
+network. Nothing in `.env` can widen that binding.
 
 ## DNS and certificates
 
@@ -69,7 +83,7 @@ The domain `vtt-transcribe.co.uk` is registered at Cloudflare, which is also its
 | `www.vtt-transcribe.co.uk` | A | the Elastic IP | no |
 | `edge.vtt-transcribe.co.uk` | A | the Elastic IP | no |
 
-The API token (scope `Zone:DNS:Edit` on that one zone) is `CLOUDFLARE_API_TOKEN` in `~/.config/vtt/.env` on the laptop.
+The API token (scope `Zone:DNS:Edit` on that one zone) is `CLOUDFLARE_API_TOKEN` in `~/.config/vtt/.env` on the machine that runs OpenTofu.
 `tofu/tofu.sh` hands that file to the container (`--env-file`) when it exists; the token is never in the repo, the
 config or the state. Don't print or copy that file.
 
@@ -91,14 +105,14 @@ config or the state. Don't print or copy that file.
    Caddy's certificates are real, so Full (strict) works. Set `proxied = true` in `main.tf` and apply. Beware that
    the server then sees Cloudflare's addresses, not the visitor's, unless Caddy is told to trust Cloudflare's ranges
    (`trusted_proxies` plus `client_ip_headers`): until that is done, per-address rate limits would key on Cloudflare.
-   Renewal over HTTP-01 keeps working while proxied. This is why the records stay grey for now.
+   Renewal over HTTP-01 keeps working while proxied. The records are DNS only unless you make that change.
 
 Certificates and their private keys live in the `caddy_data` volume (`vtt-edge_caddy_data`), which survives redeploys.
 Don't delete it: Let's Encrypt rate-limits new orders.
 
 ## Debugging through an ssh tunnel
 
-The server's port is bound to the box's loopback only, so reach it from your laptop with a tunnel (SSH is open to
+The server's port is bound to the box's loopback only, so reach it from your workstation with a tunnel (SSH is open to
 `ssh_cidr`):
 
 ```bash
@@ -110,7 +124,9 @@ Requests through the tunnel reach the server directly, not through Caddy: they a
 not yours, and carry no `X-Forwarded-*` headers. That is right for debugging and wrong for anything about rate limits or
 client addresses: test those through `https://edge.vtt-transcribe.co.uk`.
 
-**Closing the old port (done by `vtt-edge-close-ports`).** Two steps, in this order, and the user approves each:
+**One-off: closing port 8000 on an older box.** This applies only to a box built before the server was bound to loopback,
+whose security group still has a rule for 8000 (`tofu plan` then shows that rule). A box created from the current
+config never needs it. Two steps, in this order, each reviewed before it is applied:
 
 1. `./tofu.sh apply` from the folder holding the state: removes the security-group rule for 8000 (read the plan first:
    it must be one in-place change to `aws_security_group.vtt`, one ingress rule fewer, and nothing replaced).
@@ -147,7 +163,8 @@ Each site has its own switch in the box's `~/vtt-edge/.env` (`on` or `off`):
 | `VTT_MAINTENANCE_PROD` | production: `vtt-transcribe.co.uk` (and `www`, which redirects to it) |
 | `VTT_MAINTENANCE_EDGE` | `edge.vtt-transcribe.co.uk` |
 
-So production can be open to users while edge stays in maintenance, or the other way round. `make-env.sh` adds each key
+The intended steady state is production **open** (`VTT_MAINTENANCE_PROD=off`) and edge **in maintenance** (`VTT_MAINTENANCE_EDGE=on`),
+but each is independent: production can also be put in maintenance for planned work. `make-env.sh` adds each key
 only when it is missing and never changes it afterwards, so a deploy keeps whatever you chose. A box that still has the
 older single `VTT_MAINTENANCE` keeps its state: the missing keys are given its value (both `on` if it said `on`), and
 until the keys exist compose and the Caddyfile fall back to it. A deploy therefore never opens a site by itself. A new
@@ -167,12 +184,12 @@ change takes effect when Caddy is recreated, which `update.sh` does by itself: i
 recreates any container whose environment changed (a recreate takes a second or two; certificates are kept in
 `caddy_data`).
 
-**Open production only** (edge stays in maintenance). On the box:
+**Open production to users** (edge stays in maintenance). On the box:
 
 ```bash
 cd ~/vtt-edge
-# Pin edge at its current state first, in case .env still has only the old single VTT_MAINTENANCE key:
-grep -q '^VTT_MAINTENANCE_EDGE=' .env || echo "VTT_MAINTENANCE_EDGE=$(sed -n 's/^VTT_MAINTENANCE=//p' .env | tail -n 1)" >> .env
+# Pin edge in maintenance first, so opening production never opens edge (a missing key would follow the old single VTT_MAINTENANCE):
+grep -q '^VTT_MAINTENANCE_EDGE=' .env || echo 'VTT_MAINTENANCE_EDGE=on' >> .env
 sed -i '/^VTT_MAINTENANCE_PROD=/d' .env && echo 'VTT_MAINTENANCE_PROD=off' >> .env
 ./update.sh                      # recreates caddy, as deploy.sh's update does; or wait up to 5 minutes for the timer
 ```
@@ -188,7 +205,7 @@ sed -i '/^VTT_MAINTENANCE_PROD=/d' .env && echo 'VTT_MAINTENANCE_PROD=on' >> .en
 ./update.sh
 ```
 
-**Edge** works the same with `VTT_MAINTENANCE_EDGE`. To put **both** sites in or out of maintenance, set both keys.
+**Edge** works the same with `VTT_MAINTENANCE_EDGE`; keep it `on`. To put **both** sites in or out of maintenance, set both keys.
 `audit.sh` prints each site's state on its `maintenance-prod` and `maintenance-edge` lines.
 
 ## Rolling back
@@ -210,18 +227,16 @@ To go back to following `edge`, delete those lines and run `./update.sh`. Data l
 
 ## Image clean-up
 
-Every poller run ends with `prune-images.sh`, so old edge builds and old releases don't fill the box's disk (on
-2026-12-02 about 2 GB of them had to be removed by hand; `docker image prune` only removes dangling images, never old
+Every poller run ends with `prune-images.sh`, so old edge builds and old releases don't fill the box's disk (`docker image prune` only removes dangling images, never old
 tagged ones). It runs inside `update.sh`'s lock, after edge and production are updated, so it never removes anything
 while an update is pulling. It keeps:
 
-- **every image a container uses**, running or stopped: edge's server (an `edge-local` tag or a `SERVER_IMAGE` pin
-  pin), production's server and database, Mailpit and Caddy;
+- **every image a container uses**, running or stopped: edge's server (an `edge-local` tag or a `SERVER_IMAGE` pin), production's server and database, Mailpit and Caddy;
 - **the pins** the compose files (`image:` lines) and scripts (`*IMAGE=` assignments) name: `amazon/aws-cli` and
   `alpine` for the backup and monitor timers, Mailpit, Caddy and `postgres`. They are read from those files on the box,
   so bumping a pin needs no second edit;
 - **production's rollback image**: the release in `.release.env` and the two newest `<version>-local` tags of our server
-  image, so the release before the current one is still on the box when a rollback PR lands.
+  image, so the release before the current one is still on the box when a rollback is applied.
 
 Everything else is removed (by tag, or by id when untagged). Removal is never forced: Docker refuses an image a container
 started using in the meantime, and the run logs it as a warning. A failed clean-up prints `WARN: image clean-up failed`
@@ -237,7 +252,7 @@ proxy. `compose.yml` puts `server` and `caddy` on the `edge` network (`172.31.40
 and sets the server's `FORWARDED_ALLOW_IPS` to exactly that address (never `*`). A client on the loopback debug port (an ssh
 tunnel) is seen at its own address, and a forged header from it is ignored. Caddy's `reverse_proxy` discards an incoming
 `X-Forwarded-For` from an untrusted client and sets it to the client's address (it only keeps one from `trusted_proxies`,
-which we leave unset (never add it to the `Caddyfile`). Tests:
+which is left unset: never add it to the `Caddyfile`). Tests:
 `tests/test_edge_compose.py` (the config) and `tests/test_api/test_proxy_address.py` (two clients, separate budgets; a
 spoofed header from a non-proxy address is ignored).
 
@@ -247,8 +262,8 @@ The security group `vtt-temp` (see `tofu/main.tf`) is the outer firewall, and `u
 is a second layer. Docker publishes ports around `ufw`, so the group stays the real gate for published ports, and
 compose publishes only the intended ones (everything else, like Mailpit's UI, binds `127.0.0.1`).
 
-- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (your own `x.x.x.x/32`). It has no default and
-  `0.0.0.0/0` is refused. If your IP changes, edit the value and run `./tofu.sh apply`.
+- **SSH (22)** is limited to `ssh_cidr` in `tofu/terraform.tfvars` (the operator's own `x.x.x.x/32`). It has no default and
+  `0.0.0.0/0` is refused. If that address changes, edit the value and run `./tofu.sh apply`.
 - **80 and 443** are open to the world: Caddy listens on them (HTTP redirects to HTTPS; certificates are ordered over 80/443).
 - **8000 and 8080 are closed.** The edge server is reached only through Caddy; for debugging use an ssh tunnel
   (see "Debugging through an ssh tunnel"). A rule for either port in `tofu/main.tf` is refused by
@@ -260,12 +275,12 @@ compose publishes only the intended ones (everything else, like Mailpit's UI, bi
   `aws_instance.vtt must be replaced` unless you mean to rebuild (`./tofu.sh apply -replace=aws_instance.vtt`).
 
 The OpenTofu state lives in a private S3 bucket (see "OpenTofu state" below). `terraform.tfvars` and `backend.hcl` stay in
-`deploy/aws-test/tofu/`, untracked: keep a copy of them yourself (a password manager is fine).
+`deploy/aws-test/tofu/`, untracked: keep a copy of them elsewhere (a password manager is fine).
 
 ## OpenTofu state
 
 The state records the box, so losing it means OpenTofu would try to build a second one. It lives in a private S3 bucket
-`vtt-tofu-state-<your AWS account id>`, made once by `deploy/aws-test/tofu/state-bootstrap/`:
+`vtt-tofu-state-<AWS account id>`, made once by `deploy/aws-test/tofu/state-bootstrap/`:
 
 - Versioning on (every apply keeps the previous state; versions expire 90 days after they are replaced), SSE-S3 (AES256),
   all public access blocked, a policy that refuses non-TLS requests, ACLs off, and `prevent_destroy`.
@@ -278,7 +293,7 @@ The state records the box, so losing it means OpenTofu would try to build a seco
   git-ignored). Back that file up once. If it is lost, nothing is: `tofu import` the bucket back (below).
 
 All commands below run from the repo root (use the same terminal throughout: `BK` is a shell variable). `tofu.sh` wraps the pinned OpenTofu container for the main config; for the
-bootstrap use the same container by hand (it needs your AWS credentials, read-only):
+bootstrap use the same container by hand (it needs AWS credentials, mounted read-only):
 
 ```bash
 boot() { docker run --rm -t --user "$(id -u):$(id -g)" -v "$PWD/deploy/aws-test/tofu/state-bootstrap":/w -w /w -v "$HOME/.aws":/aws:ro \
@@ -286,16 +301,19 @@ boot() { docker run --rm -t --user "$(id -u):$(id -g)" -v "$PWD/deploy/aws-test/
   -e TF_DATA_DIR=/w/.terraform ghcr.io/opentofu/opentofu:1.13.9 "$@"; }
 ```
 
-### One-time migration (you run these, in order)
+### One-off migration: from local state to the S3 backend
 
-Nothing here has been run for you: the bucket does not exist until step 2, and the live state does not move until step 5.
+Applies only to a box whose OpenTofu state is still a local `terraform.tfstate` file (it was created before the S3
+backend existed). A new setup follows "On a new workstation" below instead: create the bucket (step 2), write
+`backend.hcl` (step 3) and run `init -backend-config=backend.hcl`; there is no local state to migrate. Run the steps in
+order. The bucket does not exist until step 2, and the live state does not move until step 5.
 
-1. **Back up first.** Copy the live state, its backup and the variables out of your old state folder to a dated folder that is
-   not in any repo (and ideally also off the laptop):
+1. **Back up first.** Copy the live state, its backup and the variables out of the old state folder to a dated folder that is
+   not in any repo (and ideally also off this machine):
 
    ```bash
    BK=~/vtt-state-backup-$(date +%F); mkdir -p "$BK"
-   OLD=<your-old-state-folder>    # the folder that holds the live terraform.tfstate today
+   OLD=<old-state-folder>    # the folder that holds the live terraform.tfstate today
    cp -a "$OLD"/terraform.tfstate* "$OLD"/terraform.tfvars "$BK"/
    ```
 
@@ -326,10 +344,10 @@ Nothing here has been run for you: the bucket does not exist until step 2, and t
    deploy/aws-test/tofu/tofu.sh init -backend-config=backend.hcl -migrate-state
    ```
 
-6. **Verify.** The migration itself must change nothing on AWS. Once the Cloudflare DNS change (`vtt-c7f`) is on `main`, the
-   first plan is **not** empty: it must show exactly three Cloudflare A records to add (apex, `www`, `edge`) and nothing
-   to change or destroy on AWS. It needs `~/.config/vtt/.env` (the Cloudflare token) present. If it shows anything else,
-   stop and do not apply. (Before that change lands, the plan must say "No changes".)
+6. **Verify.** The migration itself must change nothing on AWS: the plan must say "No changes" (it needs
+   `~/.config/vtt/.env`, the Cloudflare token, present). If the DNS records were never applied from this config, the plan
+   shows exactly the three Cloudflare A records to add (apex, `www`, `edge`) and nothing to change or destroy on AWS.
+   If it shows anything else, stop and do not apply.
 
    ```bash
    deploy/aws-test/tofu/tofu.sh plan
@@ -340,9 +358,9 @@ Nothing here has been run for you: the bucket does not exist until step 2, and t
    so nothing uses them by mistake (`rm deploy/aws-test/tofu/terraform.tfstate*`; leave `terraform.tfvars` and `backend.hcl`),
    and run `plan` once more. From here, `$OLD` is no longer used for state.
 
-### On a new laptop (or after losing this one)
+### On a new workstation (or after losing the old one)
 
-1. Clone the repo, install Docker, and set up your AWS credentials (`~/.aws`) for the same account.
+1. Clone the repo, install Docker, and set up AWS credentials (`~/.aws`) for the same account.
 2. Find the bucket name: `vtt-tofu-state-<account id>` (the account id is `aws sts get-caller-identity`, or `aws s3 ls`).
    Create `deploy/aws-test/tofu/backend.hcl` from `backend.hcl.example` with it.
 3. Restore `terraform.tfvars` from your backup (or recreate it from `terraform.tfvars.example`; it holds `ssh_cidr` and similar, not state).
@@ -368,7 +386,7 @@ re-runs there). It is idempotent and the only way these are set (never by hand).
 | What | How |
 | --- | --- |
 | SSH | The `sshd-hardening.conf` drop-in: key-only logins, no root login. Validated with `sshd -t` before sshd is reloaded, and removed again if sshd rejects it. |
-| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy, `vtt-c7f`). No address and no rule for any other port: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates them. |
+| Firewall | `ufw` deny incoming; `ufw limit 22/tcp` from anywhere (rate limited, fail2ban behind it); 80 and 443 open (Caddy). No address and no rule for any other port: the security group is the only IP allow-list (so a changed home IP is one `tofu apply`, never a ufw lock-out), and Docker-published ports bypass `ufw` anyway, so the group gates them. |
 | Updates | `unattended-upgrades` installed, `20auto-upgrades` refreshes lists and installs security updates daily. |
 | Brute force | `fail2ban` with an `sshd` jail (systemd backend; 5 failures in 10 min, 1 h ban). |
 | Swap | A 2 GB `/swapfile` (`SWAP_SIZE` to change), created once, `swapon`ed and kept in `/etc/fstab`. |
