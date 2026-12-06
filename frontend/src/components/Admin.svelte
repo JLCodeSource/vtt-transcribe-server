@@ -59,34 +59,30 @@
     }
   }
 
-  async function act<T>(fn: () => Promise<T>, onDone?: (result: T) => void) {
+  /** Run an action, then reload; returns whether it worked (an error is shown and nothing reloads). */
+  async function act<T>(fn: () => Promise<T>, onDone?: (result: T) => void): Promise<boolean> {
     error = '';
     try {
       const result = await fn();
       onDone?.(result);
       await load();
+      return true;
     } catch (e: unknown) {
       error = errorText(e, 'Action failed.');
+      return false;
     }
   }
 
   const toggleActive = (u: AdminUser) => act(() => adminSetActive(token, u.id, !u.is_active));
   const toggleAdmin = (u: AdminUser) => act(() => adminSetAdmin(token, u.id, !u.is_superuser));
 
-  function changeTier(u: AdminUser, select: HTMLSelectElement) {
-    const tier = select.value;
-    if (tier === u.tier) return;
-    return act(
-      async () => {
-        try {
-          return await adminSetTier(token, u.id, tier);
-        } catch (e) {
-          select.value = u.tier; // the change did not happen: show the tier the user is on
-          throw e;
-        }
-      },
+  async function changeTier(u: AdminUser, select: HTMLSelectElement) {
+    if (select.value === u.tier) return;
+    const moved = await act(
+      () => adminSetTier(token, u.id, select.value),
       () => loadTiers()
     );
+    if (!moved) select.value = u.tier; // show the tier the user is still on
   }
 
   function overrideRetention(u: AdminUser) {
