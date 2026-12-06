@@ -97,12 +97,12 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
-    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it."""
+    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it, choosing ``PASSWORD``."""
     mine = [m for m in sent if str(m["To"]) == email and m["Subject"] == mailer.CONFIRM_SUBJECT]
     body = str(mine[-1].get_body(preferencelist=("plain",)).get_content())
     found = re.search(r"(?:#verify-email=|Confirmation code: )([\w-]+)", body)
     assert found, body
-    done = client.post("/auth/verify-email", json={"token": found.group(1)})
+    done = client.post("/auth/verify-email", json={"token": found.group(1), "password": PASSWORD})
     assert done.status_code == 200, done.text
 
 
