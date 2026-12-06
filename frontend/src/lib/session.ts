@@ -30,6 +30,10 @@ const oauthErrorMessages: Record<string, string> = {
     'This email is already registered with a different login method. Please use your original login method.',
 };
 
+export async function confirmEmailAddress(_token: string, _password: string): Promise<string> {
+  return '';
+}
+
 export function clearStoredSession(): void {
   localStorage.removeItem('access_token');
   localStorage.removeItem('email');
