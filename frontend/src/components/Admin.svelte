@@ -44,6 +44,12 @@
     }
   }
 
+  /** the tier names to pick from; a user's own tier is always offered, even when the list lacks it */
+  const tierNames = (current: string) =>
+    tiers.some((t) => t.name === current)
+      ? tiers.map((t) => t.name)
+      : [current, ...tiers.map((t) => t.name)];
+
   async function loadTiers() {
     tiersError = '';
     try {
@@ -67,9 +73,20 @@
   const toggleActive = (u: AdminUser) => act(() => adminSetActive(token, u.id, !u.is_active));
   const toggleAdmin = (u: AdminUser) => act(() => adminSetAdmin(token, u.id, !u.is_superuser));
 
-  function changeTier(u: AdminUser) {
-    const tier = prompt(`Tier for ${u.email} (a tier name, such as basic)`, u.tier)?.trim();
-    if (tier && tier !== u.tier) return act(() => adminSetTier(token, u.id, tier));
+  function changeTier(u: AdminUser, select: HTMLSelectElement) {
+    const tier = select.value;
+    if (tier === u.tier) return;
+    return act(
+      async () => {
+        try {
+          return await adminSetTier(token, u.id, tier);
+        } catch (e) {
+          select.value = u.tier; // the change did not happen: show the tier the user is on
+          throw e;
+        }
+      },
+      () => loadTiers()
+    );
   }
 
   function overrideRetention(u: AdminUser) {
@@ -162,7 +179,18 @@
               {#if u.email_verified === false}
                 <span class="chip pending">unverified</span>{/if}
             </td>
-            <td>{u.tier}</td>
+            <td>
+              <select
+                class="tier-picker"
+                aria-label={`Tier for ${u.email}`}
+                value={u.tier}
+                onchange={(e) => changeTier(u, e.currentTarget)}
+              >
+                {#each tierNames(u.tier) as name (name)}
+                  <option value={name}>{name}</option>
+                {/each}
+              </select>
+            </td>
             <td>
               {sizeLabel(u.storage_used_bytes)}{u.storage_cap_bytes === null
                 ? ', no limit'
@@ -176,7 +204,6 @@
             <td>{u.created_at.slice(0, 10)}</td>
             <td>
               <div class="row-actions">
-                <button type="button" class="sm" onclick={() => changeTier(u)}>Change tier</button>
                 <button type="button" class="sm" onclick={() => overrideRetention(u)}>
                   Override retention
                 </button>
