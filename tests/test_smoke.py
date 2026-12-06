@@ -213,6 +213,30 @@ def test_maintenance_mode_passes_when_only_health_answers(tmp_path: Path) -> Non
     assert result.returncode == 0
 
 
+def test_maintenance_mode_with_the_new_build_sha_in_health_is_green(tmp_path: Path) -> None:
+    """The post-publish CI smoke test expects the commit it just built while edge sits in maintenance."""
+    held = (503, MAINTENANCE_PAGE)
+    result = run_smoke(
+        tmp_path,
+        {"_": held, "_health": (200, HEALTHY), "_api_profile": held},
+        SMOKE_EXPECT_SERVER_SHA="aaa1111" + "f" * 33,
+    )
+    assert "PASS maintenance:" in result.stdout
+    assert "PASS health:" in result.stdout
+    assert result.returncode == 0
+
+
+def test_maintenance_mode_with_an_older_build_sha_in_health_is_red(tmp_path: Path) -> None:
+    held = (503, MAINTENANCE_PAGE)
+    result = run_smoke(
+        tmp_path,
+        {"_": held, "_health": (200, HEALTHY), "_api_profile": held},
+        SMOKE_EXPECT_SERVER_SHA="c" * 40,
+    )
+    assert "FAIL health:" in result.stdout
+    assert result.returncode == 1
+
+
 def test_maintenance_mode_still_needs_a_healthy_server(tmp_path: Path) -> None:
     held = (503, MAINTENANCE_PAGE)
     result = run_smoke(tmp_path, {"_": held, "_health": (502, "Bad Gateway"), "_api_profile": held})
