@@ -167,7 +167,9 @@ describe('Login', () => {
       await fireEvent.click(screen.getByRole('button', { name: /register/i }));
       await waitFor(() => expect(screen.queryByLabelText(/password/i)).toBeNull());
       expect(screen.getByText(/choose your password when you confirm/i)).toBeTruthy();
-      await fireEvent.input(screen.getByLabelText(/email/i), { target: { value: 'a@example.com' } });
+      await fireEvent.input(screen.getByLabelText(/email/i), {
+        target: { value: 'a@example.com' },
+      });
       await fireEvent.click(screen.getByRole('button', { name: /create account/i }));
       expect(onregister).toHaveBeenCalledWith(
         expect.objectContaining({ detail: { email: 'a@example.com' } })

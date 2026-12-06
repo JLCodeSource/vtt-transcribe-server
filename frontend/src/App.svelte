@@ -187,7 +187,7 @@
   const handleLogin = (event: CustomEvent<{ email: string; password: string }>) =>
     withLoginState(() => signIn(event.detail.email, event.detail.password));
 
-  const handleRegister = (event: CustomEvent<{ email: string; password: string }>) =>
+  const handleRegister = (event: CustomEvent<{ email: string; password?: string }>) =>
     withLoginState(async () => {
       const registerResponse = await fetch('/auth/register', {
         method: 'POST',
@@ -208,7 +208,9 @@
       const created = (await registerResponse.json().catch(() => ({}))) as {
         email_verified?: boolean;
       };
-      if (created.email_verified === false) {
+      // 202: a link was sent (if the address can sign up), with no account to sign in to yet. 201 with
+      // email_verified false is the same from servers before the link chose the password.
+      if (registerResponse.status === 202 || created.email_verified === false) {
         // The account cannot be used until its owner confirms the address, so there is nothing to sign in to yet
         loginNotice =
           'Check your email: we sent a link to confirm your address. Open it, then sign in.';
@@ -216,7 +218,7 @@
         return;
       }
 
-      await signIn(event.detail.email, event.detail.password);
+      await signIn(event.detail.email, event.detail.password ?? '');
     });
 
   async function handleConfirmEmail(password: string) {
