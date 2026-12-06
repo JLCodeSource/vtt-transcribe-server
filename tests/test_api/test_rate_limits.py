@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import bearer
 from vtt_server.access import job_address_limiter, job_user_limiter
 from vtt_server.app import app
 from vtt_server.routes.oauth import oauth_limiter
@@ -32,8 +32,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> Iterator[TestClient
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    token = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD}).json()["access_token"]
-    return {"Authorization": f"Bearer {token}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def submit(client: TestClient, headers: dict[str, str], path: str, data: dict[str, str]) -> int:
