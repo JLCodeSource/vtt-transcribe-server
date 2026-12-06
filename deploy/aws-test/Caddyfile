@@ -17,7 +17,8 @@
 	header Strict-Transport-Security "max-age=31536000"
 }
 
-# Maintenance switches: each proxied site imports this with its own switch, "on" or "off" (see the sites below). "on"
+# Maintenance switches: each proxied site imports this with its own switch, "on" or "off", its name, "edge" or "prod", and the status text for the page title (see the sites below; the page shows the
+# notice for that site). Every page carries data-vtt-maintenance on <body>, which smoke.sh and audit.sh look for. "on"
 # makes every request to that site except /health answer 503 with the page below. /health still reaches the server, so
 # the Route 53 health checks keep reporting the real server. VTT_MAINTENANCE_PROD (apex) and VTT_MAINTENANCE_EDGE (edge)
 # are in the caddy container's environment (compose.yml, which falls back to the older single VTT_MAINTENANCE), and
@@ -35,10 +36,48 @@
 		respond <<HTML
 			<!doctype html>
 			<html lang="en">
-			<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Down for maintenance</title></head>
-			<body style="font-family: system-ui, sans-serif; max-width: 36rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5">
-			<h1>vtt-transcribe is down for maintenance</h1>
-			<p>We are getting accounts and storage ready. Please come back later.</p>
+			<head>
+			<meta charset="utf-8">
+			<meta name="viewport" content="width=device-width, initial-scale=1">
+			<meta name="color-scheme" content="light dark">
+			<title>vtt-transcribe: {args[2]}</title>
+			<style>
+			:root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2937; --muted: #4b5563; --link: #4338ca; --card: #eef2ff; --edge: #c7d2fe }
+			@media (prefers-color-scheme: dark) { :root { --bg: #111827; --fg: #e5e7eb; --muted: #b6bdc9; --link: #a5b4fc; --card: #1e1b4b; --edge: #4338ca } }
+			body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--fg); max-width: 40rem; margin: 0 auto; padding: 2rem 1rem 3rem; line-height: 1.6 }
+			a { color: var(--link) }
+			h1 { display: flex; align-items: center; gap: 0.75rem; font-size: 1.75rem; margin: 0 0 1.5rem }
+			h1 svg { width: 3rem; height: 3rem; flex: none }
+			.notice { background: var(--card); border: 2px solid var(--edge); border-radius: 0.75rem; padding: 1rem 1.25rem; margin: 0 0 1.5rem }
+			.notice p { margin: 0 0 0.5rem }
+			.notice p:last-child { margin: 0 }
+			.go { font-size: 1.25rem; font-weight: 600 }
+			.prod .edge-only { display: none }
+			.edge .prod-only { display: none }
+			h2 { font-size: 1.15rem; margin: 1.5rem 0 0.5rem }
+			ul { padding-left: 1.25rem }
+			footer { color: var(--muted); font-size: 0.9rem; margin-top: 2rem }
+			</style>
+			</head>
+			<body class="{args[1]}" data-vtt-maintenance>
+			<h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="vtt-transcribe logo"><rect width="64" height="64" rx="14" fill="#4f46e5"/><path d="M20 18l26 14-26 14z" fill="#fff"/></svg>vtt-transcribe</h1>
+			<main>
+			<section class="notice edge-only">
+			<p><strong>This is the vtt-transcribe test environment</strong> and is not open to users.</p>
+			<p class="go">The live service is at <a href="https://vtt-transcribe.co.uk">https://vtt-transcribe.co.uk</a></p>
+			</section>
+			<section class="notice prod-only">
+			<p><strong>vtt-transcribe is down for maintenance.</strong> Please come back later.</p>
+			</section>
+			<h2>What is vtt-transcribe?</h2>
+			<p>Speech-to-text transcription of audio and video, with translation and speaker labelling. It comes in three forms:</p>
+			<ul>
+			<li><a href="https://github.com/JLCodeSource/vtt-transcribe">vtt-transcribe</a>: a Python command-line tool and library, also on <a href="https://pypi.org/project/vtt-transcribe/">PyPI</a>.</li>
+			<li><a href="https://github.com/JLCodeSource/vtt-transcribe-server">vtt-transcribe-server</a>: a self-hostable server with a web interface, which this site runs.</li>
+			<li><a href="https://github.com/JLCodeSource/vtt-transcribe-web">vtt-transcribe-web</a>: a web app that runs in your browser, with no account needed: <a href="https://jlcodesource.github.io/vtt-transcribe-web/">open the web app</a>.</li>
+			</ul>
+			</main>
+			<footer>Status page. The server itself is not reachable from here.</footer>
 			</body>
 			</html>
 			HTML 503
@@ -48,7 +87,7 @@
 # The edge stack (latest main, test data).
 edge.vtt-transcribe.co.uk {
 	import hsts
-	import maintenance {$VTT_MAINTENANCE_EDGE:off}
+	import maintenance {$VTT_MAINTENANCE_EDGE:off} edge "test environment"
 	reverse_proxy server:8000
 }
 
@@ -56,7 +95,7 @@ edge.vtt-transcribe.co.uk {
 # alias. If it is down (or not yet configured, see update-prod.sh) Caddy answers 502.
 vtt-transcribe.co.uk {
 	import hsts
-	import maintenance {$VTT_MAINTENANCE_PROD:off}
+	import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"
 	reverse_proxy prod-server:8000
 }
 

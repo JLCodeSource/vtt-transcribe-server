@@ -625,7 +625,15 @@ def test_ufw_fails_on_a_port_that_is_not_documented(port: str) -> None:
 
 def test_banner_passes_with_a_note_while_edge_is_in_maintenance() -> None:
     """In maintenance Caddy serves its own page instead of the app, so there is no app banner to find."""
-    page = "<html><body><h1>vtt-transcribe is down for maintenance</h1></body></html>"
+    page = '<html><body class="prod" data-vtt-maintenance><h1>vtt-transcribe</h1></body></html>'
+    status, out = check("check_banner", page)
+
+    assert status == 0, out
+    assert "maintenance" in out
+
+
+def test_banner_passes_on_edges_maintenance_page_which_says_test_environment() -> None:
+    page = '<html><body class="edge" data-vtt-maintenance><p>This is the test environment.</p></body></html>'
     status, out = check("check_banner", page)
 
     assert status == 0, out
