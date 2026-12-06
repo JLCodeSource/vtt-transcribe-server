@@ -48,7 +48,7 @@ Changelog = "https://github.com/JLCodeSource/vtt-transcribe-server/blob/main/doc
 
 [project.optional-dependencies]
 # Key-free on-box Whisper (faster-whisper) + local translation (M2M100 via sentencepiece). No torch.
-local = ["vtt-transcribe[local]>=0.6.2"]
+local = ["vtt-transcribe[local]>=0.7.0"]
 
 [project.scripts]
 vtt-server = "vtt_server.cli:main"

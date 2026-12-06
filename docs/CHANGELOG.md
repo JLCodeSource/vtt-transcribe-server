@@ -4,6 +4,12 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **New:** `VTT_FFMPEG_TIMEOUT` (seconds) is an optional ceiling on every ffmpeg call. Core already applies it to its own
+  calls (0.7.0); the server's upload probe and speaker-clip cut now honour it too. Production and edge compose set `3600`.
+- **Change:** a job whose ffmpeg call times out now fails with "Preparing the audio took too long and was stopped"
+  instead of the misleading "file could not be read" message, and the queue carries on with the next job.
+- **Change:** the `local` extra requires `vtt-transcribe` 0.7.0 or later, like the base dependency.
+
 ## 0.4.0
 
 Accounts for a public server: email-only sign-in, email verification, admin approval of sign-ups, tiers with per-user

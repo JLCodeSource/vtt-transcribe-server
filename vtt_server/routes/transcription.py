@@ -803,9 +803,14 @@ async def _process_diarization(
         await finish_job(job, "cancelled")
     except Exception as e:
         logger.exception("Diarization job failed", extra={"job_id": job_id})
-        reason = friendly_error(e)
-        _emit_progress(job_id, f"Diarization failed: {reason}", "error")
-        await finish_job(job, "failed", reason)
+        await _fail_job(job, "Diarization", e)
+
+
+async def _fail_job(job: dict[str, Any], what: str, exc: Exception) -> None:
+    """Fail the job with the safe wording for ``exc`` (the traceback is already in the log), and tell its watchers."""
+    reason = friendly_error(exc)
+    _emit_progress(job["job_id"], f"{what} failed: {reason}", "error")
+    await finish_job(job, "failed", reason)
 
 
 async def _process_transcription(
@@ -901,9 +906,7 @@ async def _process_transcription(
             "Transcription job failed",
             extra={"job_id": job_id, "duration_seconds": round(time.time() - start_time, 2), "error": str(e)},
         )
-        reason = friendly_error(e)
-        _emit_progress(job_id, f"Transcription failed: {reason}", "error")
-        await finish_job(job, "failed", reason)
+        await _fail_job(job, "Transcription", e)
 
 
 def make_transcriber(engine: str, api_key: str | None) -> Any:
