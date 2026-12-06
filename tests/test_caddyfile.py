@@ -77,24 +77,90 @@ def test_maintenance_answers_503_with_retry_after_and_no_caching(maintenance: st
     assert re.search(r"header Retry-After \d+", maintenance)
     assert "header Cache-Control no-store" in maintenance
     assert 'header Content-Type "text/html; charset=utf-8"' in maintenance
-    assert "vtt-transcribe is down for maintenance" in maintenance
+    assert "down for maintenance" in maintenance.lower()  # smoke.sh and audit.sh recognise the page by these words
 
 
-def test_the_maintenance_page_is_self_contained(maintenance: str) -> None:
+def test_the_maintenance_page_is_self_contained(maintenance: str, page: str) -> None:
     """Nothing to fetch from the servers behind it (they may be stopped) or from anywhere else."""
     assert "respond <<HTML" in maintenance
-    page = maintenance.split("<<HTML", 1)[1]
 
-    for loads in ("src=", "href=", "<link", "<script", "url("):
+    for loads in ("src=", "<link", "<script", "url(", "@import", "<img", "<iframe"):
         assert loads not in page, loads
+    hrefs = re.findall(r'href="([^"]*)"', page)
+    assert hrefs
+    assert all(href.startswith("https://") for href in hrefs), hrefs  # plain links the visitor may follow
+
+
+@pytest.fixture
+def page(maintenance: str) -> str:
+    """The HTML the snippet answers with."""
+    return maintenance.split("<<HTML", 1)[1]
+
+
+def test_the_page_has_the_logo_as_inline_svg_with_a_text_alternative(page: str) -> None:
+    """The favicon, inline: every path but /health answers with this page, so it cannot be fetched."""
+    assert re.search(r'<svg[^>]*role="img"[^>]*aria-label="vtt-transcribe logo"', page)
+    assert 'fill="#4f46e5"' in page  # the favicon's indigo tile
+    assert "<h1" in page
+    assert "vtt-transcribe" in page
+
+
+def test_the_page_says_what_vtt_transcribe_is_and_links_the_three_repos_pypi_and_the_web_app(page: str) -> None:
+    for wanted in ("transcription", "translation", "speaker"):
+        assert wanted in page.lower(), wanted
+    for link in (
+        "https://github.com/JLCodeSource/vtt-transcribe",
+        "https://github.com/JLCodeSource/vtt-transcribe-server",
+        "https://github.com/JLCodeSource/vtt-transcribe-web",
+        "https://pypi.org/project/vtt-transcribe/",
+        "https://jlcodesource.github.io/vtt-transcribe-web/",
+    ):
+        assert f'href="{link}"' in page, link
+
+
+def test_the_page_is_readable_on_phones_in_light_and_dark(page: str) -> None:
+    assert '<meta name="viewport" content="width=device-width, initial-scale=1">' in page
+    assert "prefers-color-scheme: dark" in page
+    assert "color-scheme: light dark" in page
+
+
+def test_the_page_knows_which_site_it_serves_from_the_snippets_second_argument(page: str) -> None:
+    assert '<body class="{args[1]}" data-vtt-maintenance>' in page  # smoke.sh and audit.sh find the page by the marker
+
+
+def test_the_title_comes_from_the_snippets_third_argument(page: str) -> None:
+    assert "<title>vtt-transcribe: {args[2]}</title>" in page
+
+
+def test_the_edge_notice_says_test_environment_and_links_production(page: str) -> None:
+    edge = re.search(r'<(\w+)[^>]*class="[^"]*edge-only[^"]*".*?</\1>', page, flags=re.DOTALL)
+
+    assert edge, "expected an element with class edge-only"
+    assert "test environment" in edge.group(0)
+    assert "down for maintenance" not in edge.group(0).lower()
+    assert "not open to users" in edge.group(0)
+    assert 'href="https://vtt-transcribe.co.uk"' in edge.group(0)
+
+
+def test_the_production_notice_says_to_come_back_later(page: str) -> None:
+    prod = re.search(r'<(\w+)[^>]*class="[^"]*prod-only[^"]*".*?</\1>', page, flags=re.DOTALL)
+
+    assert prod, "expected an element with class prod-only"
+    assert "down for maintenance" in prod.group(0).lower()
+    assert "come back later" in prod.group(0)
+
+
+def test_each_notice_is_shown_only_on_its_own_site(page: str) -> None:
+    assert re.search(r"\.prod \.edge-only\s*\{\s*display: none", page)
+    assert re.search(r"\.edge \.prod-only\s*\{\s*display: none", page)
 
 
 def test_edge_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_EDGE:off}" in sites[f"edge.{DOMAIN}"]
+    assert 'import maintenance {$VTT_MAINTENANCE_EDGE:off} edge "test environment"' in sites[f"edge.{DOMAIN}"]
 
 
 def test_production_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_PROD:off}" in sites[DOMAIN]
+    assert 'import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"' in sites[DOMAIN]
 
 
 def test_neither_site_reads_the_other_sites_switch(sites: dict[str, str]) -> None:

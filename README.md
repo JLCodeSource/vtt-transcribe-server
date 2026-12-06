@@ -345,7 +345,8 @@ Uploads are limited by `MAX_UPLOAD_SIZE` and every other request body by `VTT_MA
 | `VTT_EMAIL_VERIFY_HOURS` `VTT_VERIFY_RESEND_LIMIT` `VTT_UNVERIFIED_ACCOUNT_DAYS` | `24` / `3` an hour per address / `7` | how long a confirmation link works; how often one may be re-sent to an address (`0` disables the limit); how long an unconfirmed sign-up is kept (`0` keeps it) |
 | `SMTP_HOST` `SMTP_PORT` `SMTP_USER` `SMTP_PASSWORD` `SMTP_FROM` `SMTP_STARTTLS` | `mail` / `25` / … / `noreply@$VTT_MAIL_DOMAIN` / `false` (compose); empty outside compose | outgoing email (sign-up and approval notices, new-request alerts to administrators, "your job is ready"). Compose points these at the bundled `mail` relay; set `SMTP_HOST` to your own server instead, or empty to switch email off. Without `SMTP_HOST` nothing is sent and nothing fails. Port 465 uses implicit TLS |
 | `VTT_MAIL_DOMAIN` `VTT_MAIL_HOSTNAME` `RELAYHOST` `RELAYHOST_USERNAME` `RELAYHOST_PASSWORD` | `localhost` / `mail.$VTT_MAIL_DOMAIN` / _(empty)_ | the bundled Postfix `mail` service (compose only, not published on the host): sender domain, its HELO name, and an optional smarthost to send through. With no `RELAYHOST` it delivers directly; without SPF/DKIM/reverse DNS for your domain such mail is often filtered as spam |
-| `ENVIRONMENT` | `development` | set `production` only when served over HTTPS (it makes session cookies HTTPS-only) |
+| `ENVIRONMENT` | `development` | set `production` only when served over HTTPS (it makes session cookies HTTPS-only) and requires `SESSION_SECRET` |
+| `SESSION_SECRET` | _(required with `ENVIRONMENT=production` and in compose)_ | signs the OAuth state cookie. At least 32 characters, or the server refuses to start; use the same value for every worker and replica, and keep it across restarts. Without it (outside production) each process invents its own, so Google/GitHub sign-in fails across restarts and workers. `scripts/generate_secrets.py` makes one |
 
 Before exposing an instance to the internet:
 
@@ -358,7 +359,9 @@ Before exposing an instance to the internet:
   HTTPS on; the bundled Caddy keeps no access log.
 - Generate real `SECRET_KEY`, `ENCRYPTION_KEY` and `SESSION_SECRET` values (`scripts/generate_secrets.py`) and never reuse the examples.
   The server refuses a `SECRET_KEY` shorter than 32 bytes, the built-in development key outside development mode, and any
-  `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`.
+  `JWT_ALGORITHM` other than `HS256`, `HS384` or `HS512`. `SESSION_SECRET` must be at least 32 characters, and must be set when
+  `ENVIRONMENT=production` (the plain compose file requires it too); in development a missing one falls back to a random
+  per-process secret with a warning, which breaks Google and GitHub sign-in across restarts.
 - Changing a password (yourself, or an administrator's reset) signs that account out everywhere: older tokens stop working.
 - The rate limits use the client's address. Behind a reverse proxy the server only sees the proxy, so uvicorn must read
   `X-Forwarded-For` from it: the image runs uvicorn with `--proxy-headers` and trusts the addresses in `FORWARDED_ALLOW_IPS`

@@ -171,15 +171,26 @@ until the keys exist compose and the Caddyfile fall back to it. A deploy therefo
 box starts with both `off`.
 
 With a site's switch `on`, Caddy answers every request on it (the API and the sign-up page included) with **503**,
-`Retry-After: 3600`, `Cache-Control: no-store` and a small self-contained page, "vtt-transcribe is down for
-maintenance". `www` still redirects to the apex, which shows the page. **`/health` is the exception:** it still reaches
+`Retry-After: 3600`, `Cache-Control: no-store` and a self-contained page (inline CSS and logo, no external requests,
+light and dark, readable on a phone). The page shows the vtt-transcribe logo and a short overview of what it is, with
+links to the three GitHub repositories, PyPI and the in-browser web app, plus a notice for the site:
+
+- **Edge:** titled "vtt-transcribe: test environment"; says this is the test environment and is not open to users, and
+  links `https://vtt-transcribe.co.uk`. Edge is kept in maintenance, so this is its front page.
+- **Production:** titled "vtt-transcribe: down for maintenance"; says it is down for maintenance, please come back later.
+
+Both pages carry `data-vtt-maintenance` on `<body>`, which `smoke.sh` and `audit.sh` use to recognise them.
+
+`www` still redirects to the apex, which shows the page. **`/health` is the exception:** it still reaches
 the servers on both sites, so the Route 53 health checks and their alarms keep reporting the real servers (no need to
 touch `monitor_production`). HSTS and the HTTP-to-HTTPS redirect are unchanged. With it `off`, the site is proxied as
 before.
 
 How it works: `compose.yml` hands `VTT_MAINTENANCE_PROD` and `VTT_MAINTENANCE_EDGE` (each falling back to
 `VTT_MAINTENANCE`, then `off`) to the `caddy` container, and the `Caddyfile` passes each to the `maintenance` snippet
-(`import maintenance {$VTT_MAINTENANCE_PROD:off}`) when Caddy loads its config. Only the exact value `on` turns it on. A
+the site's name and the title's status text (`import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"`;
+edge passes `edge "test environment"`), which pick the page's notice and title, when
+Caddy loads its config. Only the exact value `on` turns it on. A
 change takes effect when Caddy is recreated, which `update.sh` does by itself: its `docker compose up -d server caddy`
 recreates any container whose environment changed (a recreate takes a second or two; certificates are kept in
 `caddy_data`).
@@ -406,7 +417,8 @@ redirects there. Edge and its data are untouched.
 - **Image:** `ghcr.io/jlcodesource/vtt-transcribe-server:<version>-local` (the `-local` variant carries the transcription
   model; model `base`, server capped at 1100m). The tag is `VTT_SERVER_TAG` in `prod-release.env`, the only place it is written.
 - **Secrets and mail:** `make-env.sh` generates `PROD_SECRET_KEY`, `PROD_SESSION_SECRET`, `PROD_ENCRYPTION_KEY` and
-  `PROD_POSTGRES_PASSWORD` in the box's `.env`, different from edge's, and adds empty placeholders `PROD_SMTP_HOST`,
+  `PROD_POSTGRES_PASSWORD` in the box's `.env`, different from edge's (the session secret must be at least 32 characters and
+  is required because production runs with `ENVIRONMENT=production`), and adds empty placeholders `PROD_SMTP_HOST`,
   `PROD_SMTP_USER`, `PROD_SMTP_PASSWORD`, `PROD_SMTP_FROM` (port 587 and STARTTLS preset). The container gets only these `PROD_*`
   values (no `env_file`), never edge's secrets or Mailpit.
   The optional `PROD_GOOGLE_*` and `PROD_GITHUB_*` sign-in settings are added empty the same way (see "Sign-in with Google and GitHub").
@@ -814,7 +826,7 @@ if any fails:
 | `api-auth` | `GET /api/profile` without a token answers 401 or 403. A 200 (open), 404 or 5xx (nothing there to refuse) fails. |
 | `audit` | Only with `SMOKE_AUDIT_HOST`: `audit.sh` is run against the box (it needs ssh from an allow-listed address) and its output shown; any audit `FAIL` fails the smoke test. The audit's checks are not repeated here. |
 
-**Maintenance mode** is recognised from `GET /`: a 503 whose page says "down for maintenance" (Caddy's page, see
+**Maintenance mode** is recognised from `GET /`: a 503 whose page carries the `data-vtt-maintenance` marker (Caddy's page, see
 "Maintenance mode") prints `PASS maintenance`. While it is on, `/health` must still pass, and `signin` and `api-auth`
 pass only on 503, so a route that still answers during maintenance fails. A 503 without that page is a crashed upstream
 and fails.
@@ -866,7 +878,7 @@ The edge smoke test (`smoke.sh`, see "Edge smoke test") runs `audit.sh` when giv
 | Check | Passes when |
 | --- | --- |
 | `ports` (client) | Of ports 1-1024 and a list of common service ports, only 22, 80 and 443 answer (8000 and 8080 must not). Mailpit (8025, 1025) and Docker (2375) must not. |
-| `banner` (client) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data", or is Caddy's maintenance page (edge's normal state, see "Maintenance mode"). The banner is in the server UI's initial HTML. |
+| `banner` (client) | The page at `https://edge.vtt-transcribe.co.uk/` (through Caddy; `AUDIT_EDGE_URL` overrides) says "test data" (the banner in the server UI's initial HTML). Edge is normally in maintenance, so the page carrying `data-vtt-maintenance` (Caddy's test-environment page) passes instead. |
 | `http-redirect` (client) | Plain `http://` to each of the edge host, the apex `vtt-transcribe.co.uk` and `www.vtt-transcribe.co.uk` (`AUDIT_REDIRECT_HOSTS` overrides) answers 301/308 to an `https://` location and serves no content. One line per host. |
 | `repo-secrets` (client) | `deploy/aws-test/.env` is git-ignored and no tracked file assigns a long `SECRET_KEY`/`SESSION_SECRET`/`ENCRYPTION_KEY`. |
 | `ssh` (box) | `sshd -T` shows password and keyboard-interactive logins off, root login off, public keys on. |

@@ -31,6 +31,7 @@ from vtt_server.routes import (
     transcription,
     websockets,
 )
+from vtt_server.session_secret import resolve_session_secret
 from vtt_server.upload_limit import BodySizeLimit
 
 # OAuth is optional - only available if authlib/httpx are installed
@@ -105,18 +106,10 @@ app.add_middleware(BodySizeLimit, limit=lambda: transcription.MAX_FILE_SIZE)
 
 # Session middleware for OAuth state management (CSRF protection)
 # Generate secure secret with: python -c "import secrets; print(secrets.token_hex(32))"
-session_secret = os.getenv("SESSION_SECRET")
-if not session_secret:
-    session_secret = os.urandom(32).hex()
-    logger.warning(
-        "SESSION_SECRET not set - using random fallback. "
-        "All sessions will be invalidated on restart. "
-        "Set SESSION_SECRET environment variable in production."
-    )
-
-# Detect if we're in production (HTTPS should be enforced)
+# Production is detected so HTTPS is enforced and SESSION_SECRET is required
 environment = os.getenv("ENVIRONMENT", "development").lower()
 https_only = environment == "production"
+session_secret = resolve_session_secret(os.getenv("SESSION_SECRET"), environment)
 
 app.add_middleware(
     SessionMiddleware,

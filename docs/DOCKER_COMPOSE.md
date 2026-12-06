@@ -41,14 +41,14 @@ This guide explains how to run vtt-transcribe-server with Docker Compose: the AP
    # REQUIRED: Paste the ENCRYPTION_KEY from generator output
    ENCRYPTION_KEY=paste-generated-encryption-key-here
    
-   # Also paste SESSION_SECRET (it signs the OAuth sign-in session)
+   # REQUIRED: Paste the SESSION_SECRET (32+ characters; it signs the OAuth sign-in state)
    SESSION_SECRET=paste-generated-session-secret-here
 
    # REQUIRED: Generate a secure password for the database
    POSTGRES_PASSWORD=choose-a-secure-password
    ```
    
-   `OPENAI_API_KEY`, `SECRET_KEY`, `ENCRYPTION_KEY` and `POSTGRES_PASSWORD` are required: Docker Compose refuses to start if any is missing.
+   `OPENAI_API_KEY`, `SECRET_KEY`, `ENCRYPTION_KEY`, `SESSION_SECRET` and `POSTGRES_PASSWORD` are required: Docker Compose refuses to start if any is missing.
 
 4. **Start services:**
    ```bash
@@ -213,8 +213,8 @@ See `.env.example` for complete list. Key variables:
 |----------|----------|---------|-------------|
 | `OPENAI_API_KEY` | Yes | - | OpenAI API key for Whisper |
 | `SECRET_KEY` | Yes | - | JWT signing key (32+ chars) |
+| `SESSION_SECRET` | Yes | - | OAuth state cookie key (32+ chars), shared by all workers |
 | `POSTGRES_PASSWORD` | Yes | - | Database password |
-| `SESSION_SECRET` | Recommended | random per start | Signs the OAuth sign-in session; set it so sessions survive a restart |
 | `ENCRYPTION_KEY` | Yes | - | Fernet key protecting stored API keys |
 | `LOG_LEVEL` | No | INFO | Logging verbosity |
 
