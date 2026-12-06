@@ -17,6 +17,7 @@ from vtt_transcribe import speakers
 
 from vtt_server import media, versions
 from vtt_server.access import owned_job
+from vtt_server.duration import within_ceiling
 from vtt_server.engines import EngineUnavailableError
 from vtt_server.routes import transcription as tx
 
@@ -186,7 +187,7 @@ async def _extract_clip(audio: str, start: float, duration: float) -> bytes:
     cmd = ["ffmpeg", "-loglevel", "error", "-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", audio,
            "-ac", "1", "-ar", "16000", "-f", "wav", "pipe:1"]  # fmt: skip
     try:
-        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False, timeout=FFMPEG_TIMEOUT_SECONDS)
+        proc = await asyncio.to_thread(subprocess.run, cmd, capture_output=True, check=False, timeout=within_ceiling(FFMPEG_TIMEOUT_SECONDS))
     except FileNotFoundError as exc:
         raise HTTPException(status_code=501, detail="ffmpeg is not installed on the server") from exc
     except subprocess.TimeoutExpired as exc:

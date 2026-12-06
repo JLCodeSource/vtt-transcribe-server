@@ -14,6 +14,8 @@ import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 
+from vtt_transcribe.ffmpeg import ffmpeg_timeout
+
 logger = logging.getLogger(__name__)
 
 PROBE_TIMEOUT_SECONDS = 10
@@ -25,6 +27,11 @@ DEFAULT_LOCAL_MAX_SECONDS = 600
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
 _INPUT = re.compile(r"^Input #\d+", re.MULTILINE)
 _AUDIO_STREAM = re.compile(r"^\s*Stream #\S+: Audio:", re.MULTILINE)
+
+
+def within_ceiling(seconds: float) -> float:
+    """``seconds``, or the operator's ``VTT_FFMPEG_TIMEOUT`` ceiling if that is shorter (the ceiling core applies to its own calls)."""
+    return min(seconds, ffmpeg_timeout(0))  # ffmpeg_timeout's floor is above any server timeout, so it is the ceiling alone
 
 
 class ProbeTimeoutError(Exception):
@@ -47,7 +54,7 @@ def probe(path: Path) -> MediaInfo | None:
     """
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=PROBE_TIMEOUT_SECONDS)  # noqa: S603
+        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=within_ceiling(PROBE_TIMEOUT_SECONDS))  # noqa: S603
     except FileNotFoundError:
         logger.warning("ffmpeg is not installed: uploads are not checked for media or length")
         return None
