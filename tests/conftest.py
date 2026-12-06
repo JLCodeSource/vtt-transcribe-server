@@ -103,7 +103,9 @@ def _auth_dependencies(_app) -> set:  # type: ignore[no-untyped-def]
     return {
         transcription.get_current_active_user,
         access.get_current_active_user_header_or_query,
-        websockets.get_current_active_user_header_or_query,
+        websockets.get_websocket_user,
+        access.get_clip_user,
+        access.get_download_user,
     }
 
 

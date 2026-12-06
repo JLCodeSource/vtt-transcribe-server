@@ -5,6 +5,7 @@ import hashlib
 import hmac
 import os
 import secrets
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime, timedelta
 
 import bcrypt
@@ -15,6 +16,7 @@ from jwt import PyJWTError as JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vtt_server import tickets
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
@@ -245,6 +247,36 @@ async def get_current_active_user_header_or_query(
     if not token and access_token and access_token.startswith(TOKEN_PREFIX):
         raise _invalid_credentials()
     return _require_usable(await user_from_token(token or access_token, db))
+
+
+def _ticket_user(purpose: str) -> Callable[..., Awaitable[User]]:
+    """A dependency for a route reached from a URL that cannot carry headers (an <audio src>, a download link, a WebSocket).
+
+    The caller is signed in by the usual Authorization header, or else by ``?ticket=`` from ``POST /api/jobs/{id}/ticket``:
+    a ticket bound to this purpose and this job's id. The login token is never read from the URL.
+    """
+
+    async def dependency(
+        job_id: str,
+        token: str | None = Depends(oauth2_scheme),
+        ticket: str | None = Query(None, description=f"A short-lived '{purpose}' ticket for this job, instead of the header"),
+        db: AsyncSession = Depends(get_db),
+    ) -> User:
+        if token:
+            return _require_usable(await user_from_token(token, db))
+        user_id = tickets.redeem(ticket, purpose, job_id) if ticket else None
+        user = await db.get(User, user_id) if user_id is not None else None
+        if user is None:
+            raise _invalid_credentials()
+        return _require_usable(user)
+
+    dependency.__name__ = f"get_current_active_user_with_{purpose}_ticket"
+    return dependency
+
+
+get_clip_user = _ticket_user("clip")
+get_download_user = _ticket_user("download")
+get_websocket_user = _ticket_user("ws")
 
 
 async def get_current_admin(current_user: User = Depends(get_current_active_user)) -> User:

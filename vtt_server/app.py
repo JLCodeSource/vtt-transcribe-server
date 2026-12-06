@@ -23,6 +23,7 @@ from vtt_server.routes import (
     jobs,
     profile,
     speakers,
+    tickets,
     tokens,
     transcription,
     websockets,
@@ -150,6 +151,9 @@ app.include_router(tokens.router)
 app.include_router(jobs.router)
 app.include_router(transcription.router)
 app.include_router(speakers.router)
+app.include_router(speakers.clip_router)
+app.include_router(transcription.download_router)
+app.include_router(tickets.router)
 app.include_router(profile.router)
 app.include_router(websockets.router)
 
