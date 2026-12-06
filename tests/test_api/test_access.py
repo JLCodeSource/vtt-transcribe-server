@@ -120,12 +120,17 @@ def test_job_without_owner_is_admin_only(client: TestClient) -> None:
     assert client.get("/api/jobs/legacy", headers=login(client, "admin")).status_code == 200
 
 
-def test_token_in_query_works_for_media_urls_but_only_for_the_owner(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "path",
+    ["/api/jobs/j1", "/api/jobs/j1/speakers", "/api/jobs/j1/segments", "/api/jobs/j1/download", "/api/engines", "/auth/me"],
+)
+def test_the_login_token_is_refused_in_the_query_string_everywhere(client: TestClient, path: str) -> None:
+    """A URL is logged by proxies and kept in history: only the Authorization header carries the login token."""
     make_job("j1", 2)
-    alice, bob = token_of(login(client, "alice")), token_of(login(client, "bob"))
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": alice}).status_code == 200
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": bob}).status_code == 404
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": "garbage"}).status_code == 401
+    token = token_of(login(client, "alice"))
+    assert client.get(path, params={"access_token": token}).status_code == 401
+    assert client.get(path, params={"access_token": token, "token": token, "ticket": token}).status_code == 401
+    assert client.get(path, headers=login(client, "alice")).status_code == 200
 
 
 def test_websocket_owner_only(client: TestClient) -> None:
