@@ -59,3 +59,28 @@ def test_the_real_app_allows_no_foreign_origin_by_default() -> None:
         "/health", headers={"Origin": FOREIGN, "Access-Control-Request-Method": "GET"}
     )
     assert "access-control-allow-origin" not in preflight.headers
+
+
+def test_production_and_edge_set_no_extra_origins() -> None:
+    """Characterisation: Caddy serves the UI and API from one origin, so neither box lists a CORS origin."""
+    import yaml
+
+    from tests import EDGE_COMPOSE, PROD_COMPOSE
+
+    for path in (EDGE_COMPOSE, PROD_COMPOSE):
+        stack = yaml.safe_load(path.read_text())
+        assert "CORS_ORIGINS" not in stack["services"]["server"]["environment"], path.name
+    assert "CORS_ORIGINS" not in (EDGE_COMPOSE.parent / "make-env.sh").read_text()
+
+
+def test_the_shipped_dev_config_allows_no_origin_by_default() -> None:
+    """The Vite dev server proxies /api, so even local development needs no CORS origin."""
+    import re
+    from pathlib import Path
+
+    import yaml
+
+    root = Path(__file__).parent.parent
+    compose = yaml.safe_load((root / "docker-compose.yml").read_text())
+    assert compose["services"]["api"]["environment"]["CORS_ORIGINS"] == "${CORS_ORIGINS:-}"
+    assert re.search(r'^CORS_ORIGINS=("")?$', (root / ".env.example").read_text(), re.M)
