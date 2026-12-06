@@ -77,6 +77,7 @@ JOB_ROUTES = [
     ("DELETE", "/api/jobs/j1/diarizations/d1", None),
     ("DELETE", "/api/jobs/j1/translations/fr", None),
     ("POST", "/api/jobs/j1/translate", {"target_language": "fr"}),
+    ("POST", "/api/jobs/j1/ticket", {"purpose": "download"}),
 ]
 
 
