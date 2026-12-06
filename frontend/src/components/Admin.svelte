@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     adminDeleteUser,
+    adminListTiers,
     adminListUsers,
     adminResetPassword,
     adminSetActive,
@@ -10,7 +11,8 @@
     adminSetTier,
   } from '../api';
   import { parseRetentionAnswer, sizeLabel, errorText } from '../format';
-  import type { AdminUser } from '../types';
+  import type { AdminUser, Tier } from '../types';
+  import Tiers from './Tiers.svelte';
 
   interface Props {
     token: string;
@@ -24,6 +26,8 @@
   let query = $state('');
   let error = $state('');
   let loading = $state(false);
+  let tiers = $state<Tier[]>([]);
+  let tiersError = $state('');
   let temp = $state<{ email: string; password: string } | null>(null);
 
   async function load() {
@@ -37,6 +41,15 @@
       error = errorText(e, 'Could not load users.');
     } finally {
       loading = false;
+    }
+  }
+
+  async function loadTiers() {
+    tiersError = '';
+    try {
+      tiers = await adminListTiers(token);
+    } catch (e: unknown) {
+      tiersError = errorText(e, 'Could not load tiers.');
     }
   }
 
@@ -91,7 +104,10 @@
     await act(() => adminDeleteUser(token, u.id));
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    loadTiers();
+  });
 </script>
 
 <section class="admin">
@@ -191,6 +207,8 @@
       </tbody>
     </table>
   </div>
+
+  <Tiers {tiers} error={tiersError} />
 </section>
 
 <style>

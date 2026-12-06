@@ -2,6 +2,7 @@ import type {
   CreatedToken,
   AdminUser,
   AdminUserList,
+  Tier,
   RegistrationRequestList,
   EnginesResponse,
   JobList,
@@ -225,6 +226,8 @@ export const adminSetRetention = (
 ) => request<AdminUser>(`${adminUser(id)}/retention`, authed(token, json('PUT', { mode, days })));
 export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
+
+export const adminListTiers = (token: string) => request<Tier[]>('/admin/tiers', authed(token));
 
 export const adminListRequests = (token: string) =>
   request<RegistrationRequestList>('/admin/requests', authed(token));
