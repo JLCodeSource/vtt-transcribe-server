@@ -75,21 +75,20 @@ def main() -> None:
 
     args = parser.parse_args()
 
-    secret_key = generate_secret_key()
-    encryption_key = generate_encryption_key()
-    session_secret = generate_secret_key()
+    generated = {
+        "SECRET_KEY": generate_secret_key(),
+        "ENCRYPTION_KEY": generate_encryption_key(),
+        "SESSION_SECRET": generate_secret_key(),
+    }
 
     # Note: This script intentionally outputs newly generated secrets to stdout
     # for user configuration. These are NOT production secrets being leaked.
     if args.format == "shell":
-        sys.stdout.write(f"export SECRET_KEY='{secret_key}'\n")  # nosec - intentional output for configuration
-        sys.stdout.write(f"export ENCRYPTION_KEY='{encryption_key}'\n")  # nosec - intentional output for configuration
-        sys.stdout.write(f"export SESSION_SECRET='{session_secret}'\n")  # nosec - intentional output for configuration
+        lines = [f"export {name}='{value}'\n" for name, value in generated.items()]
     else:  # env format
-        sys.stdout.write("# Generated secrets - Add these to your .env file\n")
-        sys.stdout.write(f"SECRET_KEY={secret_key}\n")  # nosec - intentional output for configuration
-        sys.stdout.write(f"ENCRYPTION_KEY={encryption_key}\n")  # nosec - intentional output for configuration
-        sys.stdout.write(f"SESSION_SECRET={session_secret}\n")  # nosec - intentional output for configuration
+        lines = ["# Generated secrets - Add these to your .env file\n"]
+        lines += [f"{name}={value}\n" for name, value in generated.items()]
+    sys.stdout.write("".join(lines))  # nosec - intentional output for configuration
 
 
 if __name__ == "__main__":
