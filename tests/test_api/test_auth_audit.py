@@ -4,6 +4,7 @@ Gaps the audit found have their own test modules next to this one.
 """
 
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import jwt
@@ -276,3 +277,20 @@ def test_route_table_covers_every_route() -> None:
     missing, stale = sorted(actual - declared), sorted(declared - actual)
     assert not missing, f"routes with no row in AUDIT (add each, with the test that guards it): {missing}"
     assert not stale, f"AUDIT rows for routes that no longer exist: {stale}"
+
+
+def _unresolved_references() -> list[tuple[str, str, str]]:
+    """Owner and user rows must name a real test as "<module>::<test>" (or JOB_ROUTES); returns the ones that do not."""
+    bad = []
+    for (method, path), (kind, guard) in AUDIT.items():
+        if kind in ("public", "admin") or guard == "JOB_ROUTES":
+            continue
+        module, _, test = guard.partition("::")
+        source = Path(__file__).with_name(f"{module}.py")
+        if not test or not source.is_file() or f"def {test}(" not in source.read_text():
+            bad.append((method, path, guard))
+    return sorted(bad)
+
+
+def test_every_guard_named_in_the_audit_table_exists() -> None:
+    assert not _unresolved_references(), f"AUDIT rows whose guard is not a real test (module::test): {_unresolved_references()}"
