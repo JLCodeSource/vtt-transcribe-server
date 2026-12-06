@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from vtt_server import email_verification, mailer
 from vtt_server.access import RateLimiter, registration_open
 from vtt_server.auth import (
-    active_admin_emails,
+    admins_to_tell_of_request,
     authenticate_user,
     get_current_user_allow_reset,
     get_password_hash,
@@ -94,7 +94,7 @@ class PasswordChange(BaseModel):
 
 async def _announce_request(background: BackgroundTasks, db: AsyncSession, user: User) -> None:
     """After the response: tell a password sign-up its request waits, and tell the administrators about it."""
-    background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
+    background.add_task(mailer.send_request_received, user.email, "password", await admins_to_tell_of_request(db))
 
 
 @router.post(

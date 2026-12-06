@@ -3,6 +3,7 @@
 import functools
 import hashlib
 import hmac
+import logging
 import os
 import secrets
 from datetime import UTC, datetime, timedelta
@@ -19,6 +20,8 @@ from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
 from vtt_server.personal_tokens import TOKEN_PREFIX, user_for_token
+
+logger = logging.getLogger(__name__)
 
 # Security configuration
 MIN_SECRET_KEY_BYTES = 32
@@ -124,6 +127,17 @@ async def active_admin_emails(db: AsyncSession) -> list[str]:
     """The email of every active administrator, to tell about new registration requests."""
     query = select(User.email).where(User.is_superuser.is_(True), User.is_active.is_(True)).order_by(User.id)
     return list((await db.execute(query)).scalars())
+
+
+async def admins_to_tell_of_request(db: AsyncSession) -> list[str]:
+    """The administrators to tell about a new sign-up request; logs a warning (no address) when there are none."""
+    emails = await active_admin_emails(db)
+    if not emails:
+        logger.warning(
+            "A sign-up request is waiting but no active administrator exists to tell: "
+            "run `python -m vtt_server.manage promote EMAIL` to create one."
+        )
+    return emails
 
 
 @functools.cache

@@ -18,7 +18,7 @@ from starlette.responses import RedirectResponse
 from vtt_server import email_verification, mailer
 from vtt_server.access import RateLimiter
 from vtt_server.auth import (
-    active_admin_emails,
+    admins_to_tell_of_request,
     get_password_hash,
     get_user_by_email,
     issue_token,
@@ -279,7 +279,7 @@ async def get_or_create_oauth_user(
         return await _user_by_subject(db, provider, identity.subject)
     await db.refresh(user)
     if background is not None:
-        background.add_task(mailer.send_request_received, user.email, provider, await active_admin_emails(db))
+        background.add_task(mailer.send_request_received, user.email, provider, await admins_to_tell_of_request(db))
     return user
 
 
