@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorText } from '../format';
+  import { passwordProblem } from '../lib/password';
 
   interface Props {
     /** confirm the address with the chosen password; rejects (with the reason) when the link is no good */
@@ -16,14 +17,8 @@
   async function submit(event: Event) {
     event.preventDefault();
     error = '';
-    if (password.length < 8) {
-      error = 'The password must be at least 8 characters.';
-      return;
-    }
-    if (password !== repeat) {
-      error = 'The passwords do not match.';
-      return;
-    }
+    error = passwordProblem(password, repeat, 'password');
+    if (error) return;
     busy = true;
     try {
       await onsubmit(password);

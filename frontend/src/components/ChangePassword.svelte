@@ -1,5 +1,6 @@
 <script lang="ts">
   import { errorText } from '../format';
+  import { passwordProblem } from '../lib/password';
 
   interface Props {
     forced?: boolean;
@@ -18,14 +19,8 @@
   async function submit(event: Event) {
     event.preventDefault();
     error = '';
-    if (next.length < 8) {
-      error = 'The new password must be at least 8 characters.';
-      return;
-    }
-    if (next !== confirm) {
-      error = 'The new passwords do not match.';
-      return;
-    }
+    error = passwordProblem(next, confirm, 'new password');
+    if (error) return;
     busy = true;
     try {
       await onsubmit(current, next);
