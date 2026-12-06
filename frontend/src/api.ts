@@ -27,6 +27,12 @@ export const withToken = (url: string) =>
     ? `${url}${url.includes('?') ? '&' : '?'}access_token=${encodeURIComponent(authToken)}`
     : url;
 
+/** A short-lived ticket for one purpose on one job (stub: the real call comes with the next commit). */
+export const fetchTicket = async (
+  _id: string,
+  _purpose: 'clip' | 'download' | 'ws'
+): Promise<string> => '';
+
 /** Throw an Error carrying the server's `detail` message (or the status) for a response that is not ok. */
 async function throwResponseError(response: Response): Promise<never> {
   const body = (await response.json().catch(() => ({}))) as { detail?: unknown };
