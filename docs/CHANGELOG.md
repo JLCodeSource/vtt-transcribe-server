@@ -4,6 +4,15 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Security:** closes a sign-up pre-hijack. With email verification on, someone could sign up with a victim's address and
+  their own password; if the victim then used the confirmation link, the account whose password the attacker knew became
+  verified. Now sign-up takes only an address and stores no password, and the confirmation link is where the person chooses
+  the password (`POST /auth/verify-email` takes `{token, password}`; the web app opens a "Choose your password" form). Any
+  password an existing unconfirmed account holds is replaced when its link is used. Sign-up answers `202` with the same text
+  for every address, and a repeat sign-up for an unconfirmed address leaves the account alone and sends a new link. Without
+  SMTP nothing changes. **API clients:** `/auth/verify-email` now requires `password`, and `/auth/register` answers `202`
+  (no body fields) when email is configured.
+
 ## 0.4.0
 
 Accounts for a public server: email-only sign-in, email verification, admin approval of sign-ups, tiers with per-user
