@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import {
     adminDeleteUser,
+    adminListTiers,
     adminListUsers,
     adminResetPassword,
     adminSetActive,
@@ -10,7 +11,8 @@
     adminSetTier,
   } from '../api';
   import { parseRetentionAnswer, sizeLabel, errorText } from '../format';
-  import type { AdminUser } from '../types';
+  import type { AdminUser, Tier } from '../types';
+  import Tiers from './Tiers.svelte';
 
   interface Props {
     token: string;
@@ -24,6 +26,8 @@
   let query = $state('');
   let error = $state('');
   let loading = $state(false);
+  let tiers = $state<Tier[]>([]);
+  let tiersError = $state('');
   let temp = $state<{ email: string; password: string } | null>(null);
 
   async function load() {
@@ -40,22 +44,45 @@
     }
   }
 
-  async function act(fn: () => Promise<unknown>) {
+  /** the tier names to pick from; a user's own tier is always offered, even when the list lacks it */
+  const tierNames = (current: string) =>
+    tiers.some((t) => t.name === current)
+      ? tiers.map((t) => t.name)
+      : [current, ...tiers.map((t) => t.name)];
+
+  async function loadTiers() {
+    tiersError = '';
+    try {
+      tiers = await adminListTiers(token);
+    } catch (e: unknown) {
+      tiersError = errorText(e, 'Could not load tiers.');
+    }
+  }
+
+  /** Run an action, then reload; returns whether it worked (an error is shown and nothing reloads). */
+  async function act<T>(fn: () => Promise<T>, onDone?: (result: T) => void): Promise<boolean> {
     error = '';
     try {
-      await fn();
+      const result = await fn();
+      onDone?.(result);
       await load();
+      return true;
     } catch (e: unknown) {
       error = errorText(e, 'Action failed.');
+      return false;
     }
   }
 
   const toggleActive = (u: AdminUser) => act(() => adminSetActive(token, u.id, !u.is_active));
   const toggleAdmin = (u: AdminUser) => act(() => adminSetAdmin(token, u.id, !u.is_superuser));
 
-  function changeTier(u: AdminUser) {
-    const tier = prompt(`Tier for ${u.email} (a tier name, such as basic)`, u.tier)?.trim();
-    if (tier && tier !== u.tier) return act(() => adminSetTier(token, u.id, tier));
+  async function changeTier(u: AdminUser, select: HTMLSelectElement) {
+    if (select.value === u.tier) return;
+    const moved = await act(
+      () => adminSetTier(token, u.id, select.value),
+      () => loadTiers()
+    );
+    if (!moved) select.value = u.tier; // show the tier the user is still on
   }
 
   function overrideRetention(u: AdminUser) {
@@ -71,17 +98,13 @@
     return act(() => adminSetRetention(token, u.id, parsed.mode, parsed.days));
   }
 
-  async function resetPassword(u: AdminUser) {
+  function resetPassword(u: AdminUser) {
     if (!confirm(`Reset the password for ${u.email}? They must choose a new one at next sign-in.`))
       return;
-    error = '';
-    try {
-      const r = await adminResetPassword(token, u.id);
-      temp = { email: u.email, password: r.temporary_password };
-      await load();
-    } catch (e: unknown) {
-      error = errorText(e, 'Action failed.');
-    }
+    return act(
+      () => adminResetPassword(token, u.id),
+      (r) => (temp = { email: u.email, password: r.temporary_password })
+    );
   }
 
   async function remove(u: AdminUser) {
@@ -94,7 +117,10 @@
     await act(() => adminDeleteUser(token, u.id));
   }
 
-  onMount(load);
+  onMount(() => {
+    load();
+    loadTiers();
+  });
 </script>
 
 <section class="admin">
@@ -149,7 +175,18 @@
               {#if u.email_verified === false}
                 <span class="chip pending">unverified</span>{/if}
             </td>
-            <td>{u.tier}</td>
+            <td>
+              <select
+                class="tier-picker"
+                aria-label={`Tier for ${u.email}`}
+                value={u.tier}
+                onchange={(e) => changeTier(u, e.currentTarget)}
+              >
+                {#each tierNames(u.tier) as name (name)}
+                  <option value={name}>{name}</option>
+                {/each}
+              </select>
+            </td>
             <td>
               {sizeLabel(u.storage_used_bytes)}{u.storage_cap_bytes === null
                 ? ', no limit'
@@ -163,7 +200,6 @@
             <td>{u.created_at.slice(0, 10)}</td>
             <td>
               <div class="row-actions">
-                <button type="button" class="sm" onclick={() => changeTier(u)}>Change tier</button>
                 <button type="button" class="sm" onclick={() => overrideRetention(u)}>
                   Override retention
                 </button>
@@ -194,6 +230,8 @@
       </tbody>
     </table>
   </div>
+
+  <Tiers {token} {tiers} error={tiersError} onchange={loadTiers} />
 </section>
 
 <style>

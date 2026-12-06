@@ -4,6 +4,10 @@ import Admin from '../components/Admin.svelte';
 import ChangePassword from '../components/ChangePassword.svelte';
 import Navigation from '../components/Navigation.svelte';
 import { ok } from './helpers/fetchMock';
+import { installAdminFetch, makeTier } from './helpers/adminFetch';
+
+let api: ReturnType<typeof installAdminFetch>['api'];
+let state: ReturnType<typeof installAdminFetch>['state'];
 
 const user = (over: Record<string, unknown> = {}) => ({
   id: 2,
@@ -23,12 +27,13 @@ const user = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-const calls = () =>
-  (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls as Array<[string, RequestInit?]>;
+const renderAdmin = () => render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+
+const calls = () => api.mock.calls as Array<[string, RequestInit?]>;
 
 describe('Admin', () => {
   beforeEach(() => {
-    vi.stubGlobal('fetch', vi.fn());
+    ({ api, state } = installAdminFetch());
     vi.stubGlobal(
       'confirm',
       vi.fn(() => true)
@@ -36,7 +41,7 @@ describe('Admin', () => {
   });
 
   it('flags an account whose email is not verified', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+    api.mockResolvedValue(
       ok({
         total: 2,
         users: [
@@ -45,19 +50,19 @@ describe('Admin', () => {
         ],
       })
     );
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await screen.findByText('carol@example.com');
     expect(screen.getAllByText('unverified')).toHaveLength(1);
   });
 
   it('lists users with the bearer token and hides actions on your own row', async () => {
-    (fetch as ReturnType<typeof vi.fn>).mockResolvedValue(
+    api.mockResolvedValue(
       ok({
         total: 2,
         users: [user(), user({ id: 1, email: 'admin@example.com', is_superuser: true })],
       })
     );
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await screen.findByText('alice@example.com');
     expect(calls()[0][0]).toContain('/admin/users');
     expect((calls()[0][1]?.headers as Record<string, string>).Authorization).toBe('Bearer tok');
@@ -68,11 +73,11 @@ describe('Admin', () => {
   });
 
   it('deactivates a user and reloads', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok(user({ is_active: false })))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ is_active: false })] }));
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Deactivate'));
     await screen.findByText('Activate');
     expect(calls()[1][0]).toBe('/admin/users/2/deactivate');
@@ -80,11 +85,11 @@ describe('Admin', () => {
   });
 
   it('shows a temporary password once after a reset', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] }))
       .mockResolvedValueOnce(ok({ user_id: 2, temporary_password: 'tmp-secret-123' }))
       .mockResolvedValueOnce(ok({ total: 1, users: [user({ must_change_password: true })] }));
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Reset password'));
     await screen.findByText('tmp-secret-123');
     expect(screen.getByRole('status').textContent).toContain('alice@example.com');
@@ -95,10 +100,10 @@ describe('Admin', () => {
   });
 
   it('deletes only after confirmation', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValue(ok({ total: 1, users: [user()] }));
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValueOnce(false);
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Delete'));
     expect(calls().some(([, init]) => init?.method === 'DELETE')).toBe(false);
 
@@ -112,14 +117,14 @@ describe('Admin', () => {
   });
 
   it('shows the server error when an action is refused', async () => {
-    const f = fetch as ReturnType<typeof vi.fn>;
+    const f = api;
     f.mockResolvedValueOnce(ok({ total: 1, users: [user()] })).mockResolvedValueOnce({
       ok: false,
       status: 400,
       json: async () => ({ detail: 'Cannot delete the last active administrator' }),
     });
     (confirm as unknown as ReturnType<typeof vi.fn>).mockReturnValue(true);
-    render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+    renderAdmin();
     await fireEvent.click(await screen.findByText('Delete'));
     await screen.findByText('Cannot delete the last active administrator');
   });
@@ -160,14 +165,12 @@ describe('Navigation admin entry', () => {
   });
 
   describe('tiers, retention and usage', () => {
-    beforeEach(() => vi.stubGlobal('fetch', vi.fn()));
+    beforeEach(() => ({ api, state } = installAdminFetch()));
     afterEach(() => vi.unstubAllGlobals());
 
     const row = () => screen.getByText('alice@example.com').closest('tr') as HTMLElement;
     const withUser = (over: Record<string, unknown> = {}) =>
-      (fetch as ReturnType<typeof vi.fn>).mockResolvedValueOnce(
-        ok({ total: 1, users: [user(over)] })
-      );
+      api.mockResolvedValueOnce(ok({ total: 1, users: [user(over)] }));
 
     it("shows each user's tier, usage against the allowance and retention", async () => {
       withUser({
@@ -176,7 +179,7 @@ describe('Navigation admin entry', () => {
         storage_cap_bytes: 10 * 1024 * 1024,
         retention: { mode: 'hold', days: 90 },
       });
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       expect(row().textContent).toContain('extended');
       expect(row().textContent).toContain('3.0 MB of 10.0 MB');
@@ -189,28 +192,65 @@ describe('Navigation admin entry', () => {
         retention: { mode: 'keep', days: null },
         retention_override: { mode: 'keep', days: null },
       });
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       expect(row().textContent).toContain('no limit');
       expect(within(row()).getByText('override')).toBeTruthy();
     });
 
-    it('moves a user to the tier the administrator names', async () => {
-      const f = fetch as ReturnType<typeof vi.fn>;
+    it('moves a user to the tier picked from the list', async () => {
+      const f = api;
+      state.tiers = [makeTier({ name: 'basic', is_default: true }), makeTier({ name: 'extended' })];
       withUser();
       f.mockResolvedValueOnce(ok(user({ tier: 'extended' })));
       withUser({ tier: 'extended' });
-      vi.stubGlobal(
-        'prompt',
-        vi.fn(() => 'extended')
-      );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
-      await fireEvent.click(within(row()).getByText('Change tier'));
-      await waitFor(() => expect(row().textContent).toContain('extended'));
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      expect(picker.value).toBe('basic');
+      expect(Array.from(picker.options).map((o) => o.value)).toEqual(['basic', 'extended']);
+      await fireEvent.change(picker, { target: { value: 'extended' } });
+      await waitFor(() =>
+        expect(
+          (within(row()).getByLabelText('Tier for alice@example.com') as HTMLSelectElement).value
+        ).toBe('extended')
+      );
       expect(calls()[1][0]).toBe('/admin/users/2/tier');
       expect(calls()[1][1]?.method).toBe('PUT');
       expect(JSON.parse(calls()[1][1]?.body as string)).toEqual({ tier: 'extended' });
+      expect(screen.queryByText('Change tier')).toBeNull();
+    });
+
+    it("shows the API's refusal and puts the picker back on the user's tier", async () => {
+      state.tiers = [makeTier({ name: 'basic', is_default: true }), makeTier({ name: 'extended' })];
+      withUser();
+      api.mockResolvedValueOnce({
+        ok: false,
+        status: 404,
+        json: async () => ({ detail: 'Tier not found' }),
+      });
+      renderAdmin();
+      await screen.findByText('alice@example.com');
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      await fireEvent.change(picker, { target: { value: 'extended' } });
+      await waitFor(() =>
+        expect(screen.getByRole('alert').textContent).toContain('Tier not found')
+      );
+      expect(picker.value).toBe('basic');
+    });
+
+    it('still shows a tier that is missing from the list', async () => {
+      withUser({ tier: 'retired' });
+      renderAdmin();
+      await screen.findByText('alice@example.com');
+      const picker = within(row()).getByLabelText(
+        'Tier for alice@example.com'
+      ) as HTMLSelectElement;
+      expect(picker.value).toBe('retired');
     });
 
     it.each([
@@ -219,7 +259,7 @@ describe('Navigation admin entry', () => {
       ['delete', { mode: 'delete', days: null }],
       ['default', { mode: 'default', days: null }],
     ])('overrides retention with "%s"', async (answer, body) => {
-      const f = fetch as ReturnType<typeof vi.fn>;
+      const f = api;
       withUser();
       f.mockResolvedValueOnce(ok(user()));
       withUser();
@@ -227,7 +267,7 @@ describe('Navigation admin entry', () => {
         'prompt',
         vi.fn(() => answer)
       );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       await fireEvent.click(within(row()).getByText('Override retention'));
       await waitFor(() => expect(calls().length).toBe(3));
@@ -241,7 +281,7 @@ describe('Navigation admin entry', () => {
         'prompt',
         vi.fn(() => 'for ever')
       );
-      render(Admin, { token: 'tok', currentEmail: 'admin@example.com' });
+      renderAdmin();
       await screen.findByText('alice@example.com');
       await fireEvent.click(within(row()).getByText('Override retention'));
       expect((await screen.findByRole('alert')).textContent).toContain('keep, delete, hold');
