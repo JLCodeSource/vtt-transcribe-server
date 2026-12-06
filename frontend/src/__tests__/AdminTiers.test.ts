@@ -228,3 +228,66 @@ describe('Admin: editing a tier', () => {
     expect(calls().some((c) => c[1]?.method === 'PATCH')).toBe(false);
   });
 });
+
+describe('Admin: deleting a tier', () => {
+  beforeEach(() => {
+    ({ api, state } = installAdminFetch([
+      makeTier({ name: 'basic', is_default: true, user_count: 2 }),
+      makeTier({ name: 'spare', user_count: 0 }),
+      makeTier({ name: 'busy', user_count: 4 }),
+    ]));
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => true)
+    );
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  const del = (name: string) => screen.getByRole('button', { name: `Delete ${name}` });
+
+  it('deletes a tier after confirming, then lists the rest', async () => {
+    renderAdmin();
+    await screen.findByText('spare');
+    api.mockResolvedValueOnce({ ok: true, status: 204, json: async () => ({}) });
+    state.tiers = state.tiers.filter((t) => t.name !== 'spare');
+    await fireEvent.click(del('spare'));
+    await waitFor(() => expect(screen.queryByText('spare')).toBeNull());
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('spare'));
+    const call = calls().find((c) => c[1]?.method === 'DELETE') as [string, RequestInit];
+    expect(call[0]).toBe('/admin/tiers/spare');
+  });
+
+  it('does nothing when the confirmation is declined', async () => {
+    vi.stubGlobal(
+      'confirm',
+      vi.fn(() => false)
+    );
+    renderAdmin();
+    await screen.findByText('spare');
+    await fireEvent.click(del('spare'));
+    expect(calls().some((c) => c[1]?.method === 'DELETE')).toBe(false);
+    expect(screen.getByText('spare')).toBeTruthy();
+  });
+
+  it("shows the API's refusal for a tier users are on, and keeps the tier", async () => {
+    renderAdmin();
+    await screen.findByText('busy');
+    api.mockResolvedValueOnce({
+      ok: false,
+      status: 409,
+      json: async () => ({ detail: 'Users are on this tier: move them first' }),
+    });
+    await fireEvent.click(del('busy'));
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toContain('Users are on this tier')
+    );
+    expect(screen.getByText('busy')).toBeTruthy();
+  });
+
+  it('offers no Delete for the default tier', async () => {
+    renderAdmin();
+    await screen.findByText('busy');
+    expect(screen.queryByRole('button', { name: 'Delete basic' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit basic' })).toBeTruthy();
+  });
+});
