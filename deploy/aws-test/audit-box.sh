@@ -91,6 +91,10 @@ jobs_volume=$(docker volume inspect --format '{{.Mountpoint}}' vtt-prod_jobs 2>/
   echo "stale-cache $([ -n "$jobs_volume" ] && sudo find "$jobs_volume" -type f -mmin +1440 | wc -l)"
 } | check_user_data_off_root
 
+# Production needs an active administrator, or sign-ups wait with nobody told. `manage list` prints id, email and flags;
+# the check keeps only the count. A stopped production prints nothing, which fails.
+docker exec vtt-prod-server-1 python -m vtt_server.manage list </dev/null 2>/dev/null | check_prod_admin
+
 # Only production's server container may reach the instance role (imds-guard.sh); iptables needs root.
 { sudo iptables -S DOCKER-USER; sudo iptables -S VTT-IMDS; } 2>/dev/null | check_imds_guard
 
