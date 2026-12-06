@@ -1,7 +1,7 @@
 <script lang="ts">
   import { clockLabel, errorText } from '../format';
   import type { DiarizationVersion, TranscriptSegment, VersionsResponse } from '../types';
-  import { authHeaders, exportQuery } from '../api';
+  import { authHeaders, exportQuery, type ExportFormat } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
   import { dateTimeLabel } from '../format';
 
@@ -138,7 +138,7 @@
     return `${clockLabel(start)} - ${clockLabel(end)}`;
   }
 
-  async function downloadTranscript(format: 'txt' | 'vtt' | 'srt' | 'json') {
+  async function downloadTranscript(format: ExportFormat) {
     try {
       // With versions the choice is explicit (language, diarization, bilingual); otherwise the old "translated" flag.
       const query = versions

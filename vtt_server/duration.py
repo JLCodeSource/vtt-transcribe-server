@@ -2,9 +2,9 @@
 
 The probe is ``ffmpeg -i <file>`` with no output: ffmpeg prints the container's duration and lists its streams and exits
 at once, without decoding. One call tells the length, whether the file is media at all, and whether it has audio.
-(The image bundles only the static ffmpeg binary, no ffprobe, and the server cannot rely on probing helpers in core
-releases newer than the one it pins.) It runs as an argument list, never through a shell, and is killed
-after :data:`PROBE_TIMEOUT_SECONDS`.
+(The image bundles only the static ffmpeg binary, no ffprobe, and this probe also needs the container check and the
+stream list that core's duration probe does not return.) It runs as an argument list, never through a shell, and is
+killed after :data:`PROBE_TIMEOUT_SECONDS` (or the shorter ``VTT_FFMPEG_TIMEOUT`` ceiling).
 """
 
 import logging
@@ -13,6 +13,8 @@ import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
+
+from vtt_transcribe.ffmpeg import ffmpeg_timeout
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +27,11 @@ DEFAULT_LOCAL_MAX_SECONDS = 600
 _DURATION = re.compile(r"Duration:\s*(\d+):(\d{2}):(\d{2}(?:\.\d+)?)")
 _INPUT = re.compile(r"^Input #\d+", re.MULTILINE)
 _AUDIO_STREAM = re.compile(r"^\s*Stream #\S+: Audio:", re.MULTILINE)
+
+
+def within_ceiling(seconds: float) -> float:
+    """``seconds``, or the ``VTT_FFMPEG_TIMEOUT`` ceiling if that is shorter (the ceiling core applies to its calls)."""
+    return min(seconds, ffmpeg_timeout(0))  # core's own floor (60 s) is above every server timeout: only the ceiling bites
 
 
 class ProbeTimeoutError(Exception):
@@ -47,7 +54,8 @@ def probe(path: Path) -> MediaInfo | None:
     """
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=PROBE_TIMEOUT_SECONDS)  # noqa: S603
+        timeout = within_ceiling(PROBE_TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=timeout)  # noqa: S603
     except FileNotFoundError:
         logger.warning("ffmpeg is not installed: uploads are not checked for media or length")
         return None

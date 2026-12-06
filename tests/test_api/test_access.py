@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, bearer
 from vtt_server.app import app
 from vtt_server.routes.transcription import jobs
 
@@ -16,9 +16,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def token_of(headers: dict[str, str]) -> str:
@@ -122,19 +120,29 @@ def test_job_without_owner_is_admin_only(client: TestClient) -> None:
     assert client.get("/api/jobs/legacy", headers=login(client, "admin")).status_code == 200
 
 
-def test_token_in_query_works_for_media_urls_but_only_for_the_owner(client: TestClient) -> None:
+@pytest.mark.parametrize(
+    "path",
+    ["/api/jobs/j1", "/api/jobs/j1/speakers", "/api/jobs/j1/segments", "/api/jobs/j1/download", "/api/engines", "/auth/me"],
+)
+def test_the_login_token_is_refused_in_the_query_string_everywhere(client: TestClient, path: str) -> None:
+    """A URL is logged by proxies and kept in history: only the Authorization header carries the login token."""
     make_job("j1", 2)
-    alice, bob = token_of(login(client, "alice")), token_of(login(client, "bob"))
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": alice}).status_code == 200
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": bob}).status_code == 404
-    assert client.get("/api/jobs/j1/speakers", params={"access_token": "garbage"}).status_code == 401
+    token = token_of(login(client, "alice"))
+    assert client.get(path, params={"access_token": token}).status_code == 401
+    assert client.get(path, params={"access_token": token, "token": token, "ticket": token}).status_code == 401
+    assert client.get(path, headers=login(client, "alice")).status_code == 200
 
 
 def test_websocket_owner_only(client: TestClient) -> None:
     make_job("j1", 2)
-    with client.websocket_connect(f"/ws/jobs/j1?access_token={token_of(login(client, 'alice'))}") as ws:
+    alice, bob = login(client, "alice"), login(client, "bob")
+    ticket = client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=alice).json()["ticket"]
+    with client.websocket_connect(f"/ws/jobs/j1?ticket={ticket}") as ws:
         assert ws.receive_json()["job_id"] == "j1"
-    with client.websocket_connect(f"/ws/jobs/j1?access_token={token_of(login(client, 'bob'))}") as ws:
+    assert client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=bob).status_code == 404
+    ticket = client.post("/api/jobs/j1/ticket", json={"purpose": "ws"}, headers=alice).json()["ticket"]
+    del jobs["j1"]  # gone between asking for the ticket and connecting
+    with client.websocket_connect(f"/ws/jobs/j1?ticket={ticket}") as ws:
         assert ws.receive_json()["error"] == "Job not found"
 
 

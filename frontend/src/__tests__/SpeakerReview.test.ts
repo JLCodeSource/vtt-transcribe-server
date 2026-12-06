@@ -158,11 +158,15 @@ describe('SpeakerReview', () => {
           }
         }
       );
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async () => ok({ ticket: 'tk', expires_in: 300 }))
+      );
       render(SpeakerReview, { props: props() });
       await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 1'));
       await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 2'));
-      expect(made).toHaveLength(2);
-      expect(made[0].src).toContain('/speakers/SPEAKER_00/clip?start=0&end=5');
+      await waitFor(() => expect(made).toHaveLength(2));
+      expect(made[0].src).toContain('/speakers/SPEAKER_00/clip?start=0&end=5&ticket=tk');
       expect(made[0].pause).toHaveBeenCalled();
     });
 
@@ -246,6 +250,7 @@ describe('SpeakerReview details', () => {
     beforeEach(() => {
       instances = [];
       playResult = async () => {};
+      fetchMock.mockResolvedValue(ok({ ticket: 'tk', expires_in: 300 }));
       vi.stubGlobal(
         'Audio',
         class {
@@ -260,10 +265,13 @@ describe('SpeakerReview details', () => {
       );
     });
 
-    it('plays the clip for the chosen sample', async () => {
+    it('plays the clip for the chosen sample, with a clip ticket', async () => {
       mount();
       await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 2'));
-      expect(instances[0].src).toContain('/api/jobs/j1/speakers/SPEAKER_01/clip?start=5&end=12');
+      await waitFor(() => expect(instances).toHaveLength(1));
+      expect(instances[0].src).toContain(
+        '/api/jobs/j1/speakers/SPEAKER_01/clip?start=5&end=12&ticket=tk'
+      );
       expect(instances[0].play).toHaveBeenCalled();
     });
 
@@ -271,8 +279,8 @@ describe('SpeakerReview details', () => {
       mount();
       await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 1'));
       await fireEvent.click(screen.getByLabelText('Play sample 1 of Speaker 2'));
+      await waitFor(() => expect(instances).toHaveLength(2));
       expect(instances[0].pause).toHaveBeenCalledOnce();
-      expect(instances).toHaveLength(2);
     });
 
     it('says so when the browser cannot play the sample', async () => {

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 from vtt_transcribe.logging_config import get_logger
 
 from vtt_server.access import may_access
-from vtt_server.auth import get_current_active_user_header_or_query
+from vtt_server.auth import get_websocket_user
 from vtt_server.models import User
 from vtt_server.routes.transcription import jobs
 
@@ -119,7 +119,7 @@ async def _process_progress_updates(websocket: WebSocket, job_id: str, current_j
 async def websocket_job_updates(
     websocket: WebSocket,
     job_id: str,
-    user: User = Depends(get_current_active_user_header_or_query),
+    user: User = Depends(get_websocket_user),
 ) -> None:
     """WebSocket endpoint for real-time job status and progress updates.
 
@@ -127,8 +127,9 @@ async def websocket_job_updates(
     - Status changes (pending -> processing -> completed/failed)
     - Detailed progress events (language detection, transcription progress, diarization, translation)
 
-    Browsers cannot set headers on a WebSocket, so the bearer token is passed as ``?access_token=``. Only the job's owner
-    (or an administrator) is served; anyone else gets the same "Job not found" as for an unknown id.
+    Browsers cannot set headers on a WebSocket, so the client asks for a one-use ticket (``POST /api/jobs/{id}/ticket``)
+    and connects with ``?ticket=``. Only the job's owner (or an administrator) is served; anyone else gets the same
+    "Job not found" as for an unknown id.
     """
     logger.info(
         "WebSocket connection initiated",

@@ -14,7 +14,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
 from tests.conftest import OpenDb
-from tests.test_api.conftest import put_audio
+from tests.test_api.conftest import bearer, put_audio
 from tests.test_duration import fake_ffmpeg
 from vtt_server import duration, jobqueue, mailer, retention, versions
 from vtt_server.app import app
@@ -420,8 +420,7 @@ def client(
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def submit(client: TestClient, headers: dict[str, str], **data: str) -> dict[str, Any]:

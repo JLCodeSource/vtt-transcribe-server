@@ -248,8 +248,9 @@ All services communicate via `vtt-network` bridge network. Service names resolve
 
 2. **No default users exist.** Register the first account in the web app (or set `VTT_ALLOW_REGISTRATION=false` afterwards and create users another way).
 
-3. **Update CORS origins:**
-   - Add your production domains to `CORS_ORIGINS`
+3. **CORS origins:**
+   - Leave `CORS_ORIGINS` empty (the default) when the web UI is served from the API's own origin
+   - Otherwise list the exact origins of any separate site that calls the API; `*` is refused at start-up
 
 4. **Enable HTTPS:**
    - Use reverse proxy (nginx, Caddy, Traefik)

@@ -17,6 +17,7 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: sqlite+aiosqlite:////data/vtt.db
+      VTT_FFMPEG_TIMEOUT: "3600" # same ceiling as production (seconds, every ffmpeg call)
       VTT_LOCAL_MODEL: tiny # test data; production uses base (see docs/AWS_EDGE.md, "What fits in 2 GB")
       # Trust X-Forwarded-For from Caddy's fixed address only, never "*": a trusted address can name any client.
       # Clients on the loopback debug port are seen at their own address. Keep in step with caddy's address below.
