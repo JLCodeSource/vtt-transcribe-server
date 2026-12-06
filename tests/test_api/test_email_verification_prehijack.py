@@ -137,3 +137,11 @@ def test_repeated_sign_ups_for_one_address_are_rate_limited(client: TestClient, 
     # the first sign-up creates the account; each later one for it counts as a resend
     assert [client.post("/auth/register", json={"email": VICTIM}).status_code for _ in range(4)] == [202, 202, 202, 429]
     resend_limiter.reset(VICTIM)
+
+
+def test_the_sign_in_page_is_told_when_the_link_will_set_the_password(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert client.get("/oauth/providers").json()["email_verification"] is True
+    monkeypatch.delenv("SMTP_HOST")
+    assert client.get("/oauth/providers").json()["email_verification"] is False
