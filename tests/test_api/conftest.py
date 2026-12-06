@@ -97,7 +97,10 @@ def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
 
 
 def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
-    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it, choosing ``PASSWORD``."""
+    """Confirm ``email`` the way its owner would: use the token in the newest confirmation message sent to it.
+
+    The owner chooses ``PASSWORD`` as they confirm.
+    """
     mine = [m for m in sent if str(m["To"]) == email and m["Subject"] == mailer.CONFIRM_SUBJECT]
     body = str(mine[-1].get_body(preferencelist=("plain",)).get_content())
     found = re.search(r"(?:#verify-email=|Confirmation code: )([\w-]+)", body)
@@ -107,7 +110,7 @@ def confirm_email(client: TestClient, sent: list[Any], email: str) -> None:
 
 
 def sign_up_for_id(client: TestClient, email: str) -> int:
-    """Sign up as ``email`` (the server answers 201 without email, 202 with it); the new account's id, from the admin's list."""
+    """Sign up as ``email`` (the server answers 201 without email, 202 with it); the new account's id, from the admin list."""
     r = client.post("/auth/register", json={"email": email, "password": PASSWORD})
     assert r.status_code in (201, 202), r.text
     pending = client.get("/admin/requests", headers=bearer(client, "admin@example.com")).json()["requests"]

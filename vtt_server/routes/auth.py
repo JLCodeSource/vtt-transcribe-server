@@ -123,7 +123,7 @@ SIGN_UP_RECEIVED = "If that address can sign up, we sent it a link to confirm it
     "/register",
     response_model=UserResponse,
     status_code=status.HTTP_201_CREATED,
-    responses={202: {"description": "A link to confirm the address and choose a password was sent, if the address can sign up"}},
+    responses={202: {"description": "A link to confirm the address and choose a password was sent, if it can sign up"}},
     dependencies=[Depends(register_limiter)],
 )
 async def register(user_data: UserCreate, background: BackgroundTasks, db: AsyncSession = Depends(get_db)) -> User | Response:
