@@ -57,6 +57,7 @@ SHELL = '<!doctype html><html><head><title>t</title></head><body class="x"><div 
 def _client_for(tmp_path, monkeypatch, environment):
     (tmp_path / "index.html").write_text(SHELL)
     monkeypatch.setenv("VTT_STATIC_DIR", str(tmp_path))
+    monkeypatch.setenv("SESSION_SECRET", "s" * 32)  # production refuses to start without one
     if environment is None:
         monkeypatch.delenv("ENVIRONMENT", raising=False)
     else:
