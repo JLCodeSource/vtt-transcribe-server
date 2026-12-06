@@ -8,12 +8,22 @@ useless as a bearer token anywhere else. The server runs as one process (jobs li
 
 import secrets
 import time
+from typing import NamedTuple
 
 # How long each kind lasts. Downloads and WebSocket connects are used once, straight away. A clip is played by an
 # <audio> element that asks for the same URL again on every seek, so it stays valid for a listening session.
 TTL_SECONDS = {"clip": 300, "download": 60, "ws": 60}
 _SINGLE_USE = frozenset({"download", "ws"})
-_live: dict[str, tuple[int, str, str, float]] = {}  # ticket -> (user id, purpose, job id, expiry)
+
+
+class _Ticket(NamedTuple):
+    user_id: int
+    purpose: str
+    job_id: str
+    expires: float
+
+
+_live: dict[str, _Ticket] = {}
 
 
 def _now() -> float:
@@ -21,7 +31,7 @@ def _now() -> float:
 
 
 def _purge(now: float) -> None:
-    for ticket in [t for t, (_, _, _, expires) in _live.items() if expires <= now]:
+    for ticket in [t for t, entry in _live.items() if entry.expires <= now]:
         del _live[ticket]
 
 
@@ -33,7 +43,7 @@ def issue(user_id: int, purpose: str, job_id: str) -> str:
     now = _now()
     _purge(now)
     ticket = secrets.token_urlsafe(32)
-    _live[ticket] = (user_id, purpose, job_id, now + TTL_SECONDS[purpose])
+    _live[ticket] = _Ticket(user_id, purpose, job_id, now + TTL_SECONDS[purpose])
     return ticket
 
 
@@ -42,12 +52,11 @@ def redeem(ticket: str, purpose: str, job_id: str) -> int | None:
     entry = _live.get(ticket)
     if entry is None:
         return None
-    user_id, issued_purpose, issued_job, expires = entry
-    if expires <= _now():
+    if entry.expires <= _now():
         del _live[ticket]
         return None
-    if (issued_purpose, issued_job) != (purpose, job_id):
+    if (entry.purpose, entry.job_id) != (purpose, job_id):
         return None
     if purpose in _SINGLE_USE:
         del _live[ticket]
-    return user_id
+    return entry.user_id
