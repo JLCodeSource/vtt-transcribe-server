@@ -162,6 +162,30 @@ class TestMainFunction:
         assert "export" not in captured.out
 
 
+class TestSessionSecretOutput:
+    """The generator also makes SESSION_SECRET, which the server refuses to start without in production."""
+
+    @pytest.mark.parametrize(("fmt", "prefix"), [("env", "SESSION_SECRET="), ("shell", "export SESSION_SECRET='")])
+    def test_a_long_session_secret_is_printed(self, capsys: pytest.CaptureFixture[str], fmt: str, prefix: str) -> None:
+        from scripts.generate_secrets import main
+
+        with patch("sys.argv", ["generate_secrets.py", "--format", fmt]):
+            main()
+
+        lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith(prefix)]
+        assert len(lines) == 1
+        assert len(lines[0].removeprefix(prefix).rstrip("'")) >= 32
+
+    def test_it_differs_from_the_jwt_secret(self, capsys: pytest.CaptureFixture[str]) -> None:
+        from scripts.generate_secrets import main
+
+        with patch("sys.argv", ["generate_secrets.py"]):
+            main()
+
+        values = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines() if "=" in line)
+        assert values["SESSION_SECRET"] != values["SECRET_KEY"]
+
+
 class TestCLIIntegration:
     """Test the script as a CLI tool."""
 

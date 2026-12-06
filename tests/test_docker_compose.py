@@ -138,6 +138,14 @@ class TestDockerComposeStructure:
             assert "vtt-network" in service["networks"]
 
 
+class TestSessionSecret:
+    """Every API worker must sign the OAuth state cookie with the same secret, so compose has to pass one in."""
+
+    def test_the_api_service_passes_a_required_session_secret(self, docker_compose_config: dict) -> None:
+        env = docker_compose_config["services"]["api"]["environment"]
+        assert env["SESSION_SECRET"].startswith("${SESSION_SECRET:?"), "SESSION_SECRET must be required, not defaulted"
+
+
 class TestEnvExampleFile:
     """Test .env.example file configuration."""
 
