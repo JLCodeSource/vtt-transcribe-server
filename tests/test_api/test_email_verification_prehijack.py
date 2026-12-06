@@ -1,15 +1,20 @@
 """Whoever confirms an address chooses its password: one an attacker picked at sign-up must not survive confirmation."""
 
+import asyncio
 import re
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
 from vtt_server import mailer
 from vtt_server.app import app
+from vtt_server.auth import verify_password
+from vtt_server.models import User
+from vtt_server.routes.auth import resend_limiter
 
 VICTIM = "victim@example.com"
 ATTACKER_PASSWORD = "attacker-chose-this-1"
@@ -67,12 +72,6 @@ def test_a_person_signing_up_and_confirming_their_own_address_signs_in_with_the_
 
 
 def stored_hash(maker: async_sessionmaker[AsyncSession], email: str = VICTIM) -> tuple[int, str]:
-    import asyncio
-
-    from sqlalchemy import select
-
-    from vtt_server.models import User
-
     async def read() -> tuple[int, str]:
         async with maker() as db:
             user = (await db.execute(select(User).where(User.email == email))).scalar_one()
@@ -84,8 +83,6 @@ def stored_hash(maker: async_sessionmaker[AsyncSession], email: str = VICTIM) ->
 def test_sign_up_never_stores_the_password_it_was_given(
     client: TestClient, three_users: async_sessionmaker[AsyncSession]
 ) -> None:
-    from vtt_server.auth import verify_password
-
     client.post("/auth/register", json={"email": VICTIM, "password": ATTACKER_PASSWORD})
     assert not verify_password(ATTACKER_PASSWORD, stored_hash(three_users)[1])
 
@@ -130,8 +127,6 @@ def test_signing_up_for_a_confirmed_address_changes_nothing(client: TestClient) 
 
 
 def test_repeated_sign_ups_for_one_address_are_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
-    from vtt_server.routes.auth import resend_limiter
-
     monkeypatch.setenv("VTT_VERIFY_RESEND_LIMIT", "2")
     resend_limiter.reset(VICTIM)
     # the first sign-up creates the account; each later one for it counts as a resend
