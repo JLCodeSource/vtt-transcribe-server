@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests import TEST_SECRET_KEY
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, bearer
 from vtt_server import auth
 from vtt_server.app import app
 from vtt_server.models import User
@@ -50,9 +50,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def token_for(sub: str, key: str = TEST_SECRET_KEY, **claims: Any) -> dict[str, str]:

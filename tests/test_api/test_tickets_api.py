@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.websockets import WebSocketDisconnect
 
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import bearer
 from vtt_server import tickets, versions
 from vtt_server.app import app
 from vtt_server.routes.transcription import jobs
@@ -39,9 +39,7 @@ def client(three_users: async_sessionmaker[AsyncSession], tmp_path: Path) -> Tes
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def mint(client: TestClient, who: str, purpose: str, job_id: str = "j1") -> str:
