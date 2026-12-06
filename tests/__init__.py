@@ -31,6 +31,11 @@ TEST_SECRET_KEY = "test-secret-key-for-jwt-signing-only-padded-to-at-least-sixty
 RECORD_CALL = 'echo "$(basename "$0") $*" >> "$FAKE_LOG"\n'
 
 
+def recorded_calls(log: Path, command: str) -> list[str]:
+    """The lines a stub binary recorded in `log` that start with `command` (none when nothing was called)."""
+    return [line for line in log.read_text().splitlines() if line.startswith(command)] if log.exists() else []
+
+
 def write_executable(path: Path, text: str) -> None:
     """Write a script (or a stub binary) and make it executable: the pattern every shell-script test fixture repeats."""
     path.write_text(text)
