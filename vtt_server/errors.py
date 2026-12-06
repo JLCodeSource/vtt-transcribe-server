@@ -6,6 +6,8 @@ runner logs the full traceback); the job, the WebSocket and the notification ema
 
 import re
 
+from vtt_transcribe.ffmpeg import FFmpegTimeoutError
+
 _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     (
         re.compile(r"ffmpeg|invalid data found|could not (decode|read)|moov atom|no audio|two consecutive", re.I),
@@ -33,11 +35,15 @@ _PATTERNS: list[tuple[re.Pattern[str], str]] = [
     ),
 ]
 
+TOO_LONG = "Preparing the audio took too long and was stopped. Try a shorter file, or try again later."
+
 GENERIC = "The job failed on the server. Try again; if it keeps failing, contact the administrator."
 
 
 def friendly_error(exc: BaseException | str) -> str:
     """A safe, human-readable reason for a failed job (never includes paths or command output)."""
+    if isinstance(exc, FFmpegTimeoutError):  # before the patterns: its text names ffmpeg, which reads as a corrupt file
+        return TOO_LONG
     text = str(exc)
     for pattern, message in _PATTERNS:
         if pattern.search(text):
