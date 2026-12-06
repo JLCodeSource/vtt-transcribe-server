@@ -69,7 +69,7 @@ services:
       ACCESS_TOKEN_EXPIRE_MINUTES: ${ACCESS_TOKEN_EXPIRE_MINUTES:-30}
       
       # CORS
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
       
       # Jobs: uploaded audio lives here (a named volume, so queued jobs survive a restart)
       VTT_DATA_DIR: /app/jobs

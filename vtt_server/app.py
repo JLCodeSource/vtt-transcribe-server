@@ -3,16 +3,19 @@
 import asyncio
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from vtt_server import database, email_verification, jobqueue, retention
 from vtt_server._version import __version__
+from vtt_server.cors import configure_cors
 from vtt_server.database import EmailCaseConflictError, init_db
 from vtt_server.routes import (
     admin,
@@ -42,7 +45,7 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):  # type: ignore
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Lifespan event handler for database initialization."""
     # Startup: Initialize database tables
     try:
@@ -123,13 +126,8 @@ app.add_middleware(
     https_only=https_only,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Cross-origin access is off unless CORS_ORIGINS lists origins (the web UI is served from the API's own origin).
+configure_cors(app, os.getenv("CORS_ORIGINS"))
 
 # Public routes
 app.include_router(health.router)
@@ -199,8 +197,6 @@ def _with_edge_banner(html: str) -> str:
 
 
 if _serve_ui:
-    from fastapi.responses import HTMLResponse
-    from fastapi.staticfiles import StaticFiles
 
     class _UiFiles(StaticFiles):
         """The built UI; on an edge (``ENVIRONMENT=staging``) server every HTML page gets the test-data banner."""
