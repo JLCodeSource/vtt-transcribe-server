@@ -1,7 +1,14 @@
 <script lang="ts">
   import { errorText } from '../format';
   import { onDestroy, onMount } from 'svelte';
-  import { cancelJob, deleteJob, downloadUrl, fetchJobs, setJobRetention } from '../api';
+  import {
+    cancelJob,
+    deleteJob,
+    downloadUrl,
+    fetchJobs,
+    setJobRetention,
+    type ExportFormat,
+  } from '../api';
   import type { JobSummary, RetentionMode } from '../types';
   import { dateTimeLabel } from '../format';
 
@@ -111,7 +118,7 @@
   }
 
   /** A plain link cannot send the login token, so ask for a one-use ticket and follow a link that carries it. */
-  async function download(j: JobSummary, format: 'txt' | 'vtt' | 'srt' | 'json') {
+  async function download(j: JobSummary, format: ExportFormat) {
     try {
       const link = document.createElement('a');
       link.href = await downloadUrl(j.job_id, format);

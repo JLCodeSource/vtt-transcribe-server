@@ -129,10 +129,12 @@ export const setJobRetention = (id: string, mode: RetentionMode, days: number | 
 export async function deleteJob(id: string): Promise<void> {
   await requestNoBody(job(id), { method: 'DELETE', headers: authHeaders() });
 }
+/** The file formats a transcript can be exported in. */
+export type ExportFormat = 'txt' | 'vtt' | 'srt' | 'json';
 export type ExportChoice = { language?: string; diarization?: string | null; bilingual?: boolean };
 
 /** Query string for an export of one chosen (language, diarization) combination. */
-export const exportQuery = (format: 'txt' | 'vtt' | 'srt' | 'json', choice: ExportChoice = {}) => {
+export const exportQuery = (format: ExportFormat, choice: ExportChoice = {}) => {
   const q = new URLSearchParams({ format });
   if (choice.language) q.set('language', choice.language);
   if (choice.diarization) q.set('diarization', choice.diarization);
@@ -141,11 +143,7 @@ export const exportQuery = (format: 'txt' | 'vtt' | 'srt' | 'json', choice: Expo
 };
 
 /** Download URL for a plain link: it carries a one-use download ticket, so fetch it when the link is clicked. */
-export const downloadUrl = async (
-  id: string,
-  format: 'txt' | 'vtt' | 'srt' | 'json',
-  choice: ExportChoice = {}
-) =>
+export const downloadUrl = async (id: string, format: ExportFormat, choice: ExportChoice = {}) =>
   withTicket(
     `${job(id)}/download?${exportQuery(format, choice)}`,
     await fetchTicket(id, 'download')
