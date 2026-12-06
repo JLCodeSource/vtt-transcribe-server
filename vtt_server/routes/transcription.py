@@ -980,7 +980,7 @@ def _parse_transcript_segments(transcript: str) -> list[dict[str, Any]]:
             continue
 
         # Try to match format with speaker: [Speaker] [HH:MM:SS - HH:MM:SS] text
-        speaker_match = re.match(r"^\[([^\]]+)\]\s*\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\]\s*(.+)$", line)
+        speaker_match = re.match(r"^\[([^\]]+)\]\s*\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\](.+)$", line)
         if speaker_match:
             speaker, start_h, start_m, start_s, end_h, end_m, end_s, text = speaker_match.groups()
             segments.append(
@@ -994,7 +994,7 @@ def _parse_transcript_segments(transcript: str) -> list[dict[str, Any]]:
             continue
 
         # Try to match format without speaker: [HH:MM:SS - HH:MM:SS] text
-        no_speaker_match = re.match(r"^\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\]\s*(.+)$", line)
+        no_speaker_match = re.match(r"^\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\](.+)$", line)
         if no_speaker_match:
             start_h, start_m, start_s, end_h, end_m, end_s, text = no_speaker_match.groups()
             segments.append(
