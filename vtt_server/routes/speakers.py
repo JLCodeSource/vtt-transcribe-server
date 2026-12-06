@@ -16,13 +16,15 @@ from pydantic import BaseModel, Field
 from vtt_transcribe import speakers
 
 from vtt_server import media, versions
-from vtt_server.access import owned_job
+from vtt_server.access import owned_job, owned_job_for_clip
 from vtt_server.duration import within_ceiling
 from vtt_server.engines import EngineUnavailableError
 from vtt_server.routes import transcription as tx
 
 # Everything here operates on one job: the caller must own it (or be an administrator).
 router = APIRouter(prefix="/api/jobs/{job_id}", tags=["speakers"], dependencies=[Depends(owned_job)])
+# The clip is played by an <audio src>, which cannot send a header, so it also takes a clip ticket (see vtt_server.tickets).
+clip_router = APIRouter(prefix="/api/jobs/{job_id}", tags=["speakers"], dependencies=[Depends(owned_job_for_clip)])
 
 MAX_CLIP_SECONDS = 15.0
 FFMPEG_TIMEOUT_SECONDS = 30  # a clip takes well under a second; a hung ffmpeg is killed after this
@@ -199,7 +201,7 @@ async def _extract_clip(audio: str, start: float, duration: float) -> bytes:
     return proc.stdout
 
 
-@router.get("/speakers/{speaker_id}/clip")
+@clip_router.get("/speakers/{speaker_id}/clip")
 async def speaker_clip(
     job_id: str,
     speaker_id: str,

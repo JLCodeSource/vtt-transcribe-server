@@ -108,3 +108,12 @@ def test_www_keeps_redirecting_to_the_apex_which_carries_the_maintenance_page(si
 
     assert "import maintenance" not in www
     assert "reverse_proxy" not in www
+
+
+def test_caddy_keeps_no_access_log_so_query_strings_are_never_written() -> None:
+    """Characterisation: Caddy logs requests only where a `log` directive turns access logging on, and none does.
+
+    Tickets are short-lived and single-purpose, but a URL is still better unlogged. Anyone adding a `log` directive must
+    also delete the query from the logged URI (``request>uri query { delete ticket }``) and update this test.
+    """
+    assert not re.search(r"^\s*log\b", CADDYFILE.read_text(), flags=re.MULTILINE)

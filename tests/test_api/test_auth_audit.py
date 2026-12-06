@@ -17,7 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from starlette.routing import BaseRoute, Mount, Route
 
 from tests import TEST_SECRET_KEY
-from tests.test_api.conftest import PASSWORD
+from tests.test_api.conftest import PASSWORD, bearer
 from tests.test_api.test_access_control import JOB_ROUTES
 from vtt_server import auth
 from vtt_server.app import app
@@ -63,6 +63,7 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
     ("DELETE", "/api/jobs/{job_id}"): ("owner", "JOB_ROUTES"),
     ("POST", "/api/jobs/{job_id}/cancel"): ("owner", "JOB_ROUTES"),
+    ("POST", "/api/jobs/{job_id}/ticket"): ("owner", "JOB_ROUTES"),
     ("PUT", "/api/jobs/{job_id}/retention"): ("owner", "JOB_ROUTES"),
     ("GET", "/api/jobs/{job_id}/download"): ("owner", "JOB_ROUTES"),
     ("GET", "/api/jobs/{job_id}/versions"): ("owner", "JOB_ROUTES"),
@@ -84,7 +85,7 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
     ("GET", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
     ("DELETE", "/api-keys/{key_id}"): ("owner", "test_access_control::test_api_keys_are_per_user"),
     ("DELETE", "/api/tokens/{token_id}"): ("owner", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
-    ("WS", "/ws/jobs/{job_id}"): ("owner", "test_access_control::test_websocket_refuses_another_users_job"),
+    ("WS", "/ws/jobs/{job_id}"): ("owner", "test_access::test_websocket_owner_only"),
     # Administrators only: each has a row in ADMIN_ROUTES below, which is refused to anonymous and ordinary users.
     # Any signed-in user, acting only as themselves: the id comes from the token, so there is nothing to guess.
     ("GET", "/api/engines"): ("user", "test_access::test_api_requires_login"),
@@ -156,9 +157,7 @@ def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:  # noqa
 
 
 def login(client: TestClient, name: str) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": PASSWORD})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+    return bearer(client, f"{name}@example.com")
 
 
 def token_for(sub: str, key: str = TEST_SECRET_KEY, **claims: Any) -> dict[str, str]:

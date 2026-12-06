@@ -1,7 +1,14 @@
 <script lang="ts">
   import { errorText } from '../format';
   import { onDestroy, onMount } from 'svelte';
-  import { cancelJob, deleteJob, downloadUrl, fetchJobs, setJobRetention } from '../api';
+  import {
+    cancelJob,
+    deleteJob,
+    downloadUrl,
+    fetchJobs,
+    setJobRetention,
+    type ExportFormat,
+  } from '../api';
   import type { JobSummary, RetentionMode } from '../types';
   import { dateTimeLabel } from '../format';
 
@@ -110,6 +117,21 @@
     await refresh();
   }
 
+  /** A plain link cannot send the login token, so ask for a one-use ticket and follow a link that carries it. */
+  async function download(j: JobSummary, format: ExportFormat) {
+    try {
+      const link = document.createElement('a');
+      link.href = await downloadUrl(j.job_id, format);
+      link.download = '';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      error = '';
+    } catch (e: unknown) {
+      error = errorText(e, 'Download failed');
+    }
+  }
+
   const cancel = (j: JobSummary) => act(() => cancelJob(j.job_id));
   async function remove(j: JobSummary) {
     if (confirm(`Delete ${j.filename} and its results?`)) await act(() => deleteJob(j.job_id));
@@ -209,10 +231,12 @@
             {#if j.status === 'completed'}
               <button type="button" class="primary sm" onclick={() => onopen(j)}>Open</button>
               <span class="btn-group" role="group" aria-label="Download">
-                <a class="btn sm" href={downloadUrl(j.job_id, 'txt')} download>TXT</a>
-                <a class="btn sm" href={downloadUrl(j.job_id, 'srt')} download>SRT</a>
-                <a class="btn sm" href={downloadUrl(j.job_id, 'vtt')} download>VTT</a>
-                <a class="btn sm" href={downloadUrl(j.job_id, 'json')} download>JSON</a>
+                <button type="button" class="btn sm" onclick={() => download(j, 'txt')}>TXT</button>
+                <button type="button" class="btn sm" onclick={() => download(j, 'srt')}>SRT</button>
+                <button type="button" class="btn sm" onclick={() => download(j, 'vtt')}>VTT</button>
+                <button type="button" class="btn sm" onclick={() => download(j, 'json')}>
+                  JSON
+                </button>
               </span>
             {/if}
             <span class="spacer"></span>

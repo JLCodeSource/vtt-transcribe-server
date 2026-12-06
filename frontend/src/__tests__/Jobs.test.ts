@@ -151,9 +151,26 @@ describe('Jobs page', () => {
     await fireEvent.click(await screen.findByText('Open'));
     expect(onopen).toHaveBeenCalledOnce();
     expect(screen.getByText(/Expires/)).toBeTruthy();
-    expect(screen.getByText('TXT').getAttribute('href')).toContain(
-      '/api/jobs/j1/download?format=txt'
-    );
+  });
+
+  it('downloads with a one-use ticket, so the login token never goes in the link', async () => {
+    const f = fetch as ReturnType<typeof vi.fn>;
+    f.mockResolvedValueOnce(
+      list([job({ status: 'completed', step: 'done', progress: 1, queue_position: null })])
+    ).mockResolvedValueOnce(ok({ ticket: 'tk', expires_in: 60 }));
+    const clicked: string[] = [];
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      clicked.push(this.getAttribute('href') ?? '');
+    });
+    render(Jobs, { onopen: () => {} });
+    await fireEvent.click(await screen.findByText('SRT'));
+    await waitFor(() => expect(clicked).toEqual(['/api/jobs/j1/download?format=srt&ticket=tk']));
+    const [url, init] = calls()[1];
+    expect(url).toBe('/api/jobs/j1/ticket');
+    expect(JSON.parse(init?.body as string)).toEqual({ purpose: 'download' });
+    click.mockRestore();
   });
 
   it('changes the retention of a job', async () => {
