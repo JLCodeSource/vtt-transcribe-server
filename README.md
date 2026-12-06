@@ -8,10 +8,10 @@ This repo was extracted (with full git history) from
 
 ## Status
 
-**Maintenance mode.** Security fixes, plus one grouped minor/patch dependency update a month; no new features are planned. Issues are welcome.
+**Maintenance mode.** Security fixes only; no new features are planned. Issues and pull requests are welcome but may be answered slowly.
 
-- Latest release: [0.5.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.5.0) (PyPI and GHCR).
-- Production: https://vtt-transcribe.co.uk. Edge (latest `main`, test data): https://edge.vtt-transcribe.co.uk.
+- Latest release: [0.4.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.4.0) (PyPI and GHCR).
+- The hosted service is at https://vtt-transcribe.co.uk. The test environment at https://edge.vtt-transcribe.co.uk is not open to users.
 
 ## Install and run
 
