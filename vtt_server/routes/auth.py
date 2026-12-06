@@ -36,6 +36,13 @@ account_limiter = RateLimiter("VTT_LOGIN_ACCOUNT_RATE_LIMIT", 5, 900)
 resend_limiter = RateLimiter("VTT_VERIFY_RESEND_LIMIT", 3, 3600)
 
 
+def _acceptable_password(value: str) -> str:
+    """Field validator shared by every request that carries a new password: refuse one that breaks the rules."""
+    if problem := password_problem(value):
+        raise ValueError(problem)
+    return value
+
+
 # Request/Response models
 class UserCreate(BaseModel):
     """User registration request: the email is the login name."""
@@ -43,12 +50,7 @@ class UserCreate(BaseModel):
     email: EmailStr
     password: str
 
-    @field_validator("password")
-    @classmethod
-    def _password_acceptable(cls, value: str) -> str:
-        if problem := password_problem(value):
-            raise ValueError(problem)
-        return value
+    _password_acceptable = field_validator("password")(_acceptable_password)
 
 
 class UserResponse(BaseModel):
@@ -79,12 +81,7 @@ class EmailToken(BaseModel):
     token: str
     password: str
 
-    @field_validator("password")
-    @classmethod
-    def _password_acceptable(cls, value: str) -> str:
-        if problem := password_problem(value):
-            raise ValueError(problem)
-        return value
+    _password_acceptable = field_validator("password")(_acceptable_password)
 
 
 class EmailAddress(BaseModel):
