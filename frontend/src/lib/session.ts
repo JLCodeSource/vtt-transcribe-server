@@ -1,13 +1,14 @@
 // Auth and session logic for App.svelte: what to do at start-up (stored token, OAuth and email-verification
 // fragments), what the browser keeps between visits, and what /auth/me says about the signed-in account.
 import { changePassword, fetchMe, verifyEmail } from '../api';
-import { errorText } from '../format';
 
 export type StartupOutcome =
   | { kind: 'none' }
   // fresh: just signed in through a fragment, so the caller stores the session; otherwise it came from storage
   | { kind: 'signed-in'; token: string; email: string; fresh: boolean }
   | { kind: 'notice'; message: string }
+  // a confirmation link: the caller asks for a password, then calls confirmEmailAddress with this token
+  | { kind: 'confirm-email'; token: string }
   | { kind: 'error'; message: string };
 
 export interface AccountState {
@@ -29,10 +30,6 @@ const oauthErrorMessages: Record<string, string> = {
   account_mismatch:
     'This email is already registered with a different login method. Please use your original login method.',
 };
-
-export async function confirmEmailAddress(_token: string, _password: string): Promise<string> {
-  return '';
-}
 
 export function clearStoredSession(): void {
   localStorage.removeItem('access_token');
@@ -91,16 +88,8 @@ export async function resolveStartup(): Promise<StartupOutcome> {
   const tokenFromUrl = hashParams.get('token');
 
   if (verifyToken) {
-    clearUrlFragment();
-    try {
-      await verifyEmail(verifyToken);
-      return {
-        kind: 'notice',
-        message: 'Your email is confirmed. You can sign in once an administrator approves it.',
-      };
-    } catch (e: unknown) {
-      return { kind: 'error', message: errorText(e, 'Could not confirm your email.') };
-    }
+    clearUrlFragment(); // the token lives in memory from here on, not in the address bar or the history
+    return { kind: 'confirm-email', token: verifyToken };
   }
 
   if (oauthError) {
@@ -117,6 +106,12 @@ export async function resolveStartup(): Promise<StartupOutcome> {
   }
 
   return restoreStoredSession();
+}
+
+// Confirm an address with the password its owner chose; resolves to what to tell them. Throws when the link is no good.
+export async function confirmEmailAddress(token: string, password: string): Promise<string> {
+  await verifyEmail(token, password);
+  return 'Your email is confirmed. You can sign in once an administrator approves it.';
 }
 
 // Learn whether this user is an admin, must reset their password, or is waiting for approval.

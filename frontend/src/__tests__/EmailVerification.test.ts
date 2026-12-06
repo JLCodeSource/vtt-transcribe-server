@@ -63,7 +63,9 @@ describe('email verification in the UI', () => {
 
   async function choosePassword(password: string) {
     await fireEvent.input(screen.getByLabelText('Password'), { target: { value: password } });
-    await fireEvent.input(screen.getByLabelText('Repeat password'), { target: { value: password } });
+    await fireEvent.input(screen.getByLabelText('Repeat password'), {
+      target: { value: password },
+    });
     await fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
   }
 

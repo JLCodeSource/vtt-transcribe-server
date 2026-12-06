@@ -230,9 +230,9 @@ export const adminDecideRequest = (
     ? request<AdminUser>(`/admin/requests/${id}/approve`, authed(token, { method: 'POST' }))
     : requestNoBody(`/admin/requests/${id}/${decision}`, authed(token, { method: 'POST' }));
 
-/** Confirm an email address with the token from its link; resolves to the account. */
-export const verifyEmail = (token: string) =>
-  request<Me>('/auth/verify-email', json('POST', { token }));
+/** Confirm an email address with the token from its link, choosing the account's password; resolves to the account. */
+export const verifyEmail = (token: string, password: string) =>
+  request<Me>('/auth/verify-email', json('POST', { token, password }));
 
 /** Ask for a new confirmation link (the answer is the same whether or not the address has an account). */
 export const resendVerification = (email: string) =>
