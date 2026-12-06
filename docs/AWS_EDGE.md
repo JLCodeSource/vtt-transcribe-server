@@ -154,15 +154,23 @@ until the keys exist compose and the Caddyfile fall back to it. A deploy therefo
 box starts with both `off`.
 
 With a site's switch `on`, Caddy answers every request on it (the API and the sign-up page included) with **503**,
-`Retry-After: 3600`, `Cache-Control: no-store` and a small self-contained page, "vtt-transcribe is down for
-maintenance". `www` still redirects to the apex, which shows the page. **`/health` is the exception:** it still reaches
+`Retry-After: 3600`, `Cache-Control: no-store` and a self-contained page (inline CSS and logo, no external requests,
+light and dark, readable on a phone). The page shows the vtt-transcribe logo and a short overview of what it is, with
+links to the three GitHub repositories, PyPI and the in-browser web app, plus a notice for the site:
+
+- **Edge:** "down for maintenance", says this is the test environment and is not open to users, and links
+  `https://vtt-transcribe.co.uk`. Edge is kept in maintenance, so this is its front page.
+- **Production:** "down for maintenance, please come back later".
+
+`www` still redirects to the apex, which shows the page. **`/health` is the exception:** it still reaches
 the servers on both sites, so the Route 53 health checks and their alarms keep reporting the real servers (no need to
 touch `monitor_production`). HSTS and the HTTP-to-HTTPS redirect are unchanged. With it `off`, the site is proxied as
 before.
 
 How it works: `compose.yml` hands `VTT_MAINTENANCE_PROD` and `VTT_MAINTENANCE_EDGE` (each falling back to
 `VTT_MAINTENANCE`, then `off`) to the `caddy` container, and the `Caddyfile` passes each to the `maintenance` snippet
-(`import maintenance {$VTT_MAINTENANCE_PROD:off}`) when Caddy loads its config. Only the exact value `on` turns it on. A
+and the site's name (`import maintenance {$VTT_MAINTENANCE_PROD:off} prod`, or `edge`), which picks the page's notice, when
+Caddy loads its config. Only the exact value `on` turns it on. A
 change takes effect when Caddy is recreated, which `update.sh` does by itself: its `docker compose up -d server caddy`
 recreates any container whose environment changed (a recreate takes a second or two; certificates are kept in
 `caddy_data`).
