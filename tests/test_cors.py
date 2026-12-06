@@ -48,3 +48,14 @@ def test_a_preflight_from_a_foreign_origin_is_refused() -> None:
 def test_a_wildcard_is_refused_at_start_up(raw: str) -> None:
     with pytest.raises(ValueError, match="CORS_ORIGINS"):
         _client(raw)
+
+
+def test_the_real_app_allows_no_foreign_origin_by_default() -> None:
+    from vtt_server.app import app
+
+    reply = TestClient(app).get("/health", headers={"Origin": FOREIGN})
+    assert "access-control-allow-origin" not in reply.headers
+    preflight = TestClient(app).options(
+        "/health", headers={"Origin": FOREIGN, "Access-Control-Request-Method": "GET"}
+    )
+    assert "access-control-allow-origin" not in preflight.headers
