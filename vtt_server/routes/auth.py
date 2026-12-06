@@ -108,6 +108,14 @@ async def _announce_request(background: BackgroundTasks, db: AsyncSession, user:
     background.add_task(mailer.send_request_received, user.email, "password", await active_admin_emails(db))
 
 
+async def _send_new_link(user: User, background: BackgroundTasks, db: AsyncSession) -> None:
+    """Save ``user`` (new or waiting) with a fresh confirmation token, which replaces any older one, and email the link."""
+    token = email_verification.issue_link_token(user)
+    db.add(user)
+    await db.commit()
+    background.add_task(mailer.send_verification, user.email, token)
+
+
 SIGN_UP_RECEIVED = "If that address can sign up, we sent it a link to confirm it and choose a password."
 
 
@@ -172,10 +180,7 @@ async def _sign_up_by_link(email: str, background: BackgroundTasks, db: AsyncSes
             is_superuser=False,
             approval=APPROVAL_PENDING,
         )
-        token = email_verification.issue_link_token(user)
-        db.add(user)
-        await db.commit()
-        background.add_task(mailer.send_verification, email, token)
+        await _send_new_link(user, background, db)
     return JSONResponse({"detail": SIGN_UP_RECEIVED}, status_code=status.HTTP_202_ACCEPTED)
 
 
@@ -237,9 +242,7 @@ async def resend_verification(
     resend_limiter.hit(email)
     user = await get_user_by_email(db, email)
     if user is not None and email_verification.is_unclaimed(user) and email_verification.verification_required():
-        token = email_verification.issue_link_token(user)
-        await db.commit()
-        background.add_task(mailer.send_verification, user.email, token)
+        await _send_new_link(user, background, db)
     return {"detail": "If that address has an account waiting to be confirmed, we sent it a new link."}
 
 
