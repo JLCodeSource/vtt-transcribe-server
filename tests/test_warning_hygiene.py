@@ -25,10 +25,9 @@ def test_signing_a_token_emits_no_warnings(monkeypatch: pytest.MonkeyPatch) -> N
         create_access_token({"sub": "someone"})
 
 
-def test_only_the_named_third_party_warning_is_filtered() -> None:
-    """A command-line -W error overrides an ini 'ignore', so the one filter lives in conftest and the ini stays strict."""
+def test_no_warning_is_filtered_anywhere() -> None:
+    """A command-line -W error overrides an ini 'ignore', so any filter would live in conftest: there are none."""
     config = tomllib.loads(PYPROJECT.read_text())["tool"]["pytest"]["ini_options"]
     assert config["filterwarnings"] == ["error"]
     conftest = (Path(__file__).parent / "conftest.py").read_text()
-    assert conftest.count("simplefilter(") + conftest.count("filterwarnings(") == 1
-    assert "'crypt' is deprecated" in conftest
+    assert conftest.count("simplefilter(") + conftest.count("filterwarnings(") == 0

@@ -48,6 +48,26 @@ def three_users(memory_db: OpenDb) -> Iterator[async_sessionmaker[AsyncSession]]
 
 
 @pytest.fixture
+def empty_db_client(memory_db: OpenDb) -> Iterator[TestClient]:
+    """A test client on an empty in-memory database (never the developer's own vtt_transcribe.db)."""
+
+    async def no_rows(_db: AsyncSession) -> None:
+        return None
+
+    maker = memory_db(no_rows)
+
+    async def override() -> AsyncGenerator[AsyncSession, None]:
+        async with maker() as db:
+            yield db
+
+    app.dependency_overrides[get_db] = override
+    try:
+        yield TestClient(app)
+    finally:
+        app.dependency_overrides.pop(get_db, None)
+
+
+@pytest.fixture
 def smtp(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
     """Email "configured" with a stub transport; the list of messages sent."""
     sent: list[Any] = []

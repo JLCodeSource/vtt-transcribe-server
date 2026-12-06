@@ -1,6 +1,6 @@
 [project]
 name = "vtt-transcribe-server"
-version = "0.3.0"
+version = "0.4.0"
 description = "FastAPI server (users, OAuth, DB, job API) and web app built on the vtt-transcribe transcription package"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -21,7 +21,7 @@ classifiers = [
     "Programming Language :: Python :: 3.13",
 ]
 dependencies = [
-    "vtt-transcribe[sherpa]>=0.6.2",  # core transcription/translation, shared speaker logic, sherpa-onnx diarization (CPU, no torch)
+    "vtt-transcribe[sherpa]>=0.7.0",  # core transcription/translation, shared speaker logic, sherpa-onnx diarization (CPU, no torch)
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.34.0",
     "python-multipart>=0.0.20",  # File upload support
@@ -29,8 +29,7 @@ dependencies = [
     "asyncpg>=0.29.0",  # PostgreSQL async driver
     "aiosqlite>=0.19.0",  # SQLite async driver
     "pyjwt>=2.10.0",  # JWT token handling
-    "passlib[bcrypt]>=1.7.4",  # Password hashing
-    "bcrypt>=4.0.0,<5.0.0",  # Pin bcrypt <5.0 for passlib compatibility
+    "bcrypt>=5.0.0",  # Password hashing, used directly (replaced passlib)
     "cryptography>=41.0.0",  # API key encryption
     "email-validator>=2.0.0",  # Pydantic email validation
     "authlib>=1.3.0",  # OAuth provider integration
@@ -81,11 +80,16 @@ override-dependencies = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
-filterwarnings = ["error"]  # the one third-party exemption (passlib/crypt) is in tests/conftest.py: a CLI -W error would override it here
+filterwarnings = ["error"]  # no filters: a CLI -W error would override an ini 'ignore' anyway
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.coverage.run]
+# SQLAlchemy's async layer runs on greenlets: without this, coverage loses every line after an ``await db...`` call
+# and reports routes that the tests do exercise as uncovered.
+concurrency = ["thread", "greenlet"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["vtt_server"]

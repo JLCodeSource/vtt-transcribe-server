@@ -1,7 +1,9 @@
 <script lang="ts">
+  import { clockLabel, errorText } from '../format';
   import type { DiarizationVersion, TranscriptSegment, VersionsResponse } from '../types';
   import { authHeaders, exportQuery } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
+  import { dateTimeLabel } from '../format';
 
   interface Props {
     segments: TranscriptSegment[];
@@ -64,7 +66,7 @@
     try {
       await action();
     } catch (error) {
-      translateError = error instanceof Error ? error.message : 'Something went wrong';
+      translateError = errorText(error, 'Something went wrong');
     } finally {
       busy = false;
     }
@@ -79,7 +81,7 @@
       showTranslation = true;
       targetLanguage = '';
     } catch (error) {
-      translateError = error instanceof Error ? error.message : 'Translation failed';
+      translateError = errorText(error, 'Translation failed');
     } finally {
       translating = false;
     }
@@ -99,7 +101,7 @@
     void guarded(() => ondelete?.(kind, id));
   }
 
-  const when = (iso?: string) => (iso ? new Date(iso).toLocaleString() : '');
+  const when = (iso?: string) => (iso ? dateTimeLabel(iso) : '');
   // "2 speakers · 11/22/2026, 9:30 AM": the count is only added when the name does not already say it
   function versionLabel(d: DiarizationVersion): string {
     const count = /speaker|found/i.test(d.label)
@@ -132,14 +134,8 @@
     });
   });
 
-  function formatTime(seconds: number): string {
-    const mins = Math.floor(seconds / 60);
-    const secs = Math.floor(seconds % 60);
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  }
-
   function formatTimeRange(start: number, end: number): string {
-    return `${formatTime(start)} - ${formatTime(end)}`;
+    return `${clockLabel(start)} - ${clockLabel(end)}`;
   }
 
   async function downloadTranscript(format: 'txt' | 'vtt' | 'srt' | 'json') {
@@ -170,7 +166,7 @@
       window.URL.revokeObjectURL(url);
       document.body.removeChild(a);
     } catch (error) {
-      alert(`Download failed: ${error instanceof Error ? error.message : 'Unknown error'}`);
+      alert(`Download failed: ${errorText(error, 'Unknown error')}`);
     }
   }
 </script>
@@ -338,7 +334,7 @@
   </div>
 
   <div class="segments">
-    {#each filteredSegments as segment (segment.start + '-' + segment.end)}
+    {#each filteredSegments as segment (segment)}
       <div class="segment" class:has-speaker={segment.speaker}>
         <div class="segment-header">
           <span class="timestamp">{formatTimeRange(segment.start, segment.end)}</span>

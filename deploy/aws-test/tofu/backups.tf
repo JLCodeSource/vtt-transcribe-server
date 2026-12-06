@@ -8,94 +8,50 @@
 
 data "aws_caller_identity" "backups" {}
 
-resource "aws_s3_bucket" "backups" {
-  bucket = "vtt-backups-${data.aws_caller_identity.backups.account_id}" # derived from the account id: none is in the repo
+# The hardening (private, encrypted, versioned, TLS-only, old versions cleared) lives in modules/private_bucket.
+module "backups_bucket" {
+  source      = "./modules/private_bucket"
+  bucket_name = "vtt-backups-${data.aws_caller_identity.backups.account_id}" # derived from the account id: none is in the repo
 
-  # The only off-box copy of production's data: never let a stray `destroy` remove it.
-  lifecycle {
-    prevent_destroy = true
-  }
+  lifecycle_rule_id       = "expire-backups"
+  current_expiration_days = 30 # the privacy notice's 30 days
+  noncurrent_days         = 1
+  multipart_days          = 2
 }
 
-resource "aws_s3_bucket_ownership_controls" "backups" {
-  bucket = aws_s3_bucket.backups.id
-  rule {
-    object_ownership = "BucketOwnerEnforced" # ACLs off
-  }
+moved {
+  from = aws_s3_bucket.backups
+  to   = module.backups_bucket.aws_s3_bucket.this
 }
 
-resource "aws_s3_bucket_public_access_block" "backups" {
-  bucket                  = aws_s3_bucket.backups.id
-  block_public_acls       = true
-  block_public_policy     = true
-  ignore_public_acls      = true
-  restrict_public_buckets = true
+moved {
+  from = aws_s3_bucket_ownership_controls.backups
+  to   = module.backups_bucket.aws_s3_bucket_ownership_controls.this
 }
 
-resource "aws_s3_bucket_versioning" "backups" {
-  bucket = aws_s3_bucket.backups.id
-  versioning_configuration {
-    status = "Enabled"
-  }
+moved {
+  from = aws_s3_bucket_public_access_block.backups
+  to   = module.backups_bucket.aws_s3_bucket_public_access_block.this
 }
 
-# SSE-S3 (AES-256, keys managed by S3): no key to lose and no per-request KMS cost. The dump holds hashed passwords and
-# encrypted keys only, and the bucket is private to this account.
-resource "aws_s3_bucket_server_side_encryption_configuration" "backups" {
-  bucket = aws_s3_bucket.backups.id
-  rule {
-    apply_server_side_encryption_by_default {
-      sse_algorithm = "AES256"
-    }
-  }
+moved {
+  from = aws_s3_bucket_versioning.backups
+  to   = module.backups_bucket.aws_s3_bucket_versioning.this
 }
 
-resource "aws_s3_bucket_policy" "backups" {
-  bucket = aws_s3_bucket.backups.id
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "TlsOnly"
-      Effect    = "Deny"
-      Principal = "*"
-      Action    = "s3:*"
-      Resource  = [aws_s3_bucket.backups.arn, "${aws_s3_bucket.backups.arn}/*"]
-      Condition = { Bool = { "aws:SecureTransport" = "false" } }
-    }]
-  })
-  depends_on = [aws_s3_bucket_public_access_block.backups]
+moved {
+  from = aws_s3_bucket_server_side_encryption_configuration.backups
+  to   = module.backups_bucket.aws_s3_bucket_server_side_encryption_configuration.this
 }
 
-resource "aws_s3_bucket_lifecycle_configuration" "backups" {
-  bucket = aws_s3_bucket.backups.id
-  # Versioning is on, so expiring the current version leaves a delete marker and a noncurrent version: remove both.
-  depends_on = [aws_s3_bucket_versioning.backups]
+moved {
+  from = aws_s3_bucket_policy.backups
+  to   = module.backups_bucket.aws_s3_bucket_policy.this
+}
 
-  rule {
-    id     = "expire-backups"
-    status = "Enabled"
-    filter {}
-
-    expiration {
-      days = 30
-    }
-    noncurrent_version_expiration {
-      noncurrent_days = 1
-    }
-    abort_incomplete_multipart_upload {
-      days_after_initiation = 2
-    }
-  }
-
-  rule {
-    id     = "remove-expired-delete-markers"
-    status = "Enabled"
-    filter {}
-
-    expiration {
-      expired_object_delete_marker = true
-    }
-  }
+moved {
+  from = aws_s3_bucket_lifecycle_configuration.backups
+  to   = module.backups_bucket.aws_s3_bucket_lifecycle_configuration.this
 }
 
 # The role the box runs as. It can put, list and get backups and nothing else: no delete, so a compromised box cannot
@@ -122,13 +78,13 @@ resource "aws_iam_role_policy" "backups" {
         Sid      = "ListBucket"
         Effect   = "Allow"
         Action   = ["s3:ListBucket", "s3:GetBucketLocation"]
-        Resource = aws_s3_bucket.backups.arn
+        Resource = module.backups_bucket.arn
       },
       {
         Sid      = "PutAndGetObjects"
         Effect   = "Allow"
         Action   = ["s3:PutObject", "s3:GetObject"]
-        Resource = "${aws_s3_bucket.backups.arn}/*"
+        Resource = "${module.backups_bucket.arn}/*"
       },
     ]
   })
@@ -193,5 +149,5 @@ resource "aws_dlm_lifecycle_policy" "ebs" {
 }
 
 output "backup_bucket" {
-  value = aws_s3_bucket.backups.bucket
+  value = module.backups_bucket.bucket
 }

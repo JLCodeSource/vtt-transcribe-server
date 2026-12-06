@@ -1,11 +1,10 @@
 """audit.sh must fail, loudly, when the box half cannot run or stops early (ssh stubbed; never touches a real box)."""
 
 import os
-import stat
 import subprocess
 from pathlib import Path
 
-from tests import AWS_TEST_DIR
+from tests import AWS_TEST_DIR, write_executable
 
 AUDIT = AWS_TEST_DIR / "audit.sh"
 
@@ -26,9 +25,7 @@ def run_audit(tmp_path: Path, ssh_out: str = "", ssh_exit: int = 0) -> subproces
     bindir = tmp_path / "bin"
     bindir.mkdir()
     for name, body in STUBS.items():
-        stub = bindir / name
-        stub.write_text("#!/bin/sh\n" + body)
-        stub.chmod(stub.stat().st_mode | stat.S_IXUSR)
+        write_executable(bindir / name, "#!/bin/sh\n" + body)
     env = {
         **os.environ,
         "PATH": f"{bindir}:{os.environ['PATH']}",

@@ -6,7 +6,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncGenerator
+    from collections.abc import AsyncGenerator, Iterable
 
     # For type checkers, always import the real type
     from sqlalchemy.ext.asyncio import AsyncSession as AsyncSessionType
@@ -80,6 +80,14 @@ def _add_missing_columns(sync_conn: Any) -> None:
             sync_conn.execute(text(ddl))
 
 
+def _shared_ids(keyed: Iterable[tuple[Any, int]]) -> dict[Any, list[int]]:
+    """The ids that share a key, for each key held by more than one id (ids in the order given)."""
+    by_key: dict[Any, list[int]] = {}
+    for key, user_id in keyed:
+        by_key.setdefault(key, []).append(user_id)
+    return {key: ids for key, ids in by_key.items() if len(ids) > 1}
+
+
 class EmailCaseConflictError(RuntimeError):
     """Two accounts have emails that differ only in letter case or surrounding spaces: an operator must resolve them."""
 
@@ -97,11 +105,11 @@ def _fold_email_case(sync_conn: Any) -> None:
 
     if "users" not in inspect(sync_conn).get_table_names():
         return
-    accounts = sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
-    by_folded: dict[str, list[int]] = {}
-    for user_id, email in accounts:
-        by_folded.setdefault(normalize_email(email), []).append(user_id)
-    clashes = {email: ids for email, ids in by_folded.items() if len(ids) > 1}
+    accounts = [
+        (user_id, email, normalize_email(email))
+        for user_id, email in sync_conn.execute(text("SELECT id, email FROM users ORDER BY id")).all()
+    ]
+    clashes = _shared_ids((folded, user_id) for user_id, _, folded in accounts)
     if clashes:
         listed = "; ".join(f"{email}: accounts {', '.join(map(str, ids))}" for email, ids in sorted(clashes.items()))
         msg = (
@@ -110,11 +118,45 @@ def _fold_email_case(sync_conn: Any) -> None:
         )
         raise EmailCaseConflictError(msg)
     update = text("UPDATE users SET email = :email WHERE id = :id").bindparams(bindparam("email"), bindparam("id"))
-    changed = [
-        {"id": user_id, "email": normalize_email(email)} for user_id, email in accounts if email != normalize_email(email)
-    ]
+    changed = [{"id": user_id, "email": folded} for user_id, email, folded in accounts if email != folded]
     if changed:
         sync_conn.execute(update, changed)
+
+
+class OAuthSubjectConflictError(RuntimeError):
+    """Two accounts are linked to the same provider account: an operator must unlink or delete one."""
+
+
+def _add_oauth_subject_index(sync_conn: Any) -> None:
+    """Add the unique index on (oauth_provider, oauth_subject) to a database made before it; refuse if it would clash.
+
+    ``create_all`` makes the index with a new table but never adds one to an existing table. On a clash nothing is
+    changed: an operator decides which account keeps the provider account, because choosing would lock someone out.
+    """
+    from sqlalchemy import inspect, text
+
+    from vtt_server.models import OAUTH_SUBJECT_INDEX, User
+
+    inspector = inspect(sync_conn)
+    if "users" not in inspector.get_table_names() or any(
+        i["name"] == OAUTH_SUBJECT_INDEX for i in inspector.get_indexes("users")
+    ):
+        return
+    linked = sync_conn.execute(
+        text("SELECT id, oauth_provider, oauth_subject FROM users WHERE oauth_subject IS NOT NULL ORDER BY id")
+    ).all()
+    clashes = _shared_ids(((provider, subject), user_id) for user_id, provider, subject in linked)
+    if clashes:
+        listed = "; ".join(
+            f"{provider}: accounts {', '.join(map(str, ids))}"
+            for (provider, _), ids in sorted(clashes.items(), key=lambda clash: clash[1])
+        )
+        msg = (
+            "Cannot start: each of these groups of accounts is linked to the same sign-in provider account, and one "
+            f"provider account may belong to only one user. Delete or unlink all but one of each, then start again. {listed}"
+        )
+        raise OAuthSubjectConflictError(msg)
+    next(i for i in User.__table__.indexes if i.name == OAUTH_SUBJECT_INDEX).create(sync_conn)
 
 
 def _seed_default_tier(sync_conn: Any) -> None:
@@ -141,6 +183,7 @@ async def init_db() -> None:
             await conn.run_sync(_add_missing_columns)
             await conn.run_sync(_seed_default_tier)
             await conn.run_sync(_fold_email_case)
+            await conn.run_sync(_add_oauth_subject_index)
     except ImportError:
         # Models not available, skip initialization
         pass

@@ -1,10 +1,13 @@
 """Personal API tokens: made from a signed-in session, shown once, stored hashed, revocable, usable as a bearer token."""
 
+import asyncio
 import hashlib
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from tests.test_api.conftest import PASSWORD
@@ -24,8 +27,6 @@ def sign_in(client: TestClient, email: str = "alice@example.com") -> dict[str, s
 
 
 def stored_tokens(maker: async_sessionmaker[AsyncSession]) -> list[PersonalAccessToken]:
-    import asyncio
-
     async def rows() -> list[PersonalAccessToken]:
         async with maker() as db:
             return list((await db.execute(select(PersonalAccessToken))).scalars())
@@ -82,17 +83,21 @@ def bearer(made: dict[str, str]) -> dict[str, str]:
     return {"Authorization": f"Bearer {made['token']}"}
 
 
-def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
-    import asyncio
+def update_row(maker: async_sessionmaker[AsyncSession], query: Select[Any], **fields: object) -> None:
+    """Set fields on the one row the query finds, in its own session, as the app would not."""
 
     async def update() -> None:
         async with maker() as db:
-            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            row = (await db.execute(query)).scalar_one()
             for name, value in fields.items():
-                setattr(user, name, value)
+                setattr(row, name, value)
             await db.commit()
 
     asyncio.run(update())
+
+
+def set_user(maker: async_sessionmaker[AsyncSession], email: str, **fields: object) -> None:
+    update_row(maker, select(User).where(User.email == email), **fields)
 
 
 def test_a_token_signs_in_as_its_owner(client: TestClient) -> None:
@@ -192,3 +197,71 @@ def test_a_token_in_the_query_string_cannot_open_the_websocket(client: TestClien
     ):
         pass
     assert refused.value.status_code == 401
+
+
+def days_until(expires_at: str | None) -> float:
+    assert expires_at is not None
+    moment = datetime.fromisoformat(expires_at)
+    return (moment - datetime.now(UTC)).total_seconds() / 86400
+
+
+def make_expiring(client: TestClient, body: dict[str, object]) -> dict[str, str]:
+    return client.post("/api/tokens", json={"name": "laptop", **body}, headers=sign_in(client)).json()
+
+
+def test_a_token_expires_after_90_days_unless_told_otherwise(client: TestClient) -> None:
+    assert round(days_until(make_token(client)["expires_at"])) == 90
+
+
+@pytest.mark.parametrize("days", [30, 365])
+def test_a_token_expires_after_the_days_asked_for(client: TestClient, days: int) -> None:
+    assert round(days_until(make_expiring(client, {"expires_in_days": days})["expires_at"])) == days
+
+
+def test_a_token_can_be_made_to_never_expire(client: TestClient) -> None:
+    made = make_expiring(client, {"expires_in_days": None})
+    assert made["expires_at"] is None
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["expires_at"] is None
+
+
+@pytest.mark.parametrize("days", [0, -5, 3651])
+def test_a_nonsense_expiry_is_refused(client: TestClient, days: int) -> None:
+    r = client.post("/api/tokens", json={"name": "x", "expires_in_days": days}, headers=sign_in(client))
+    assert r.status_code == 422
+    assert client.get("/api/tokens", headers=sign_in(client)).json() == []
+
+
+def set_token(maker: async_sessionmaker[AsyncSession], **fields: object) -> None:
+    update_row(maker, select(PersonalAccessToken), **fields)
+
+
+def test_an_expired_token_is_refused(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    made = make_token(client)
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
+    set_token(three_users, expires_at=datetime.now(UTC) - timedelta(seconds=1))
+    r = client.get("/api/engines", headers=bearer(made))
+    assert r.status_code == 401
+    assert r.headers["WWW-Authenticate"] == "Bearer"
+
+
+def test_an_expired_token_is_not_marked_as_used_and_can_still_be_revoked(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    made = make_token(client)
+    set_token(three_users, expires_at=datetime.now(UTC) - timedelta(days=1))
+    client.get("/api/engines", headers=bearer(made))
+    (row,) = client.get("/api/tokens", headers=sign_in(client)).json()
+    assert row["last_used_at"] is None
+    assert client.delete(f"/api/tokens/{made['id']}", headers=sign_in(client)).status_code == 204
+
+
+def test_a_token_with_time_left_keeps_recording_use(client: TestClient, three_users: async_sessionmaker[AsyncSession]) -> None:
+    made = make_token(client)
+    set_token(three_users, expires_at=datetime.now(UTC) + timedelta(minutes=5))
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200
+    assert client.get("/api/tokens", headers=sign_in(client)).json()[0]["last_used_at"] is not None
+
+
+def test_a_token_that_never_expires_keeps_working(client: TestClient) -> None:
+    made = make_expiring(client, {"expires_in_days": None})
+    assert client.get("/api/engines", headers=bearer(made)).status_code == 200

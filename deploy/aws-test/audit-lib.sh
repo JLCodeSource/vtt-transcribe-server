@@ -17,6 +17,9 @@ verdict() {
   echo "PASS $1: $4"
 }
 
+# upcase "<text>": the text in upper case (for env var names built from a provider or site name).
+upcase() { printf '%s' "$1" | tr 'a-z' 'A-Z'; }
+
 # in_list "<space separated list>" "<item>": succeeds when the item is in the list.
 in_list() { case " $1 " in *" $2 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -225,7 +228,7 @@ check_prod_oauth() {
   summary=""
   while read -r name id_state secret_state; do
     if [ "$id_state" = set ] && [ "$secret_state" != set ]; then
-      problems="$problems $name has a client ID but no client secret (PROD_$(printf '%s' "$name" | tr 'a-z' 'A-Z')_CLIENT_SECRET);"
+      problems="$problems $name has a client ID but no client secret (PROD_$(upcase "$name")_CLIENT_SECRET);"
     fi
     if [ "$id_state" = set ] && [ "$secret_state" = set ]; then state=on; else state=off; fi
     summary="$summary $name $state,"
@@ -234,25 +237,29 @@ check_prod_oauth() {
   verdict prod-oauth "$problems" "sign-in is half configured:" "every provider with a client ID has its secret (${summary# }"
 }
 
-# check_maintenance "<VTT_MAINTENANCE in .env>": stdin is VTT_MAINTENANCE inside the running Caddy. Informational when the
-# two agree (either state passes); fails when .env was changed but Caddy not yet recreated, or the value is not on/off.
+# check_maintenance <prod|edge> "<VTT_MAINTENANCE_<SITE> in .env>" "<VTT_MAINTENANCE in .env>": stdin is that site's switch
+# inside the running Caddy. The site's own key wins; unset, it falls back to the older single VTT_MAINTENANCE, and unset
+# again is off, as in compose.yml. Informational when .env and Caddy agree (either state passes); fails when .env was
+# changed but Caddy not yet recreated, or the value is not on/off.
 check_maintenance() {
-  wanted=${1:-off}                # unset is off, as in compose.yml and the Caddyfile
+  site=$1
+  key="VTT_MAINTENANCE_$(upcase "$site")"
+  wanted=${2:-${3:-off}}
   running=$(tail -n 1)
   running=${running:-off}
   case "$wanted" in
-    on) meaning="both sites answer 503 everywhere but /health" ;;
-    off) meaning="sites served normally" ;;
+    on) meaning="$site answers 503 everywhere but /health" ;;
+    off) meaning="$site served normally" ;;
     *) meaning="" ;;
   esac
   if [ -z "$meaning" ]; then
-    problem=" VTT_MAINTENANCE=$wanted in .env is neither on nor off (Caddy treats it as off)"
+    problem=" $key=$wanted in .env is neither on nor off (Caddy treats it as off)"
   elif [ "$running" != "$wanted" ]; then
     problem=" .env says $wanted but Caddy runs with $running: run ./update.sh to recreate it"
   else
     problem=""
   fi
-  verdict maintenance "$problem" "switch not applied:" "$wanted ($meaning)"
+  verdict "maintenance-$site" "$problem" "switch not applied:" "$wanted ($meaning)"
 }
 
 # check_user_data_off_root: stdin is "<key> <value>" lines from the box (audit-box.sh). No user data on the OS drive:

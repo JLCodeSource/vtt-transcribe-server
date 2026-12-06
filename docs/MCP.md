@@ -12,15 +12,17 @@ your vtt profile.
 ## 1. Make a personal API token
 
 A personal API token acts as you, so treat it like a password. It goes only in the `Authorization: Bearer` header, never in a URL or query string (the server refuses it there, because URLs are logged). It is shown once, stored only as a hash on the server,
-and can be revoked at any time. Anyone can make one for their own account once they are approved; a token cannot make
+and can be revoked at any time. It expires after 90 days unless you ask for another lifetime (`expires_in_days`, 1 to 3650)
+or for none (`null`); an expired token is refused with 401 like a revoked one. You can also make, list and revoke tokens on
+the web app's Profile page. Anyone can make one for their own account once they are approved; a token cannot make
 other tokens, and it stops working when the account is deleted or no longer approved.
 
 ```bash
 # sign in (the email is the login name), then make a token named after the program that will use it
 JWT=$(curl -s -d "username=you@example.com" -d "password=YOUR_PASSWORD" https://vtt.example.com/auth/token | jq -r .access_token)
 curl -s -X POST https://vtt.example.com/api/tokens -H "Authorization: Bearer $JWT" \
-     -H "Content-Type: application/json" -d '{"name": "claude desktop"}'
-# -> {"id": 1, "name": "claude desktop", "prefix": "vtt_pat_AbCd", ..., "token": "vtt_pat_..."}   copy the token now
+     -H "Content-Type: application/json" -d '{"name": "claude desktop", "expires_in_days": 365}'   # or null: never expires
+# -> {"id": 1, "name": "claude desktop", "prefix": "vtt_pat_AbCd", "expires_at": "...", ..., "token": "vtt_pat_..."}   copy the token now
 
 curl -s https://vtt.example.com/api/tokens -H "Authorization: Bearer $JWT"           # list (never shows the token)
 curl -s -X DELETE https://vtt.example.com/api/tokens/1 -H "Authorization: Bearer $JWT"   # revoke

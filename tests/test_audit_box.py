@@ -18,8 +18,10 @@ PROBES = [
     ("check_docker_logs", "sudo cat /etc/docker/daemon.json"),
     ("check_prod_smtp", "env_value PROD_SMTP_HOST"),
     ("check_prod_oauth", "check_prod_oauth"),
-    ("check_maintenance", 'check_maintenance "$(env_value VTT_MAINTENANCE)"'),
-    ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE"),
+    ("check_maintenance", 'check_maintenance prod "$(env_value VTT_MAINTENANCE_PROD)" "$(env_value VTT_MAINTENANCE)"'),
+    ("check_maintenance", 'check_maintenance edge "$(env_value VTT_MAINTENANCE_EDGE)" "$(env_value VTT_MAINTENANCE)"'),
+    ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_PROD"),
+    ("check_maintenance", "docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_EDGE"),
     ("check_prod_images", 'docker compose -f compose.prod.yml --env-file .env --env-file "$RELEASE_ENV" config --images'),
     ("check_user_data_off_root", "findmnt -n -o TARGET --target /srv/vtt-pgdata/pgdata"),
     ("check_user_data_off_root", "docker volume ls -q"),
@@ -48,6 +50,7 @@ def test_each_hardening_check_is_run_on_the_box_with_its_probe(check: str, probe
         "backup-prod.sh",
         "restore-prod-backup.sh",
         "recover-prod.sh",
+        "backup-lib.sh",
     ],
 )
 def test_the_deploy_scripts_parse_as_posix_sh(name: str) -> None:

@@ -707,39 +707,75 @@ def test_the_laptop_probes_go_to_the_edge_hostname_not_the_ip_and_port_8000() ->
     assert "$HOST:8000" not in audit
 
 
+SITES = ["prod", "edge"]
+
+
+@pytest.mark.parametrize("site", SITES)
 @pytest.mark.parametrize(("state", "meaning"), [("on", "503 everywhere but /health"), ("off", "served normally")])
-def test_maintenance_reports_the_state_caddy_runs_with(state: str, meaning: str) -> None:
-    """stdin: VTT_MAINTENANCE inside the running Caddy; argument: the value in the box's .env."""
-    status, out = check("check_maintenance", f"{state}\n", state)
+def test_maintenance_reports_each_sites_state_caddy_runs_with(site: str, state: str, meaning: str) -> None:
+    """stdin: the site's switch inside the running Caddy; arguments: the site, its key in .env, and VTT_MAINTENANCE."""
+    status, out = check("check_maintenance", f"{state}\n", site, state, "")
 
     assert status == 0, out
-    assert out.startswith(f"PASS maintenance: {state}")
+    assert out.startswith(f"PASS maintenance-{site}: {state}")
     assert meaning in out
 
 
-def test_maintenance_treats_an_unset_switch_as_off_like_compose_and_the_caddyfile() -> None:
-    status, out = check("check_maintenance", "\n", "")
+@pytest.mark.parametrize("site", SITES)
+def test_maintenance_treats_an_unset_switch_as_off_like_compose_and_the_caddyfile(site: str) -> None:
+    status, out = check("check_maintenance", "\n", site, "", "")
 
     assert status == 0, out
-    assert out.startswith("PASS maintenance: off")
+    assert out.startswith(f"PASS maintenance-{site}: off")
 
 
-def test_maintenance_fails_when_caddy_has_not_picked_up_the_switch_yet() -> None:
-    """.env says on, but Caddy still runs with off: the sites are not in maintenance until update.sh recreates it."""
-    status, out = check("check_maintenance", "off\n", "on")
+def test_maintenance_falls_back_to_the_single_switch_when_the_site_key_is_unset() -> None:
+    """Compose does the same: a box that only has VTT_MAINTENANCE=on has both sites in maintenance."""
+    status, out = check("check_maintenance", "on\n", "edge", "", "on")
+
+    assert status == 0, out
+    assert out.startswith("PASS maintenance-edge: on")
+
+
+def test_maintenance_prefers_the_site_key_over_the_single_switch() -> None:
+    """Production is open (PROD=off) while the old key still says on: Caddy runs with off, so this is a pass."""
+    status, out = check("check_maintenance", "off\n", "prod", "off", "on")
+
+    assert status == 0, out
+    assert out.startswith("PASS maintenance-prod: off")
+
+
+@pytest.mark.parametrize("site", SITES)
+def test_maintenance_fails_when_caddy_has_not_picked_up_the_switch_yet(site: str) -> None:
+    """.env says on, but Caddy still runs with off: the site is not in maintenance until update.sh recreates Caddy."""
+    status, out = check("check_maintenance", "off\n", site, "on", "")
 
     assert status == 1
-    assert out.startswith("FAIL maintenance")
+    assert out.startswith(f"FAIL maintenance-{site}")
     assert "./update.sh" in out
+
+
+def test_maintenance_fails_for_a_caddy_created_before_the_site_keys_existed() -> None:
+    """Such a Caddy has no VTT_MAINTENANCE_PROD at all (printenv prints nothing) while .env asks for on."""
+    status, out = check("check_maintenance", "", "prod", "on", "")
+
+    assert status == 1
+    assert out.startswith("FAIL maintenance-prod")
+
+
+def test_maintenance_fails_when_only_one_site_has_drifted() -> None:
+    """Each site is judged on its own: edge agrees, production does not."""
+    assert check("check_maintenance", "on\n", "edge", "on", "")[0] == 0
+    assert check("check_maintenance", "on\n", "prod", "off", "")[0] == 1
 
 
 @pytest.mark.parametrize("value", ["ON", "yes", "true", "1"])
 def test_maintenance_fails_for_a_value_that_is_neither_on_nor_off(value: str) -> None:
-    """Only "on" switches the Caddyfile on: anything else would silently leave the sites open."""
-    status, out = check("check_maintenance", f"{value}\n", value)
+    """Only "on" switches the Caddyfile on: anything else would silently leave the site open."""
+    status, out = check("check_maintenance", f"{value}\n", "prod", value, "")
 
     assert status == 1
-    assert out.startswith("FAIL maintenance")
+    assert out.startswith("FAIL maintenance-prod")
     assert value in out
 
 

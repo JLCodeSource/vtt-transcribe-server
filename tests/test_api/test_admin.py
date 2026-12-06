@@ -1,48 +1,32 @@
 """Admin API: list, deactivate, force reset, delete, and the guards around them (in-memory SQLite)."""
 
-from collections.abc import AsyncGenerator, Iterator
+import asyncio
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from tests.conftest import OpenDb
+from tests.test_api.conftest import PASSWORD, bearer
 from vtt_server.app import app
-from vtt_server.auth import get_password_hash
-from vtt_server.database import get_db
+from vtt_server.auth import get_current_admin
 from vtt_server.models import TranscriptionJob, User
-
-PASSWORD = "correct-horse-battery"
 
 
 @pytest.fixture
-def client(memory_db: OpenDb) -> Iterator[TestClient]:
-    async def seed(db: AsyncSession) -> None:
-        hashed = get_password_hash(PASSWORD)
-        db.add(User(email="admin@example.com", hashed_password=hashed, is_superuser=True))
-        db.add(User(email="alice@example.com", hashed_password=hashed))
-        db.add(User(email="bob@example.com", hashed_password=hashed))
-        await db.commit()
-        db.add(TranscriptionJob(job_id="job-1", user_id=2, filename="a.wav", status="completed"))
-        await db.commit()
+def client(three_users: async_sessionmaker[AsyncSession]) -> TestClient:
+    """The shared three-user database, plus one completed job for alice."""
 
-    maker = memory_db(seed)
+    async def add_job() -> None:
+        async with three_users() as db:
+            db.add(TranscriptionJob(job_id="job-1", user_id=2, filename="a.wav", status="completed"))
+            await db.commit()
 
-    async def override() -> AsyncGenerator[AsyncSession, None]:
-        async with maker() as db:
-            yield db
-
-    app.dependency_overrides[get_db] = override
-    try:
-        yield TestClient(app)
-    finally:
-        app.dependency_overrides.clear()
+    asyncio.run(add_job())
+    return TestClient(app)
 
 
-def login(client: TestClient, name: str, password: str = PASSWORD) -> dict[str, str]:
-    r = client.post("/auth/token", data={"username": f"{name}@example.com", "password": password})
-    assert r.status_code == 200, r.text
-    return {"Authorization": f"Bearer {r.json()['access_token']}"}
+def login(client: TestClient, name: str) -> dict[str, str]:
+    return bearer(client, f"{name}@example.com")
 
 
 def test_requires_admin(client: TestClient) -> None:
@@ -133,7 +117,44 @@ def test_guards_on_self_and_last_admin(client: TestClient) -> None:
     assert client.post("/admin/users/3/deactivate", headers=h).status_code == 403  # the demoted admin lost access
 
 
+@pytest.mark.parametrize(
+    ("method", "path", "detail"),
+    [
+        ("post", "/admin/users/1/remove-admin", "Cannot remove the last active administrator"),
+        ("post", "/admin/users/1/deactivate", "Cannot deactivate the last active administrator"),
+        ("delete", "/admin/users/1", "Cannot delete the last active administrator"),
+    ],
+)
+def test_the_last_active_administrator_is_protected_from_another_caller(
+    client: TestClient, method: str, path: str, detail: str
+) -> None:
+    """Characterisation. The self-guard normally answers first, so act as a caller who is not the target.
+
+    The caller is not in the table, as after a concurrent demotion: the guard must hold on its own.
+    """
+    app.dependency_overrides[get_current_admin] = lambda: User(id=99, email="gone@example.com", is_superuser=True)
+    r = client.request(method, path)
+    assert (r.status_code, r.json()["detail"]) == (400, detail)
+    assert client.get("/admin/users/1", headers=login(client, "admin")).json()["is_superuser"] is True
+
+
 def test_unknown_user_404(client: TestClient) -> None:
     h = login(client, "admin")
     assert client.get("/admin/users/999", headers=h).status_code == 404
     assert client.delete("/admin/users/999", headers=h).status_code == 404
+
+
+def test_reset_password_is_refused_for_an_account_that_signs_in_with_a_provider(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    async def make_external() -> None:
+        async with three_users() as db:
+            bob = await db.get(User, 3)
+            assert bob is not None
+            bob.oauth_provider = "github"
+            await db.commit()
+
+    asyncio.run(make_external())
+    r = client.post("/admin/users/3/reset-password", headers=login(client, "admin"))
+    assert r.status_code == 400
+    assert "external provider" in r.json()["detail"]

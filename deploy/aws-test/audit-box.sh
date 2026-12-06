@@ -26,14 +26,16 @@ env_value PROD_SMTP_HOST | check_prod_smtp
 
 # Optional sign-in: when a provider's client ID is set its secret must be too. Only "set" or "unset" is passed on, never a value.
 for name in google github; do
-  upper=$(printf '%s' "$name" | tr 'a-z' 'A-Z')
+  upper=$(upcase "$name")
   [ -n "$(env_value "PROD_${upper}_CLIENT_ID")" ] && id_state=set || id_state=unset
   [ -n "$(env_value "PROD_${upper}_CLIENT_SECRET")" ] && secret_state=set || secret_state=unset
   printf '%s %s %s\n' "$name" "$id_state" "$secret_state"
 done | check_prod_oauth
 
-# Maintenance switch (Caddyfile): what .env asks for against what the running Caddy was created with.
-docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE </dev/null 2>/dev/null | check_maintenance "$(env_value VTT_MAINTENANCE)"
+# Maintenance switches (Caddyfile), one per site: what .env asks for (the site's key, else the older VTT_MAINTENANCE)
+# against what the running Caddy was created with.
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_PROD </dev/null 2>/dev/null | check_maintenance prod "$(env_value VTT_MAINTENANCE_PROD)" "$(env_value VTT_MAINTENANCE)"
+docker compose -f compose.yml exec -T caddy printenv VTT_MAINTENANCE_EDGE </dev/null 2>/dev/null | check_maintenance edge "$(env_value VTT_MAINTENANCE_EDGE)" "$(env_value VTT_MAINTENANCE)"
 
 # Caddy's data volume holds the certificates' private keys: only root reads it, so it needs sudo.
 caddy_data=$(docker volume inspect --format '{{.Mountpoint}}' vtt-edge_caddy_data)

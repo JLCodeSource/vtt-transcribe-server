@@ -23,14 +23,18 @@ POSTGRES_URL = os.getenv("VTT_TEST_POSTGRES_URL")
 BACKENDS = ["sqlite", pytest.param("postgresql", marks=pytest.mark.skipif(not POSTGRES_URL, reason="no PostgreSQL"))]
 
 
+def engine_for(backend: str) -> AsyncEngine:
+    """A fresh engine on private in-memory SQLite (``"sqlite"``) or on the scratch PostgreSQL (``"postgresql"``)."""
+    if backend == "sqlite":
+        return create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
+    return create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own event loop
+
+
 @contextmanager
 def scratch_engine(backend: str, monkeypatch: pytest.MonkeyPatch) -> Iterator[AsyncEngine]:
     """An engine on fresh, empty tables that ``database.init_db`` will use; the tables are dropped afterwards."""
     monkeypatch.setattr(database, "Base", SimpleNamespace(metadata=User.metadata))  # other tests reload the module
-    if backend == "sqlite":
-        made = create_async_engine("sqlite+aiosqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False})
-    else:
-        made = create_async_engine(str(POSTGRES_URL), poolclass=NullPool)  # each asyncio.run is its own loop
+    made = engine_for(backend)
 
     async def create() -> None:
         async with made.begin() as conn:

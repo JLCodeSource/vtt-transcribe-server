@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { sizeLabel } from '../format';
+  import { sizeLabel, errorText } from '../format';
   import { onMount } from 'svelte';
   import { authHeaders, fetchEngines, fetchProfile } from '../api';
   import { languageChoices, loadLanguages, TRANSLATION_LANGUAGES } from '../languages';
@@ -215,7 +215,7 @@
         queued.push(await submitFile(file));
         selectedFiles = selectedFiles.filter((f) => f !== file);
       } catch (error) {
-        failure = `${file.name}: ${error instanceof Error ? error.message : 'Unknown error'}`;
+        failure = `${file.name}: ${errorText(error, 'Unknown error')}`;
         break;
       }
     }
@@ -233,9 +233,8 @@
     }
   }
 
-  const AUDIO_EXT = ['.mp3', '.wav', '.ogg', '.m4a', '.mpga'];
   const kindIcon = (file: File) =>
-    AUDIO_EXT.some((e) => file.name.toLowerCase().endsWith(e)) ? '🎧' : '🎬';
+    SUPPORTED_AUDIO_TYPES.some((e) => file.name.toLowerCase().endsWith(e)) ? '🎧' : '🎬';
   function clearFiles() {
     selectedFiles = [];
     validationError = '';

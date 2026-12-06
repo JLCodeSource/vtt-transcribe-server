@@ -44,6 +44,13 @@ def tofu_resource(text: str, rtype: str, name: str) -> str:
     return match.group(1)
 
 
+def tofu_module_call(text: str, name: str) -> str:
+    """The body of `module "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
+    match = re.search(rf'^module "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
+    assert match, f"module {name} not found"
+    return match.group(1)
+
+
 def run_with_stub_bin(
     script: Path, args: tuple[str, ...], bin_dir: Path, log: Path, stdin: str = "", **env: str
 ) -> subprocess.CompletedProcess[str]:
@@ -94,3 +101,17 @@ def stub_backup_docker(extra_arms: str = "") -> str:
 def s3_downloads(calls: list[str]) -> list[str]:
     """The s3:// URLs the recorded stub-docker calls copied from, in order."""
     return [m.group(0) for c in calls if "s3 cp" in c if (m := re.search(r"s3://\S+", c))]
+
+
+def install_backup_stack_files(stack: Path, script: Path, docker_stub: str) -> tuple[Path, Path]:
+    """Lay out a throwaway stack directory for a backup-restoring script: the script and its sourced library and SQL,
+    plus a `bin` beside it holding the stub docker. Returns (bin directory, the file the stub records its calls to)."""
+    write_executable(stack / script.name, script.read_text())
+    for name in ("backup-lib.sh", "table-counts.sql"):
+        (stack / name).write_text((AWS_TEST_DIR / name).read_text())
+    bin_dir = stack.parent / "bin"
+    bin_dir.mkdir()
+    write_executable(bin_dir / "docker", docker_stub)
+    log = stack.parent / "docker.log"
+    log.write_text("")
+    return bin_dir, log

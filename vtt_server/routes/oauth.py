@@ -11,6 +11,7 @@ import httpx
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, status
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.responses import RedirectResponse
 
@@ -214,7 +215,12 @@ async def _link_legacy_account(db: AsyncSession, existing: User, identity: OAuth
         logger.warning("Refused OAuth login via %s for %s: subject does not match", provider, identity.email)
         return None
     existing.oauth_subject = identity.subject
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:  # another request linked this provider account first
+        await db.rollback()
+        logger.warning("Refused OAuth login via %s: the provider account is already linked to another user", provider)
+        return None
     await db.refresh(existing)
     return existing
 
@@ -266,7 +272,11 @@ async def get_or_create_oauth_user(
         approval=APPROVAL_PENDING,
     )
     db.add(user)
-    await db.commit()
+    try:
+        await db.commit()
+    except IntegrityError:  # another request created this provider account first: sign in to that one
+        await db.rollback()
+        return await _user_by_subject(db, provider, identity.subject)
     await db.refresh(user)
     if background is not None:
         background.add_task(mailer.send_request_received, user.email, provider, await active_admin_emails(db))

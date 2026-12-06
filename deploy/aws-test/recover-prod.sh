@@ -30,19 +30,14 @@ if [ -z "$YES" ]; then
   confirm_domain 'Type the production domain to go ahead: '
 fi
 
-AWSCLI_IMAGE=amazon/aws-cli:2.22.35
-REGION="${AWS_DEFAULT_REGION:-eu-west-2}"
 WORK=recovery-work
-UID_GID="$(id -u):$(id -g)"
+# the backup helpers: aws, backup_bucket, backup_complete_ids, backup_download, backup_verify
+. ./backup-lib.sh
 CORE_TABLES="users transcription_jobs api_keys" # what a real production backup must hold (vtt_server/models.py)
 HEALTH_WAIT="${HEALTH_WAIT:-5}" # seconds between the final health checks (tests set 0)
 
 COMPOSE="docker compose -f compose.prod.yml --env-file .env --env-file .release.env" # the live production project
 pc() { $COMPOSE "$@"; }
-aws() { # the AWS CLI with the instance role; the work directory is /s inside
-  docker run --rm --user "$UID_GID" --network host -e HOME=/tmp -e AWS_DEFAULT_REGION="$REGION" \
-    -v "$PWD/$WORK":/s "$AWSCLI_IMAGE" "$@"
-}
 
 [ -f .release.env ] || { echo "ERROR: production has never been deployed here (no .release.env): nothing to recover into" >&2; exit 1; }
 
@@ -66,24 +61,17 @@ finish() {
 trap finish EXIT
 
 step="finding the bucket"
-bucket="vtt-backups-$(aws sts get-caller-identity --query Account --output text)"
+bucket=$(backup_bucket)
 
 step="listing backups"
-aws s3 ls "s3://$bucket/prod/" --recursive | sed -n 's|.* prod/\([0-9T]*Z\)/SHA256SUMS$|\1|p' | grep -qx "$ID" \
+backup_complete_ids "$bucket" | grep -qx "$ID" \
   || { echo "ERROR: no complete backup $ID in the bucket" >&2; exit 1; }
 
 step="downloading prod/$ID"
-aws s3 cp --only-show-errors "s3://$bucket/prod/$ID/SHA256SUMS" /s/SHA256SUMS
-awk '{ print $2 }' "$WORK/SHA256SUMS" | while read -r f; do
-  case "$f" in db.dump | tables.txt | files.tar.gz) ;; *) echo "ERROR: unexpected file in SHA256SUMS: $f" >&2; exit 1 ;; esac
-  aws s3 cp --only-show-errors "s3://$bucket/prod/$ID/$f" "/s/$f" </dev/null
-done
-for f in db.dump tables.txt; do
-  [ -f "$WORK/$f" ] || { echo "ERROR: the backup has no $f" >&2; exit 1; }
-done
+backup_download "$bucket" "$ID"
 
 step="verifying checksums"
-(cd "$WORK" && sha256sum -c SHA256SUMS)
+backup_verify
 
 for t in $CORE_TABLES; do
   grep -q "^$t|" "$WORK/tables.txt" || { echo "ERROR: the backup has no table $t" >&2; exit 1; }
