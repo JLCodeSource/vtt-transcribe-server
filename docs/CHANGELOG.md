@@ -4,6 +4,18 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+## 0.5.0
+
+Security fixes for a server open to the public. Sign-up can no longer be pre-hijacked, the login token never appears in a
+URL, cross-origin access is off by default, every ffmpeg call has a ceiling, and production warns and fails its audit when
+it has no administrator to approve sign-ups. **API clients:** `/auth/verify-email` now needs a `password`, `/auth/register`
+answers `202` when email is configured, and `?access_token=` is refused.
+
+- **Security:** cross-origin access is off unless `CORS_ORIGINS` lists origins. The server used to allow every origin with
+  credentials; the web UI is served from the API's own origin, so it needs none. `*` is refused at start-up.
+- **New:** a sign-up request that has no active administrator to tell logs a warning naming the fix
+  (`python -m vtt_server.manage promote EMAIL`), and the box audit's new `prod-admin` check fails while production has no
+  active administrator. docs/AWS_EDGE.md gives the first-administrator step.
 - **Security:** closes a sign-up pre-hijack. With email verification on, someone could sign up with a victim's address and
   their own password; if the victim then used the confirmation link, the account whose password the attacker knew became
   verified. Now sign-up takes only an address and stores no password, and the confirmation link is where the person chooses
@@ -22,6 +34,8 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 - **Change:** a job whose ffmpeg call times out now fails with "Preparing the audio took too long and was stopped"
   instead of the misleading "file could not be read" message, and the queue carries on with the next job.
 - **Change:** the `local` extra requires `vtt-transcribe` 0.7.0 or later, like the base dependency.
+- **Internal:** every route has a row in the access-control audit table, and a test fails for a route without one.
+- **Dependencies:** filelock 4.3.0 (security advisories in 4.2.10).
 
 ## 0.4.0
 
