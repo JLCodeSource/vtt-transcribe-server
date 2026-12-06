@@ -8,6 +8,7 @@ app (`frontend/`), and Docker / docker-compose deployment.
 **Maintenance mode.** Security fixes only; no new features are planned. Issues and pull requests are welcome but may be answered slowly.
 
 - Latest release: [0.4.0](https://github.com/JLCodeSource/vtt-transcribe-server/releases/tag/v0.4.0) (PyPI and GHCR).
+- Dependency updates: Dependabot opens security updates only; routine version bumps are made by hand.
 - The hosted service is at https://vtt-transcribe.co.uk. The test environment at https://edge.vtt-transcribe.co.uk is not open to users.
 
 ## Install and run
