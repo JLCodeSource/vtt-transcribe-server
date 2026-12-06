@@ -67,6 +67,7 @@ services:
       GITHUB_CLIENT_ID: ${PROD_GITHUB_CLIENT_ID:-}
       GITHUB_CLIENT_SECRET: ${PROD_GITHUB_CLIENT_SECRET:-}
       VTT_PUBLIC_URL: https://vtt-transcribe.co.uk
+      VTT_FFMPEG_TIMEOUT: "3600" # ceiling (seconds) on every ffmpeg call: core scales its timeout to the length a file claims
       VTT_LOCAL_MODEL: base # what the memory budget measured (docs/AWS_EDGE.md); larger models are not budgeted
       # Uploads in the private media bucket, read and written with the box's instance role (no keys in config).
       VTT_MEDIA_STORE: s3
