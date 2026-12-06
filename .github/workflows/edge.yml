@@ -98,3 +98,34 @@ jobs:
           docker tag "vtt-edge-smoke:${{ matrix.tag }}" ${{ env.IMAGE }}:${{ matrix.sha_tag }}
           docker push ${{ env.IMAGE }}:${{ matrix.tag }}
           docker push ${{ env.IMAGE }}:${{ matrix.sha_tag }}
+
+  # After a publish: wait for the box to pick the build up (it polls every 5 minutes), then run the live smoke test
+  # against the public edge URL. Public HTTPS only: nothing here reaches into the box. While edge is in maintenance the
+  # smoke test passes on Caddy's page as long as /health reports this build. A failure opens or updates ONE issue.
+  smoke:
+    needs: edge
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      issues: write
+    env:
+      EDGE_URL: https://edge.vtt-transcribe.co.uk
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Wait for the box to pick up the build
+        run: scripts/edge-smoke-wait.sh "$EDGE_URL" "$GITHUB_SHA" 2>&1 | tee "$RUNNER_TEMP/smoke.log"
+
+      - name: Smoke-test the edge
+        run: SMOKE_EXPECT_SERVER_SHA="$GITHUB_SHA" deploy/aws-test/smoke.sh "$EDGE_URL" 2>&1 | tee -a "$RUNNER_TEMP/smoke.log"
+
+      - name: Open or update the edge smoke issue
+        if: failure()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: scripts/edge-smoke-issue.sh "$RUNNER_TEMP/smoke.log" "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" "$GITHUB_SHA"

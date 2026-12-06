@@ -787,8 +787,14 @@ if any fails:
 pass only on 503, so a route that still answers during maintenance fails. A 503 without that page is a crashed upstream
 and fails.
 
-Nothing runs it automatically yet: wiring it into a workflow after the edge image is published is the follow-up bead
-`vtt-edge-smoke-ci`. `tests/test_smoke.py` covers the probes and the runner with a stubbed `curl` and `audit.sh`.
+`.github/workflows/edge.yml` runs it after every edge publish (job `smoke`): `scripts/edge-smoke-wait.sh` polls the public
+`/health` every 5 minutes (up to 8 polls) until `build.server_sha` is the commit just built, then `smoke.sh` runs against
+`https://edge.vtt-transcribe.co.uk` with `SMOKE_EXPECT_SERVER_SHA` set to that commit. Edge stays in maintenance, and that
+is green as long as `/health` reports the new build. Only public HTTPS is used (no ssh, no `SMOKE_AUDIT_HOST`). A failure
+opens one issue titled "Edge smoke test failing" (label `edge-smoke`), or comments on it while it is open
+(`scripts/edge-smoke-issue.sh`, with the workflow's own token). Before that, the `edge` job starts each built image with a
+dev environment and pushes nothing unless `/health` reports the built server and core commits
+(`scripts/edge-image-smoke.sh`). `tests/test_smoke.py` covers the probes and the runner with a stubbed `curl` and `audit.sh`.
 
 ## Security audit
 
