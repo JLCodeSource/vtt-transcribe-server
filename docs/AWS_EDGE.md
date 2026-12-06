@@ -83,6 +83,8 @@ config or the state. Don't print or copy that file.
 3. Check: `curl -sI http://edge.vtt-transcribe.co.uk` redirects (301/308) to HTTPS, `curl -sI https://edge.vtt-transcribe.co.uk/health`
    answers 200 with a `Strict-Transport-Security` header, `curl -sI https://vtt-transcribe.co.uk` answers 200 once production is up (502 before) and
    `https://www.vtt-transcribe.co.uk` redirects to the apex. `docker compose logs caddy` shows the issuance.
+   Neither site sets `CORS_ORIGINS`: Caddy serves the UI and the API from one origin, so cross-origin browser access
+   stays off. Add the setting to the box's `.env` only if a separate site must call the API (`*` is refused).
 4. `deploy.sh` has already run `audit.sh` (it expects 80 and 443 to listen and nothing else beyond SSH); with DNS and
    certificates in, re-run it by hand if you deployed with `DEPLOY_SKIP_AUDIT=1`.
 5. **Optional, later:** switch the records to proxied (orange cloud) and set Cloudflare's SSL mode to Full (strict).
