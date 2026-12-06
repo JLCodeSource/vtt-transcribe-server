@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import os
+from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -42,7 +43,7 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):  # type: ignore
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
     """Lifespan event handler for database initialization."""
     # Startup: Initialize database tables
     try:
