@@ -145,3 +145,9 @@ def test_the_sign_in_page_is_told_when_the_link_will_set_the_password(
     assert client.get("/oauth/providers").json()["email_verification"] is True
     monkeypatch.delenv("SMTP_HOST")
     assert client.get("/oauth/providers").json()["email_verification"] is False
+
+
+def test_the_confirmation_message_says_the_link_is_where_you_choose_a_password() -> None:
+    _subject, text, html = mailer.verification_message("tok")
+    assert "choose your password" in text
+    assert "choose your password" in html
