@@ -962,6 +962,12 @@ async def translate_job_segments(
     )
 
 
+# "[HH:MM:SS - HH:MM:SS]" then the text; the text group never follows a \s*, which would overlap it and backtrack.
+_TIMESPAN = r"\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\]"
+_SPEAKER_LINE = re.compile(rf"^\[([^\]]+)\]\s*{_TIMESPAN}(.+)$")
+_PLAIN_LINE = re.compile(rf"^{_TIMESPAN}(.+)$")
+
+
 def _parse_transcript_segments(transcript: str) -> list[dict[str, Any]]:
     """Parse transcript text into segments with timestamps.
 
@@ -971,39 +977,32 @@ def _parse_transcript_segments(transcript: str) -> list[dict[str, Any]]:
     Returns:
         List of segment dictionaries with start, end, text, and optional speaker
     """
-    segments = []
-    lines = transcript.split("\n")
+    segments: list[dict[str, Any]] = []
 
-    for line in lines:
-        line = line.strip()
+    for raw_line in transcript.split("\n"):
+        line = raw_line.strip()
         if not line:
             continue
 
-        # Try to match format with speaker: [Speaker] [HH:MM:SS - HH:MM:SS] text
-        speaker_match = re.match(r"^\[([^\]]+)\]\s*\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\](.+)$", line)
-        if speaker_match:
-            speaker, start_h, start_m, start_s, end_h, end_m, end_s, text = speaker_match.groups()
-            segments.append(
-                {
-                    "speaker": speaker,
-                    "start": int(start_h) * 3600 + int(start_m) * 60 + int(start_s),
-                    "end": int(end_h) * 3600 + int(end_m) * 60 + int(end_s),
-                    "text": text.strip(),
-                }
-            )
+        # [Speaker] [HH:MM:SS - HH:MM:SS] text, or without the speaker
+        speaker = None
+        match = _SPEAKER_LINE.match(line)
+        if match:
+            speaker, *fields = match.groups()
+        elif match := _PLAIN_LINE.match(line):
+            fields = list(match.groups())
+        else:
             continue
 
-        # Try to match format without speaker: [HH:MM:SS - HH:MM:SS] text
-        no_speaker_match = re.match(r"^\[(\d{2}):(\d{2}):(\d{2})\s*-\s*(\d{2}):(\d{2}):(\d{2})\](.+)$", line)
-        if no_speaker_match:
-            start_h, start_m, start_s, end_h, end_m, end_s, text = no_speaker_match.groups()
-            segments.append(
-                {
-                    "start": int(start_h) * 3600 + int(start_m) * 60 + int(start_s),
-                    "end": int(end_h) * 3600 + int(end_m) * 60 + int(end_s),
-                    "text": text.strip(),
-                }
-            )
+        start_h, start_m, start_s, end_h, end_m, end_s, text = fields
+        segment: dict[str, Any] = {
+            "start": int(start_h) * 3600 + int(start_m) * 60 + int(start_s),
+            "end": int(end_h) * 3600 + int(end_m) * 60 + int(end_s),
+            "text": text.strip(),
+        }
+        if speaker is not None:
+            segment = {"speaker": speaker, **segment}
+        segments.append(segment)
 
     return segments
 
