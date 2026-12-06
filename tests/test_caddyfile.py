@@ -156,11 +156,11 @@ def test_each_notice_is_shown_only_on_its_own_site(page: str) -> None:
 
 
 def test_edge_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_EDGE:off} edge \"test environment\"" in sites[f"edge.{DOMAIN}"]
+    assert 'import maintenance {$VTT_MAINTENANCE_EDGE:off} edge "test environment"' in sites[f"edge.{DOMAIN}"]
 
 
 def test_production_has_its_own_switch_read_when_caddy_loads_its_config(sites: dict[str, str]) -> None:
-    assert "import maintenance {$VTT_MAINTENANCE_PROD:off} prod \"down for maintenance\"" in sites[DOMAIN]
+    assert 'import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"' in sites[DOMAIN]
 
 
 def test_neither_site_reads_the_other_sites_switch(sites: dict[str, str]) -> None:
