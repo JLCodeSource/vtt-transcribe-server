@@ -40,10 +40,11 @@
     }
   }
 
-  async function act(fn: () => Promise<unknown>) {
+  async function act<T>(fn: () => Promise<T>, onDone?: (result: T) => void) {
     error = '';
     try {
-      await fn();
+      const result = await fn();
+      onDone?.(result);
       await load();
     } catch (e: unknown) {
       error = errorText(e, 'Action failed.');
@@ -71,17 +72,13 @@
     return act(() => adminSetRetention(token, u.id, parsed.mode, parsed.days));
   }
 
-  async function resetPassword(u: AdminUser) {
+  function resetPassword(u: AdminUser) {
     if (!confirm(`Reset the password for ${u.email}? They must choose a new one at next sign-in.`))
       return;
-    error = '';
-    try {
-      const r = await adminResetPassword(token, u.id);
-      temp = { email: u.email, password: r.temporary_password };
-      await load();
-    } catch (e: unknown) {
-      error = errorText(e, 'Action failed.');
-    }
+    return act(
+      () => adminResetPassword(token, u.id),
+      (r) => (temp = { email: u.email, password: r.temporary_password })
+    );
   }
 
   async function remove(u: AdminUser) {
