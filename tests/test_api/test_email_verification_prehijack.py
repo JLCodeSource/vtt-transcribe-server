@@ -64,3 +64,75 @@ def test_a_person_signing_up_and_confirming_their_own_address_signs_in_with_the_
     client.post("/auth/register", json={"email": VICTIM, "password": PASSWORD})
     client.post("/auth/verify-email", json={"token": link_token(smtp), "password": OWNER_PASSWORD})
     assert sign_in(client, OWNER_PASSWORD) == 200
+
+
+def stored_hash(maker: async_sessionmaker[AsyncSession], email: str = VICTIM) -> tuple[int, str]:
+    import asyncio
+
+    from sqlalchemy import select
+
+    from vtt_server.models import User
+
+    async def read() -> tuple[int, str]:
+        async with maker() as db:
+            user = (await db.execute(select(User).where(User.email == email))).scalar_one()
+            return user.id, user.hashed_password
+
+    return asyncio.run(read())
+
+
+def test_sign_up_never_stores_the_password_it_was_given(
+    client: TestClient, three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    from vtt_server.auth import verify_password
+
+    client.post("/auth/register", json={"email": VICTIM, "password": ATTACKER_PASSWORD})
+    assert not verify_password(ATTACKER_PASSWORD, stored_hash(three_users)[1])
+
+
+def test_sign_up_needs_only_an_address_when_the_link_will_set_the_password(client: TestClient, smtp: list[Any]) -> None:
+    assert client.post("/auth/register", json={"email": VICTIM}).status_code == 202
+    done = client.post("/auth/verify-email", json={"token": link_token(smtp), "password": OWNER_PASSWORD})
+    assert done.status_code == 200
+    assert sign_in(client, OWNER_PASSWORD) == 200
+
+
+def test_sign_up_answers_the_same_for_a_new_an_unconfirmed_and_a_confirmed_address(
+    client: TestClient, smtp: list[Any]
+) -> None:
+    new = client.post("/auth/register", json={"email": VICTIM})
+    again = client.post("/auth/register", json={"email": VICTIM})
+    confirmed = client.post("/auth/register", json={"email": "alice@example.com"})  # seeded, verified
+    assert (new.status_code, again.status_code, confirmed.status_code) == (202, 202, 202)
+    assert new.json() == again.json() == confirmed.json()
+    assert [str(m["To"]) for m in smtp if m["Subject"] == mailer.CONFIRM_SUBJECT] == [VICTIM, VICTIM]  # none for alice
+
+
+def test_signing_up_again_for_an_unconfirmed_address_keeps_the_account_and_sends_a_fresh_link(
+    client: TestClient, smtp: list[Any], three_users: async_sessionmaker[AsyncSession]
+) -> None:
+    client.post("/auth/register", json={"email": VICTIM})
+    first_id, first_hash = stored_hash(three_users)
+    old = link_token(smtp)
+    client.post("/auth/register", json={"email": VICTIM, "password": ATTACKER_PASSWORD})
+    assert stored_hash(three_users) == (first_id, first_hash)
+    new = link_token(smtp)
+    assert new != old
+    assert client.post("/auth/verify-email", json={"token": old, "password": OWNER_PASSWORD}).status_code == 400
+    assert client.post("/auth/verify-email", json={"token": new, "password": OWNER_PASSWORD}).status_code == 200
+    assert sign_in(client, ATTACKER_PASSWORD) == 401
+
+
+def test_signing_up_for_a_confirmed_address_changes_nothing(client: TestClient) -> None:
+    client.post("/auth/register", json={"email": "alice@example.com", "password": ATTACKER_PASSWORD})
+    assert sign_in(client, PASSWORD, "alice@example.com") == 200
+    assert sign_in(client, ATTACKER_PASSWORD, "alice@example.com") == 401
+
+
+def test_repeated_sign_ups_for_one_address_are_rate_limited(client: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    from vtt_server.routes.auth import resend_limiter
+
+    monkeypatch.setenv("VTT_VERIFY_RESEND_LIMIT", "2")
+    resend_limiter.reset(VICTIM)
+    assert [client.post("/auth/register", json={"email": VICTIM}).status_code for _ in range(3)] == [202, 202, 429]
+    resend_limiter.reset(VICTIM)
