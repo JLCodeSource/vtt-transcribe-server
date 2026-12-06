@@ -137,7 +137,7 @@ def test_the_page_knows_which_site_it_serves_from_the_snippets_second_argument(m
 
 def test_the_edge_notice_says_test_environment_and_links_production(maintenance: str) -> None:
     page = page_of(maintenance)
-    edge = re.search(r'<(\w+)[^>]*class="edge-only".*?</\1>', page, flags=re.DOTALL)
+    edge = re.search(r'<(\w+)[^>]*class="[^"]*edge-only[^"]*".*?</\1>', page, flags=re.DOTALL)
 
     assert edge, "expected an element with class edge-only"
     assert "test environment" in edge.group(0)
@@ -147,7 +147,7 @@ def test_the_edge_notice_says_test_environment_and_links_production(maintenance:
 
 def test_the_production_notice_says_to_come_back_later(maintenance: str) -> None:
     page = page_of(maintenance)
-    prod = re.search(r'<(\w+)[^>]*class="prod-only".*?</\1>', page, flags=re.DOTALL)
+    prod = re.search(r'<(\w+)[^>]*class="[^"]*prod-only[^"]*".*?</\1>', page, flags=re.DOTALL)
 
     assert prod, "expected an element with class prod-only"
     assert "down for maintenance" in prod.group(0).lower()
