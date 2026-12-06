@@ -197,9 +197,10 @@ The poller always moves to the newest `edge`. To hold a known-good build, pin th
 then pulls that exact image (which never changes) and stays put.
 
 1. Pick the image to hold:
-   - **server:** no `sha-` tag is published yet (bead `vtt-edge-sha-tags`), so use a digest. Each poll prints
-     `running server: <image> sha256:...` in the journal (`journalctl -u vtt-edge-update.service | grep running`), or see
-     `docker image ls --digests`; then `SERVER_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server@sha256:<digest>`.
+   - **server:** every edge build also has an immutable tag naming its full commit: `sha-<full sha>` for the lean image and
+     `edge-local-sha-<full sha>` for the `--extra local` one. The commit is in the run's `Edge images` workflow on GitHub, or
+     in `/health` (`build.server_sha`) and the journal (`running server: <image> ...`). Then
+     `SERVER_IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server:sha-<full sha>`.
      (The core is built into the server image, so rolling the server back rolls the core back with it.)
 2. On the box, add that line to `~/vtt-edge/.env`.
 3. `cd ~/vtt-edge && ./update.sh`.
@@ -214,7 +215,7 @@ Every poller run ends with `prune-images.sh`, so old edge builds and old release
 tagged ones). It runs inside `update.sh`'s lock, after edge and production are updated, so it never removes anything
 while an update is pulling. It keeps:
 
-- **every image a container uses**, running or stopped: edge's server (an `edge-local` tag or a `SERVER_IMAGE` digest
+- **every image a container uses**, running or stopped: edge's server (an `edge-local` tag or a `SERVER_IMAGE` pin
   pin), production's server and database, Mailpit and Caddy;
 - **the pins** the compose files (`image:` lines) and scripts (`*IMAGE=` assignments) name: `amazon/aws-cli` and
   `alpine` for the backup and monitor timers, Mailpit, Caddy and `postgres`. They are read from those files on the box,
@@ -225,7 +226,7 @@ while an update is pulling. It keeps:
 Everything else is removed (by tag, or by id when untagged). Removal is never forced: Docker refuses an image a container
 started using in the meantime, and the run logs it as a warning. A failed clean-up prints `WARN: image clean-up failed`
 in `journalctl -u vtt-edge-update.service` but does not fail the unit, so it does not raise the `UpdateFailed` alarm.
-An older edge build is gone once nothing runs it: rolling edge back by digest (above) pulls it again.
+An older edge build is gone once nothing runs it: rolling edge back to a sha tag (above) pulls it again.
 
 `prune-images.sh` reaches the box with `deploy.sh`, like the other scripts.
 
@@ -786,8 +787,14 @@ if any fails:
 pass only on 503, so a route that still answers during maintenance fails. A 503 without that page is a crashed upstream
 and fails.
 
-Nothing runs it automatically yet: wiring it into a workflow after the edge image is published is the follow-up bead
-`vtt-edge-smoke-ci`. `tests/test_smoke.py` covers the probes and the runner with a stubbed `curl` and `audit.sh`.
+`.github/workflows/edge.yml` runs it after every edge publish (job `smoke`): `scripts/edge-smoke-wait.sh` polls the public
+`/health` every 5 minutes (up to 8 polls) until `build.server_sha` is the commit just built, then `smoke.sh` runs against
+`https://edge.vtt-transcribe.co.uk` with `SMOKE_EXPECT_SERVER_SHA` set to that commit. Edge stays in maintenance, and that
+is green as long as `/health` reports the new build. Only public HTTPS is used (no ssh, no `SMOKE_AUDIT_HOST`). A failure
+opens one issue titled "Edge smoke test failing" (label `edge-smoke`), or comments on it while it is open
+(`scripts/edge-smoke-issue.sh`, with the workflow's own token). Before that, the `edge` job starts each built image with a
+dev environment and pushes nothing unless `/health` reports the built server and core commits
+(`scripts/edge-image-smoke.sh`). `tests/test_smoke.py` covers the probes and the runner with a stubbed `curl` and `audit.sh`.
 
 ## Security audit
 
