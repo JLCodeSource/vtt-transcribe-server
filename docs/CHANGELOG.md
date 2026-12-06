@@ -4,6 +4,15 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+## 0.5.0
+
+Security fixes for a server open to the public, and the project moves to maintenance mode. Sign-up can no longer be
+pre-hijacked, the login token never appears in a URL, cross-origin access is off by default, `SESSION_SECRET` is
+validated, every ffmpeg call has a ceiling, and production warns and fails its audit when it has no administrator. Also:
+a Tiers section on the Admin page, a new maintenance page, edge CI smoke tests, a commit check, and rewritten docs.
+**API clients:** `/auth/verify-email` now needs a `password`, `/auth/register` answers `202` when email is configured,
+and `?access_token=` is refused. **Upgrading:** set a `SESSION_SECRET` of 32 or more characters.
+
 - **Security:** the server refuses to start with a `SESSION_SECRET` shorter than 32 characters, and with none when
   `ENVIRONMENT=production`. A random per-process secret made OAuth sign-in fail across restarts and workers. Outside
   production a missing one still falls back to a random one, with a warning. `docker-compose.yml` now requires and
@@ -11,19 +20,23 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
   prints one. **Upgrading:** add a `SESSION_SECRET` (32+ characters) to your `.env`.
 - **Security:** the transcript line patterns used for export no longer contain an overlapping whitespace group (CodeQL
   `py/polynomial-redos`). Output is unchanged.
-
 - **New:** the Admin page has a **Tiers** section: every tier with its storage, retention, buffer and user count, and forms to
   create, edit and delete tiers in GB, MB and days (the API keeps bytes). Input is checked before it is sent, and the API's
   refusal (for example deleting a tier that users are on) is shown.
 - **Change:** a user's tier on the Admin page is a picker fed by the tier list, replacing the "Change tier" prompt.
-
-## 0.5.0
-
-Security fixes for a server open to the public. Sign-up can no longer be pre-hijacked, the login token never appears in a
-URL, cross-origin access is off by default, every ffmpeg call has a ceiling, and production warns and fails its audit when
-it has no administrator to approve sign-ups. **API clients:** `/auth/verify-email` now needs a `password`, `/auth/register`
-answers `202` when email is configured, and `?access_token=` is refused.
-
+- **New:** the maintenance page has the vtt-transcribe logo, a short overview with links to the core library, the web
+  app and the three repositories, and a notice per site: edge (which stays in maintenance as the test environment) says
+  so and links to production; production says it is down for maintenance. Smoke test and audit recognise the page by
+  its `data-vtt-maintenance` marker rather than its wording.
+- **CI:** edge images are smoke-tested before they are pushed (`/health` must report the built SHAs), also published
+  as `sha-<commit>` and `edge-local-sha-<commit>` for rollback by tag, and the live edge is smoke-tested after each
+  publish, with failures reported in one GitHub issue.
+- **CI:** a commit check on pull requests: Conventional type, subject of at most 72 characters, a `Bead:` footer on
+  feat, fix, test and refactor commits, no empty commits and no empty refactors.
+- **Maintenance mode:** Dependabot opens security updates only; the README says the project takes security fixes only.
+- **Docs:** documentation and comments are written for anyone running their own copy, one-off migrations are labelled
+  as such, and statements that no longer matched the code are corrected.
+- **Dependencies:** av 18.1.1 (18.1.0 is yanked).
 - **Security:** cross-origin access is off unless `CORS_ORIGINS` lists origins. The server used to allow every origin with
   credentials; the web UI is served from the API's own origin, so it needs none. `*` is refused at start-up.
 - **New:** a sign-up request that has no active administrator to tell logs a warning naming the fix
