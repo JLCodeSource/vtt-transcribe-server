@@ -17,8 +17,8 @@
 	header Strict-Transport-Security "max-age=31536000"
 }
 
-# Maintenance switches: each proxied site imports this with its own switch, "on" or "off", and its name, "edge" or "prod" (see the sites below; the page shows
-# the notice for that site). "on"
+# Maintenance switches: each proxied site imports this with its own switch, "on" or "off", its name, "edge" or "prod", and the status text for the page title (see the sites below; the page shows the
+# notice for that site). Every page carries data-vtt-maintenance on <body>, which smoke.sh and audit.sh look for. "on"
 # makes every request to that site except /health answer 503 with the page below. /health still reaches the server, so
 # the Route 53 health checks keep reporting the real server. VTT_MAINTENANCE_PROD (apex) and VTT_MAINTENANCE_EDGE (edge)
 # are in the caddy container's environment (compose.yml, which falls back to the older single VTT_MAINTENANCE), and
@@ -40,7 +40,7 @@
 			<meta charset="utf-8">
 			<meta name="viewport" content="width=device-width, initial-scale=1">
 			<meta name="color-scheme" content="light dark">
-			<title>vtt-transcribe: down for maintenance</title>
+			<title>vtt-transcribe: {args[2]}</title>
 			<style>
 			:root { color-scheme: light dark; --bg: #ffffff; --fg: #1f2937; --muted: #4b5563; --link: #4338ca; --card: #eef2ff; --edge: #c7d2fe }
 			@media (prefers-color-scheme: dark) { :root { --bg: #111827; --fg: #e5e7eb; --muted: #b6bdc9; --link: #a5b4fc; --card: #1e1b4b; --edge: #4338ca } }
@@ -59,11 +59,11 @@
 			footer { color: var(--muted); font-size: 0.9rem; margin-top: 2rem }
 			</style>
 			</head>
-			<body class="{args[1]}">
+			<body class="{args[1]}" data-vtt-maintenance>
 			<h1><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="vtt-transcribe logo"><rect width="64" height="64" rx="14" fill="#4f46e5"/><path d="M20 18l26 14-26 14z" fill="#fff"/></svg>vtt-transcribe</h1>
 			<main>
 			<section class="notice edge-only">
-			<p><strong>Down for maintenance.</strong> This is the vtt-transcribe test environment and is not open to users.</p>
+			<p><strong>This is the vtt-transcribe test environment</strong> and is not open to users.</p>
 			<p class="go">The live service is at <a href="https://vtt-transcribe.co.uk">https://vtt-transcribe.co.uk</a></p>
 			</section>
 			<section class="notice prod-only">
@@ -87,7 +87,7 @@
 # The edge stack (latest main, test data).
 edge.vtt-transcribe.co.uk {
 	import hsts
-	import maintenance {$VTT_MAINTENANCE_EDGE:off} edge
+	import maintenance {$VTT_MAINTENANCE_EDGE:off} edge "test environment"
 	reverse_proxy server:8000
 }
 
@@ -95,7 +95,7 @@ edge.vtt-transcribe.co.uk {
 # alias. If it is down (or not yet configured, see update-prod.sh) Caddy answers 502.
 vtt-transcribe.co.uk {
 	import hsts
-	import maintenance {$VTT_MAINTENANCE_PROD:off} prod
+	import maintenance {$VTT_MAINTENANCE_PROD:off} prod "down for maintenance"
 	reverse_proxy prod-server:8000
 }
 
