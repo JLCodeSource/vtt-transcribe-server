@@ -1,3 +1,4 @@
+import type { TierSettingsBody } from './lib/tiers';
 import type {
   CreatedToken,
   AdminUser,
@@ -228,6 +229,9 @@ export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
 
 export const adminListTiers = (token: string) => request<Tier[]>('/admin/tiers', authed(token));
+
+export const adminCreateTier = (token: string, name: string, settings: TierSettingsBody) =>
+  request<Tier>('/admin/tiers', authed(token, json('POST', { name, ...settings })));
 
 export const adminListRequests = (token: string) =>
   request<RegistrationRequestList>('/admin/requests', authed(token));

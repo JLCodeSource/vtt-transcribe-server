@@ -208,7 +208,7 @@
     </table>
   </div>
 
-  <Tiers {tiers} error={tiersError} />
+  <Tiers {token} {tiers} error={tiersError} onchange={loadTiers} />
 </section>
 
 <style>

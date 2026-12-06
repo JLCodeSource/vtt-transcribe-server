@@ -1,13 +1,56 @@
 <script lang="ts">
-  import { bufferText, storageText, tierRetentionText } from '../lib/tiers';
+  import { adminCreateTier } from '../api';
+  import { errorText } from '../format';
+  import {
+    bufferText,
+    emptyTierForm,
+    storageText,
+    tierRetentionText,
+    validateTierForm,
+    type TierForm,
+  } from '../lib/tiers';
   import type { Tier } from '../types';
 
   interface Props {
+    token: string;
     tiers: Tier[];
+    /** why the list could not load, if it could not */
     error: string;
+    /** called after a change, to reload the list */
+    onchange: () => Promise<void>;
   }
 
-  let { tiers, error }: Props = $props();
+  let { token, tiers, error, onchange }: Props = $props();
+
+  let form = $state<TierForm | null>(null);
+  let formError = $state('');
+  let saving = $state(false);
+
+  function openForm() {
+    form = emptyTierForm();
+    formError = '';
+  }
+
+  async function submit(e: Event) {
+    e.preventDefault();
+    if (!form) return;
+    const checked = validateTierForm(form, true);
+    if ('error' in checked) {
+      formError = checked.error;
+      return;
+    }
+    saving = true;
+    formError = '';
+    try {
+      await adminCreateTier(token, checked.name, checked.settings);
+      await onchange();
+      form = null;
+    } catch (err: unknown) {
+      formError = errorText(err, 'Could not save the tier.');
+    } finally {
+      saving = false;
+    }
+  }
 </script>
 
 <section class="tiers">
@@ -37,12 +80,90 @@
       </tbody>
     </table>
   </div>
+
+  {#if form}
+    <form class="tier-form" onsubmit={submit}>
+      <div class="form-grid">
+        <label class="field">
+          <span>Name</span>
+          <input type="text" bind:value={form.name} maxlength="50" />
+        </label>
+        <div class="group">
+          <label class="field">
+            <span>Storage (GB)</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              bind:value={form.storageGb}
+              aria-describedby="tier-storage-help"
+            />
+          </label>
+          <small class="help" id="tier-storage-help">
+            Blank follows the platform; 0 means no limit.
+          </small>
+        </div>
+        <label class="field">
+          <span>Retention</span>
+          <select bind:value={form.retentionMode}>
+            <option value="">Platform default</option>
+            <option value="hold">Keep for a number of days</option>
+            <option value="keep">Keep until deleted</option>
+            <option value="delete">Delete after download</option>
+          </select>
+        </label>
+        {#if form.retentionMode === 'hold'}
+          <label class="field">
+            <span>Days to keep results</span>
+            <input type="text" inputmode="numeric" bind:value={form.retentionDays} />
+          </label>
+        {/if}
+        <div class="group">
+          <label class="field">
+            <span>Buffer (MB)</span>
+            <input
+              type="text"
+              inputmode="decimal"
+              bind:value={form.bufferMb}
+              aria-describedby="tier-buffer-help"
+            />
+          </label>
+          <small class="help" id="tier-buffer-help">
+            The rolling upload buffer. Blank follows the platform.
+          </small>
+        </div>
+      </div>
+      {#if formError}<p class="notice error" role="alert">{formError}</p>{/if}
+      <div class="form-actions">
+        <button type="submit" class="primary" disabled={saving}>Create tier</button>
+        <button type="button" onclick={() => (form = null)}>Cancel</button>
+      </div>
+    </form>
+  {:else}
+    <div><button type="button" onclick={openForm}>New tier</button></div>
+  {/if}
 </section>
 
 <style>
   .tiers {
     display: flex;
     flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  .tier-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .group {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .form-actions {
+    display: flex;
     gap: var(--space-2);
   }
 </style>
