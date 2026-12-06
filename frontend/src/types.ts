@@ -195,6 +195,18 @@ export interface AdminUser extends Me {
   retention_override: RetentionPolicy | null;
 }
 
+/** A tier as GET /admin/tiers lists it; a null setting follows the platform. */
+export interface Tier {
+  name: string;
+  /** bytes; 0 means no limit */
+  storage_bytes: number | null;
+  retention_mode: 'keep' | 'delete' | 'hold' | null;
+  retention_days: number | null;
+  buffer_bytes: number | null;
+  user_count: number;
+  is_default: boolean;
+}
+
 export interface AdminUserList {
   total: number;
   users: AdminUser[];

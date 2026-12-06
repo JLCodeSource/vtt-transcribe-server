@@ -1,7 +1,9 @@
+import type { TierSettingsBody } from './lib/tiers';
 import type {
   CreatedToken,
   AdminUser,
   AdminUserList,
+  Tier,
   RegistrationRequestList,
   EnginesResponse,
   JobList,
@@ -225,6 +227,18 @@ export const adminSetRetention = (
 ) => request<AdminUser>(`${adminUser(id)}/retention`, authed(token, json('PUT', { mode, days })));
 export const adminDeleteUser = (token: string, id: number) =>
   requestNoBody(adminUser(id), authed(token, { method: 'DELETE' }));
+
+export const adminListTiers = (token: string) => request<Tier[]>('/admin/tiers', authed(token));
+
+export const adminCreateTier = (token: string, name: string, settings: TierSettingsBody) =>
+  request<Tier>('/admin/tiers', authed(token, json('POST', { name, ...settings })));
+
+const adminTier = (name: string) => `/admin/tiers/${encodeURIComponent(name)}`;
+export const adminEditTier = (token: string, name: string, settings: TierSettingsBody) =>
+  request<Tier>(adminTier(name), authed(token, json('PATCH', settings)));
+
+export const adminDeleteTier = (token: string, name: string) =>
+  requestNoBody(adminTier(name), authed(token, { method: 'DELETE' }));
 
 export const adminListRequests = (token: string) =>
   request<RegistrationRequestList>('/admin/requests', authed(token));

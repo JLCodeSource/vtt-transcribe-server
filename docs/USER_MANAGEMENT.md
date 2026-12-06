@@ -317,6 +317,28 @@ Administrators (`is_superuser`) get an **Admin** page in the UI and these endpoi
 
 Guards: you cannot deactivate, delete or demote yourself, and the last active administrator cannot be deactivated, deleted or demoted.
 
+### Tiers on the Admin page
+
+The **Tiers** section under the user list shows every tier with its storage allowance, retention, upload buffer and how many
+users are on it (`GET /admin/tiers`). The form takes the units an administrator thinks in and converts them for the API,
+which keeps bytes:
+
+| Field | Unit | Blank | Other values |
+|---|---|---|---|
+| Storage | GB (fractions allowed) | follow the platform | `0` means no limit |
+| Retention | platform default, a number of days, keep until deleted, or delete after download | follow the platform | days must be a whole number, 1 or more |
+| Buffer | MB (fractions allowed) | follow the platform | |
+
+- **New tier** creates one (`POST /admin/tiers`); the name takes letters, digits, spaces, `-` and `_`, up to 50 characters.
+- **Edit** changes the settings of a tier (`PATCH /admin/tiers/{name}`); the name never changes. Clearing a field returns that
+  setting to the platform's.
+- **Delete** removes a tier after a confirmation (`DELETE /admin/tiers/{name}`). The API refuses a tier that users are on
+  (`409`, "Users are on this tier: move them first"); the page shows that message and keeps the tier. The default tier
+  (`basic`) has no Delete button.
+- Input is checked in the page before anything is sent; whatever the API still refuses is shown as it words it.
+
+In the user list, the Tier column is a picker of these tiers; choosing one calls `PUT /admin/users/{id}/tier`.
+
 ### Registration requests
 
 New sign-ups are pending until approved. A pending account can sign in and read `GET /auth/me`, but every other signed-in
