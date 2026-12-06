@@ -67,15 +67,21 @@ def sign_in(client: TestClient, password: str = PASSWORD) -> Any:
     return client.post("/auth/token", data={"username": "carol@example.com", "password": password})
 
 
-def legacy_unverified(three_users: async_sessionmaker[AsyncSession]) -> None:
-    """An unverified account that has a real password: one made before the link chose the password (or by an operator)."""
+def _add_unverified(three_users: async_sessionmaker[AsyncSession], email: str, age: timedelta, **fields: Any) -> None:
+    """Add an unverified account ``age`` old (with a throwaway password hash unless ``hashed_password`` is given)."""
+    fields.setdefault("hashed_password", "x")
 
     async def add() -> None:
         async with three_users() as db:
-            db.add(User(email="carol@example.com", hashed_password=get_password_hash(PASSWORD), email_verified=False))
+            db.add(User(email=email, email_verified=False, created_at=datetime.now(UTC) - age, **fields))
             await db.commit()
 
     asyncio.run(add())
+
+
+def legacy_unverified(three_users: async_sessionmaker[AsyncSession]) -> None:
+    """An unverified account that has a real password: one made before the link chose the password (or by an operator)."""
+    _add_unverified(three_users, "carol@example.com", timedelta(0), hashed_password=get_password_hash(PASSWORD))
 
 
 def test_an_unverified_account_cannot_sign_in_and_is_told_to_check_its_email(
@@ -185,15 +191,6 @@ def test_resending_is_rate_limited_per_address(client: TestClient, smtp: list[An
     assert [resend(client).status_code for _ in range(3)] == [202, 202, 429]
     assert len(confirmations(smtp)) == 3  # the sign-up's, and two resends
     resend_limiter.reset("carol@example.com")
-
-
-def _add_unverified(three_users: async_sessionmaker[AsyncSession], email: str, age: timedelta, **fields: Any) -> None:
-    async def add() -> None:
-        async with three_users() as db:
-            db.add(User(email=email, hashed_password="x", email_verified=False, created_at=datetime.now(UTC) - age, **fields))
-            await db.commit()
-
-    asyncio.run(add())
 
 
 def _purge(three_users: async_sessionmaker[AsyncSession]) -> int:
