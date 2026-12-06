@@ -30,8 +30,8 @@ _AUDIO_STREAM = re.compile(r"^\s*Stream #\S+: Audio:", re.MULTILINE)
 
 
 def within_ceiling(seconds: float) -> float:
-    """``seconds``, or the operator's ``VTT_FFMPEG_TIMEOUT`` ceiling if that is shorter (the ceiling core applies to its own calls)."""
-    return min(seconds, ffmpeg_timeout(0))  # ffmpeg_timeout's floor is above any server timeout, so it is the ceiling alone
+    """``seconds``, or the ``VTT_FFMPEG_TIMEOUT`` ceiling if that is shorter (the ceiling core applies to its calls)."""
+    return min(seconds, ffmpeg_timeout(0))  # core's own floor (60 s) is above every server timeout: only the ceiling bites
 
 
 class ProbeTimeoutError(Exception):
@@ -54,7 +54,8 @@ def probe(path: Path) -> MediaInfo | None:
     """
     cmd = ["ffmpeg", "-nostdin", "-hide_banner", "-i", str(path)]
     try:
-        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=within_ceiling(PROBE_TIMEOUT_SECONDS))  # noqa: S603
+        timeout = within_ceiling(PROBE_TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, capture_output=True, check=False, timeout=timeout)  # noqa: S603
     except FileNotFoundError:
         logger.warning("ffmpeg is not installed: uploads are not checked for media or length")
         return None

@@ -54,7 +54,7 @@ def probe_timeouts(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[floa
     """Run one probe against a stubbed ``subprocess.run`` and return the timeouts it was given."""
     seen: list[float] = []
 
-    def fake_run(cmd: list[str], **kwargs: float) -> MagicMock:
+    def fake_run(_cmd: list[str], **kwargs: float) -> MagicMock:
         seen.append(kwargs["timeout"])
         return MagicMock(stderr=b"")
 
