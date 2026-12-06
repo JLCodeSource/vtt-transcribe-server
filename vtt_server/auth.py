@@ -16,6 +16,7 @@ from jwt import PyJWTError as JWTError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from vtt_server.admins import ACTIVE_ADMIN
 from vtt_server.database import get_db
 from vtt_server.email_address import normalize_email
 from vtt_server.models import APPROVAL_APPROVED, APPROVAL_PENDING, User
@@ -125,7 +126,7 @@ async def get_user_by_email(db: AsyncSession, email: str) -> User | None:
 
 async def active_admin_emails(db: AsyncSession) -> list[str]:
     """The email of every active administrator, to tell about new registration requests."""
-    query = select(User.email).where(User.is_superuser.is_(True), User.is_active.is_(True)).order_by(User.id)
+    query = select(User.email).where(ACTIVE_ADMIN).order_by(User.id)
     return list((await db.execute(query)).scalars())
 
 
