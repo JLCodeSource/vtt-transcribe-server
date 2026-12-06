@@ -11,7 +11,6 @@ from vtt_server import retention
 from vtt_server.auth import (
     get_clip_user,
     get_current_active_user,
-    get_current_active_user_header_or_query,
     get_download_user,
 )
 from vtt_server.jobqueue import ACTIVE
@@ -94,7 +93,7 @@ def _owned(job_id: str, user: User) -> dict[str, Any]:
 
 async def owned_job(
     job_id: str,
-    user: User = Depends(get_current_active_user_header_or_query),
+    user: User = Depends(get_current_active_user),
 ) -> dict[str, Any]:
     """The job, if it exists and belongs to the caller. Others get 404 so job ids cannot be probed."""
     return _owned(job_id, user)
