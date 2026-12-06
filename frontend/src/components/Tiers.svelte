@@ -1,9 +1,10 @@
 <script lang="ts">
-  import { adminCreateTier } from '../api';
+  import { adminCreateTier, adminEditTier } from '../api';
   import { errorText } from '../format';
   import {
     bufferText,
     emptyTierForm,
+    formFromTier,
     storageText,
     tierRetentionText,
     validateTierForm,
@@ -23,18 +24,21 @@
   let { token, tiers, error, onchange }: Props = $props();
 
   let form = $state<TierForm | null>(null);
+  /** the name of the tier being edited; null while creating */
+  let editing = $state<string | null>(null);
   let formError = $state('');
   let saving = $state(false);
 
-  function openForm() {
-    form = emptyTierForm();
+  function openForm(tier: Tier | null) {
+    form = tier ? formFromTier(tier) : emptyTierForm();
+    editing = tier?.name ?? null;
     formError = '';
   }
 
   async function submit(e: Event) {
     e.preventDefault();
     if (!form) return;
-    const checked = validateTierForm(form, true);
+    const checked = validateTierForm(form, editing === null);
     if ('error' in checked) {
       formError = checked.error;
       return;
@@ -42,7 +46,8 @@
     saving = true;
     formError = '';
     try {
-      await adminCreateTier(token, checked.name, checked.settings);
+      if (editing === null) await adminCreateTier(token, checked.name, checked.settings);
+      else await adminEditTier(token, editing, checked.settings);
       await onchange();
       form = null;
     } catch (err: unknown) {
@@ -60,7 +65,11 @@
   <div class="table-wrap">
     <table class="data-table" aria-label="Tiers">
       <thead>
-        <tr><th>Name</th><th>Storage</th><th>Retention</th><th>Buffer</th><th>Users</th></tr>
+        <tr>
+          <th>Name</th><th>Storage</th><th>Retention</th><th>Buffer</th><th>Users</th><th>
+            <span class="sr-only">Actions</span>
+          </th>
+        </tr>
       </thead>
       <tbody>
         {#each tiers as t (t.name)}
@@ -73,9 +82,19 @@
             <td>{tierRetentionText(t)}</td>
             <td>{bufferText(t.buffer_bytes)}</td>
             <td>{t.user_count}</td>
+            <td>
+              <button
+                type="button"
+                class="sm"
+                aria-label={`Edit ${t.name}`}
+                onclick={() => openForm(t)}
+              >
+                Edit
+              </button>
+            </td>
           </tr>
         {:else}
-          <tr><td colspan="5">No tiers.</td></tr>
+          <tr><td colspan="6">No tiers.</td></tr>
         {/each}
       </tbody>
     </table>
@@ -86,7 +105,7 @@
       <div class="form-grid">
         <label class="field">
           <span>Name</span>
-          <input type="text" bind:value={form.name} maxlength="50" />
+          <input type="text" bind:value={form.name} maxlength="50" readonly={editing !== null} />
         </label>
         <div class="group">
           <label class="field">
@@ -134,12 +153,14 @@
       </div>
       {#if formError}<p class="notice error" role="alert">{formError}</p>{/if}
       <div class="form-actions">
-        <button type="submit" class="primary" disabled={saving}>Create tier</button>
+        <button type="submit" class="primary" disabled={saving}>
+          {editing === null ? 'Create tier' : 'Save tier'}
+        </button>
         <button type="button" onclick={() => (form = null)}>Cancel</button>
       </div>
     </form>
   {:else}
-    <div><button type="button" onclick={openForm}>New tier</button></div>
+    <div><button type="button" onclick={() => openForm(null)}>New tier</button></div>
   {/if}
 </section>
 
