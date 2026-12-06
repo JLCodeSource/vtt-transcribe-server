@@ -92,13 +92,16 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
     ("POST", "/api-keys/"): ("user", "test_access_control::test_api_keys_are_per_user"),
     ("GET", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
     ("POST", "/api/tokens"): ("user", "test_personal_tokens::test_users_only_see_and_revoke_their_own_tokens"),
-    ("GET", "/api/profile"): ("user", "test_token_of_a_deactivated_account_is_refused"),
-    ("PATCH", "/api/profile"): ("user", "test_profile"),
+    ("GET", "/api/profile"): ("user", "test_profile::test_profile_requires_login"),
+    ("PATCH", "/api/profile"): ("user", "test_profile::test_retention_default_and_email_opt_out"),
     ("DELETE", "/api/profile"): ("user", "test_access_control::test_user_deleting_their_account_removes_their_data"),
-    ("PUT", "/api/profile/openai-key"): ("user", "test_profile"),
-    ("DELETE", "/api/profile/openai-key"): ("user", "test_profile"),
-    ("GET", "/auth/me"): ("user", "test_forged_and_malformed_tokens_are_refused"),
-    ("POST", "/auth/change-password"): ("user", "test_auth"),
+    ("PUT", "/api/profile/openai-key"): ("user", "test_profile::test_openai_key_is_stored_encrypted_masked_and_replaceable"),
+    ("DELETE", "/api/profile/openai-key"): (
+        "user",
+        "test_profile::test_openai_key_is_stored_encrypted_masked_and_replaceable",
+    ),
+    ("GET", "/auth/me"): ("user", "test_auth_audit::test_forged_and_malformed_tokens_are_refused"),
+    ("POST", "/auth/change-password"): ("user", "test_auth_token_revocation::test_change_password_leaves_other_users_alone"),
     # Public on purpose: sign-up and sign-in cannot need a session, and each is rate limited or gives uniform errors.
     ("POST", "/auth/register"): ("public", "sign-up"),
     ("POST", "/auth/token"): ("public", "sign-in"),
@@ -293,4 +296,6 @@ def _unresolved_references() -> list[tuple[str, str, str]]:
 
 
 def test_every_guard_named_in_the_audit_table_exists() -> None:
-    assert not _unresolved_references(), f"AUDIT rows whose guard is not a real test (module::test): {_unresolved_references()}"
+    assert not _unresolved_references(), (
+        f"AUDIT rows whose guard is not a real test (module::test): {_unresolved_references()}"
+    )
