@@ -3,6 +3,7 @@
 Gaps the audit found have their own test modules next to this one.
 """
 
+import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from starlette.routing import BaseRoute, Mount, Route
 
 from tests import TEST_SECRET_KEY
 from tests.test_api.conftest import PASSWORD
+from tests.test_api.test_access_control import JOB_ROUTES
 from vtt_server import auth
 from vtt_server.app import app
 from vtt_server.models import User
@@ -124,12 +126,7 @@ AUDIT: dict[tuple[str, str], tuple[str, str]] = {
     ("MOUNT", "/"): ("public", "the built web UI: static files, sign-in happens in the page"),
 }
 # Every /admin route in ADMIN_ROUTES below is administrators only; the table lists them by pattern so none is forgotten.
-AUDIT.update(
-    {
-        (m, _admin_pattern(p)): ("admin", "ADMIN_ROUTES")
-        for m, p, _ in ADMIN_ROUTES
-    }
-)
+AUDIT.update({(m, _admin_pattern(p)): ("admin", "ADMIN_ROUTES") for m, p, _ in ADMIN_ROUTES})
 
 
 def _walk(routes: list[BaseRoute], prefix: str = "") -> set[tuple[str, str]]:
@@ -303,3 +300,20 @@ def _unresolved_references() -> list[tuple[str, str, str]]:
 def test_every_guard_named_in_the_audit_table_exists() -> None:
     unresolved = _unresolved_references()
     assert not unresolved, f"AUDIT rows whose guard is not a real test (module::test): {unresolved}"
+
+
+def _job_route_patterns_with_a_cross_user_test() -> set[tuple[str, str]]:
+    """The route patterns the concrete JOB_ROUTES requests hit (the literal route wins over one with an id in its place)."""
+    patterns = [(m, p) for (m, p), (_, guard) in AUDIT.items() if guard == "JOB_ROUTES"]
+    covered = set()
+    for method, path, _ in JOB_ROUTES:
+        bare = path.split("?")[0]
+        hits = [(m, p) for m, p in patterns if m == method and re.fullmatch(re.sub(r"\{[^/]+\}", "[^/]+", p), bare)]
+        if hits:
+            covered.add(min(hits, key=lambda hit: hit[1].count("{")))
+    return covered
+
+
+def test_every_route_the_audit_gives_to_job_routes_is_in_job_routes() -> None:
+    claimed = {(m, p) for (m, p), (_, guard) in AUDIT.items() if guard == "JOB_ROUTES"}
+    assert claimed == _job_route_patterns_with_a_cross_user_test()
