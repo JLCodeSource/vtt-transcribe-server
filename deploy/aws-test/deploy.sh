@@ -44,7 +44,7 @@ echo "edge is up: https://$PUBLIC_HOST once DNS and certificates are in"
 echo "debug over ssh tunnels: ssh -L 8000:127.0.0.1:8000 ubuntu@$HOST (server), ssh -L 8025:127.0.0.1:8025 ubuntu@$HOST (mailpit)"
 
 # The audit is part of the deploy: a box that fails it is not done. Read-only; see docs/AWS_EDGE.md ("Security audit").
-# A fresh box fails some checks until production is configured (prod-smtp, user-data-off-root) and DNS is in (banner,
+# A fresh box fails some checks until production is configured (prod-smtp, prod-admin, user-data-off-root) and DNS is in (banner,
 # http-redirect): DEPLOY_SKIP_AUDIT=1 passes the audit over for that run, and says so loudly. Anything but 1 does not.
 if [ "${DEPLOY_SKIP_AUDIT:-}" = 1 ]; then
   echo "WARNING: DEPLOY_SKIP_AUDIT=1: the exposure audit was NOT run, so this box is unchecked." >&2
