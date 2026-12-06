@@ -33,6 +33,29 @@ describe('email verification in the UI', () => {
     expect(localStorage.getItem('access_token')).toBeNull();
   });
 
+  it('signs up with the address alone when the link sets the password, and says to check email', async () => {
+    fetchMock
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ providers: [], email_verification: true }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 202,
+        json: async () => ({ detail: 'If that address can sign up, we sent it a link.' }),
+      });
+    render(App);
+    await fireEvent.click(screen.getByRole('button', { name: /register/i }));
+    await fireEvent.input(screen.getByLabelText(/email/i), {
+      target: { value: 'carol@example.com' },
+    });
+    await fireEvent.click(screen.getByRole('button', { name: /create account/i }));
+    expect(await screen.findByText(/check your email/i)).toBeTruthy();
+    expect(bodyOf(fetchMock.mock.calls[1])).toEqual({ email: 'carol@example.com' });
+    expect(fetchMock).toHaveBeenCalledTimes(2); // providers and register: no sign-in request
+    expect(localStorage.getItem('access_token')).toBeNull();
+  });
+
   it('offers to send the link again, to the address typed', async () => {
     fetchMock
       .mockResolvedValueOnce(noProviders)
