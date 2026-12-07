@@ -82,7 +82,8 @@ def test_holds_no_literal_key_and_makes_fresh_ones_each_run(stubs: Path, tmp_pat
     first = keys()
     (tmp_path / "log").unlink(missing_ok=True)
     run(stubs, tmp_path, health())
-    assert len(first) == 2 and all(len(key) >= 32 for key in first)
+    assert len(first) == 2
+    assert all(len(key) >= 32 for key in first)
     assert first != keys()
 
 
