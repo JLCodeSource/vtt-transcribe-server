@@ -27,10 +27,12 @@ fail() {
   exit 1
 }
 
-# A throwaway dev environment: nothing here is a real secret, and the database is a file inside the container.
+# A throwaway dev environment: fresh keys for each run (32 random bytes, urlsafe base64 as Fernet needs), and the
+# database is a file inside the container.
+key() { head -c 32 /dev/urandom | base64 | tr '+/' '-_'; }
 docker run -d --name "$NAME" -p "127.0.0.1:$PORT:8000" \
-  -e SECRET_KEY=ci-secret-key-not-used-anywhere-else-0123456789 \
-  -e ENCRYPTION_KEY=NIiQ9PoBLY9fpqc_kWzhCE1EvcCpRzSZu9FT339Mz2k= \
+  -e SECRET_KEY="$(key)" \
+  -e ENCRYPTION_KEY="$(key)" \
   -e DATABASE_URL=sqlite+aiosqlite:////tmp/ci.db \
   "$IMAGE" >/dev/null || fail "docker could not start $IMAGE"
 
