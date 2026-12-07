@@ -1,5 +1,5 @@
 # gitleaks: reviewed 2026-12-01. Each entry is a throwaway TEST value, not a real credential:
-#  - ENCRYPTION_KEY / SECRET_KEY values set only in tests, CI test jobs and the docker smoke test
+#  - ENCRYPTION_KEY / SECRET_KEY values set only in tests, CI test jobs and the docker and edge-image smoke tests
 #  - "sk-test-..." placeholder API keys in unit tests
 #  - SECRET_KEY=test... example in docs/INFRASTRUCTURE_CICD.md
 # They live in git history (shared with the core repo), so they are listed by fingerprint rather than rewritten out.
@@ -7,6 +7,7 @@
 03d98cb4adb3b8195bc4aefa2ad60c57ff54c54b:tests/test_api/test_user_management.py:generic-api-key:276
 03fedffa9d41163d5b234501a3158c05c29f96a9:.github/workflows/ci.yml:generic-api-key:43
 2e87e8d92b2a6c92d2ba1160cb93ecf5fc679630:tests/test_api/test_profile.py:generic-api-key:23
+3e02f84e070553ea31a90f1024991ed40e393b59:scripts/edge-image-smoke.sh:generic-api-key:33
 48759f8697e33183d6dc1b1e6b515efd13d6efd5:tests/test_api/test_auth_secret_config.py:generic-api-key:12
 65ea1c4487afb3f0500a0e92d6a3781b17f14f48:.github/workflows/docker-build-test.yml:generic-api-key:67
 805f35eb3fc67b98efa57fd13590af52da39a719:tests/test_api/test_auth.py:generic-api-key:525

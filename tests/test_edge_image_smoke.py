@@ -3,6 +3,7 @@
 docker and curl are stubbed, so nothing here starts a container.
 """
 
+import re
 from pathlib import Path
 
 import pytest
@@ -66,6 +67,24 @@ def test_starts_the_image_with_a_dev_environment_and_removes_the_container(stubs
     for variable in ("SECRET_KEY=", "ENCRYPTION_KEY=", "DATABASE_URL="):
         assert variable in start
     assert any(call.startswith("docker rm -f") for call in calls(tmp_path))
+
+
+def test_holds_no_literal_key_and_makes_fresh_ones_each_run(stubs: Path, tmp_path: Path) -> None:
+    # The box audit's repo-secrets check refuses a tracked file that assigns a long key; the throwaway keys are made per run.
+    source = SCRIPT.read_text()
+    assert not re.search(r"(SECRET_KEY|SESSION_SECRET|ENCRYPTION_KEY)[=:] *[A-Za-z0-9_=+/-]{32,}", source, re.I)
+
+    def keys() -> list[str]:
+        (start,) = [call for call in calls(tmp_path) if call.startswith("docker run")]
+        return re.findall(r"(?:SECRET_KEY|ENCRYPTION_KEY)=(\S+)", start)
+
+    run(stubs, tmp_path, health())
+    first = keys()
+    (tmp_path / "log").unlink(missing_ok=True)
+    run(stubs, tmp_path, health())
+    assert len(first) == 2
+    assert all(len(key) >= 32 for key in first)
+    assert first != keys()
 
 
 @pytest.mark.parametrize(
