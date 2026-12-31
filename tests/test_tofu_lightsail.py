@@ -87,3 +87,49 @@ def test_dns_can_only_move_to_a_server_that_exists() -> None:
 def test_no_account_id_or_address_is_written_in_the_file() -> None:
     assert not re.search(r"\b\d{12}\b", LIGHTSAIL)
     assert set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", LIGHTSAIL)) <= {"0.0.0.0"}  # noqa: S104 (a CIDR in the config)
+
+
+def granted(policy: str) -> set[str]:
+    """Every action a policy block allows."""
+    return {
+        action for actions in re.findall(r"Action\s*=\s*\[(.*?)\]", policy) for action in re.findall(r'"([^"]+)"', actions)
+    }
+
+
+def box_policy(file: str, name: str) -> str:
+    """The EC2 box role's inline policy of that name."""
+    return tofu_resource((TOFU_DIR / file).read_text(), "aws_iam_role_policy", name)
+
+
+def test_the_media_user_may_do_exactly_what_the_box_role_may_with_media() -> None:
+    policy = block("aws_iam_user_policy", "media")
+
+    assert granted(policy) == granted(box_policy("media.tf", "media"))
+    assert '"${module.media_bucket.arn}/users/*"' in policy
+    assert '"s3:prefix" = ["users/*"]' in policy
+    assert "backups_bucket" not in policy  # the app's key cannot read a database dump
+    assert "aws_iam_user.media[0].name" in policy
+
+
+def test_the_ops_user_may_do_exactly_what_the_box_role_may_with_backups_and_metrics() -> None:
+    policy = block("aws_iam_user_policy", "ops")
+
+    assert granted(policy) == granted(box_policy("backups.tf", "backups")) | granted(box_policy("monitoring.tf", "monitor"))
+    assert '"cloudwatch:namespace" = "VTT/Box"' in policy
+    assert "Delete" not in policy
+    assert "media_bucket" not in policy
+    assert "aws_iam_user.ops[0].name" in policy
+
+
+def test_every_statement_works_only_from_the_servers_own_address() -> None:
+    """Lightsail has no instance role, so these are long-lived keys: a stolen one must be useless anywhere else."""
+    assert re.search(r'from_the_server\s*=\s*\{ "aws:SourceIp" = \["\$\{local\.lightsail_ip\}/32"\] \}', LIGHTSAIL)
+    for name in ("media", "ops"):
+        policy = block("aws_iam_user_policy", name)
+        statements = policy.count('Effect   = "Allow"') + policy.count('Effect    = "Allow"')
+        assert statements >= 2
+        assert policy.count("IpAddress") == statements, name
+
+
+def test_no_access_key_is_made_here_because_its_secret_would_sit_in_the_state() -> None:
+    assert 'resource "aws_iam_access_key"' not in LIGHTSAIL
