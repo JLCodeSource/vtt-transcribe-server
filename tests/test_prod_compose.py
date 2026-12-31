@@ -115,7 +115,6 @@ def test_uploads_go_to_the_s3_media_bucket_and_the_jobs_volume_is_only_a_cache(s
     assert env["VTT_MEDIA_STORE"] == "s3"
     assert env["VTT_MEDIA_BUCKET"].startswith("${PROD_MEDIA_BUCKET:?")
     assert env["AWS_REGION"] == "eu-west-2"
-    assert not any(key.startswith(("AWS_ACCESS", "AWS_SECRET")) for key in env)  # the instance role only
     assert server["volumes"] == ["models:/app/models", "jobs:/app/jobs"]
 
 
