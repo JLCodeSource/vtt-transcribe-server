@@ -20,6 +20,10 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
 NO_GOOD_BACKUP_HOURS=9999
 . "$HERE/box-lib.sh"
+if on_standby "$HERE/.env"; then # the live box publishes the same metrics: two sources would hide each other
+  echo "standby (VTT_STANDBY=on): nothing published"
+  exit 0
+fi
 aws_auth "$HERE/.env"
 FIRE_PERCENT=100 # what --fire publishes for a disk alarm: a full filesystem
 

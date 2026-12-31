@@ -80,4 +80,6 @@ if [ "$(value_of VTT_AWS_AUTH)" = keys ]; then
   add PROD_MEDIA_AWS_SECRET_ACCESS_KEY ""
   add OPS_AWS_ACCESS_KEY_ID "" # the host's: backups and metrics only
   add OPS_AWS_SECRET_ACCESS_KEY ""
+  add VTT_STANDBY on # a new server beside the live one: the operator sets it to off at the cutover, never a deploy
 fi
+add VTT_STANDBY off

@@ -8,6 +8,9 @@
 #   - not a release tag: refused, nothing changes, exit 1;
 #   - pull fails: the applied tag and the running containers stay as they are, exit 1;
 #   - the operator has not filled in .env yet: production is skipped (exit 0, says what is missing).
+#   - this box is on standby (VTT_STANDBY=on, another box is live): skipped, whatever the rest says.
+# `update-prod.sh --prepare` pulls the release, records it and makes the volumes, but starts nothing: it readies a standby box
+# for recover-prod.sh (docs/AWS_EDGE.md, "Moving to Lightsail"), which starts production only once its database is restored.
 # Applied state is .release.env (not in git): compose reads it with .env (--env-file twice).
 set -eu
 cd "$(dirname "$0")"
@@ -24,7 +27,23 @@ pc() { # pc <env file with the tag> <compose args...>
 tag_in() { sed -n 's/^VTT_SERVER_TAG=//p' | tail -1; }
 is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$'; }
 
+PREPARE=""
+case "${1:-}" in
+  "") ;;
+  --prepare) PREPARE=1 ;;
+  *) echo "usage: update-prod.sh [--prepare]" >&2; exit 2 ;;
+esac
+skip() { # production is not ready to run: fine for the timer, a failure when the operator asked to prepare it
+  echo "SKIP production: $1"
+  [ -z "$PREPARE" ] || exit 1
+  exit 0
+}
+
 echo "== $(date -u +%FT%TZ) production"
+
+if [ -z "$PREPARE" ] && on_standby .env; then
+  skip "this box is on standby (VTT_STANDBY=on)"
+fi
 
 # Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones. The
 # optional PROD_GOOGLE_* / PROD_GITHUB_* sign-in settings are deliberately not here: empty leaves that provider off.
@@ -36,14 +55,12 @@ for key in $required; do
   [ -n "$(env_value .env "$key")" ] || missing="$missing $key"
 done
 if [ -n "$missing" ]; then
-  echo "SKIP production: set in .env:$missing"
-  exit 0
+  skip "set in .env:$missing"
 fi
 # The compose file stores media in S3 and binds PostgreSQL to the data volume: until migrate-prod-storage.sh has moved the
 # data there (it writes PROD_MEDIA_BUCKET last), applying it would start production empty. The running stack is left alone.
 if [ -z "$(env_value .env PROD_MEDIA_BUCKET)" ]; then
-  echo "SKIP production: storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
-  exit 0
+  skip "storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
 fi
 
 current=""
@@ -83,6 +100,11 @@ if [ -n "$fresh" ]; then
   pc .release.env create >/dev/null
   docker run --rm --user 0 --entrypoint chown -v vtt-prod_models:/m -v vtt-prod_jobs:/j \
     "$IMAGE:$want" -R 1000:1000 /m /j
+fi
+
+if [ -n "$PREPARE" ]; then
+  echo "prepared: $want (nothing started)"
+  exit 0
 fi
 
 pc .release.env up -d --remove-orphans --wait --wait-timeout 300 db server

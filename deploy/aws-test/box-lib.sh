@@ -1,4 +1,4 @@
-# Sourced (never run) by the host scripts: reading .env (env_value), signing in to AWS (aws_auth) and running its CLI
+# Sourced (never run) by the host scripts: reading .env (env_value, on_standby), signing in to AWS (aws_auth) and running its CLI
 # (aws_cli). One copy each, so the scripts cannot disagree about them.
 #
 # VTT_AWS_AUTH in .env says how this box signs in to AWS:
@@ -12,6 +12,12 @@ AWSCLI_IMAGE=amazon/aws-cli:2.22.35 # prune-images.sh reads the pin from this li
 
 env_value() { # $1: env file, $2: key. The value docker compose would use: the last one
   if [ -f "$1" ]; then sed -n "s/^$2=//p" "$1" | tail -n 1; fi
+}
+
+# VTT_STANDBY=on: another box is the live one (this one is not live yet, or no longer). Production must not run here: its
+# database is empty or stale, and the server's orphan sweep deletes from the shared media bucket every job it does not know.
+on_standby() { # $1: env file
+  [ "$(env_value "$1" VTT_STANDBY)" = on ]
 }
 
 aws_auth() { # $1: env file. Exports the keys in keys mode; returns 1, saying why, when they are not usable
