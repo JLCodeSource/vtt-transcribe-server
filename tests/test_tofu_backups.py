@@ -2,7 +2,7 @@
 
 import re
 
-from tests import TOFU_DIR, tofu_module_call, tofu_resource
+from tests import TOFU_DIR, tofu_actions, tofu_module_call, tofu_resource
 
 BACKUPS = (TOFU_DIR / "backups.tf").read_text()
 
@@ -34,9 +34,8 @@ def test_backups_expire_after_30_days_to_match_the_privacy_wording() -> None:
 
 def test_the_box_role_can_put_list_and_get_but_never_delete() -> None:
     body = block("aws_iam_role_policy", "backups")
-    actions = set(re.findall(r'"(s3:[A-Za-z*]+)"', body))
 
-    assert actions == {"s3:PutObject", "s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"}
+    assert tofu_actions(body) == {"s3:PutObject", "s3:GetObject", "s3:ListBucket", "s3:GetBucketLocation"}
     assert "Delete" not in body
 
 

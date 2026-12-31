@@ -64,6 +64,12 @@ def tofu_variable(text: str, name: str) -> str:
     return _tofu_block(text, f'variable "{name}"')
 
 
+def tofu_actions(policy: str) -> set[str]:
+    """Every IAM action the `Action = [...]` lists of a policy block grant."""
+    lists = re.findall(r"Action\s*=\s*\[(.*?)\]", policy)
+    return {action for actions in lists for action in re.findall(r'"([^"]+)"', actions)}
+
+
 def run_with_stub_bin(
     script: Path, args: tuple[str, ...], bin_dir: Path, log: Path, stdin: str = "", **env: str
 ) -> subprocess.CompletedProcess[str]:

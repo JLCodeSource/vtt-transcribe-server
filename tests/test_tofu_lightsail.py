@@ -5,7 +5,7 @@ Bead vtt-lightsail. Off by default, so merging the config changes nothing on AWS
 
 import re
 
-from tests import TOFU_DIR, tofu_resource, tofu_variable
+from tests import TOFU_DIR, tofu_actions, tofu_resource, tofu_variable
 
 LIGHTSAIL = (TOFU_DIR / "lightsail.tf").read_text()
 
@@ -89,13 +89,6 @@ def test_no_account_id_or_address_is_written_in_the_file() -> None:
     assert set(re.findall(r"\b\d{1,3}(?:\.\d{1,3}){3}\b", LIGHTSAIL)) <= {"0.0.0.0"}  # noqa: S104 (a CIDR in the config)
 
 
-def granted(policy: str) -> set[str]:
-    """Every action a policy block allows."""
-    return {
-        action for actions in re.findall(r"Action\s*=\s*\[(.*?)\]", policy) for action in re.findall(r'"([^"]+)"', actions)
-    }
-
-
 def box_policy(file: str, name: str) -> str:
     """The EC2 box role's inline policy of that name."""
     return tofu_resource((TOFU_DIR / file).read_text(), "aws_iam_role_policy", name)
@@ -104,7 +97,7 @@ def box_policy(file: str, name: str) -> str:
 def test_the_media_user_may_do_exactly_what_the_box_role_may_with_media() -> None:
     policy = block("aws_iam_user_policy", "media")
 
-    assert granted(policy) == granted(box_policy("media.tf", "media"))
+    assert tofu_actions(policy) == tofu_actions(box_policy("media.tf", "media"))
     assert '"${module.media_bucket.arn}/users/*"' in policy
     assert '"s3:prefix" = ["users/*"]' in policy
     assert "backups_bucket" not in policy  # the app's key cannot read a database dump
@@ -114,7 +107,9 @@ def test_the_media_user_may_do_exactly_what_the_box_role_may_with_media() -> Non
 def test_the_ops_user_may_do_exactly_what_the_box_role_may_with_backups_and_metrics() -> None:
     policy = block("aws_iam_user_policy", "ops")
 
-    assert granted(policy) == granted(box_policy("backups.tf", "backups")) | granted(box_policy("monitoring.tf", "monitor"))
+    assert tofu_actions(policy) == tofu_actions(box_policy("backups.tf", "backups")) | tofu_actions(
+        box_policy("monitoring.tf", "monitor")
+    )
     assert '"cloudwatch:namespace" = "VTT/Box"' in policy
     assert "Delete" not in policy
     assert "media_bucket" not in policy
