@@ -4,6 +4,7 @@
 # mailpit and caddy are pinned and never pulled here.
 set -eu
 cd "$(dirname "$0")"
+. ./box-lib.sh
 # One run at a time: the timer, deploy.sh and a hand-run update would otherwise recreate the same containers together
 # (seen live: a container-name conflict that left a change unapplied). A second run waits up to 10 minutes, then fails.
 exec 9>.update.lock
@@ -11,8 +12,15 @@ flock -w 600 9 || { echo "update.sh: another update has held the lock for 10 min
 C="docker compose -f compose.yml"
 echo "== $(date -u +%FT%TZ) pulling"
 $C pull --quiet server
-# caddy is pinned (never pulled here) but must be running: it is the only thing listening on 80/443.
-$C up -d --remove-orphans server caddy
+if ! on_standby .env; then
+  # caddy is pinned (never pulled here) but must be running: it is the only thing listening on 80/443.
+  $C up -d --remove-orphans server caddy
+else
+  # DNS names another box: a Caddy started here could get no certificate and would use up Let's Encrypt's retries. One that
+  # is already running (a box being retired) is left alone, so its maintenance page stays up.
+  echo "standby (VTT_STANDBY=on): caddy is not started"
+  $C up -d --remove-orphans server
+fi
 # What the server is running now (the digest is what to pin for a rollback).
 echo "running server: $($C ps -q server | xargs docker inspect --format '{{.Config.Image}} {{.Image}}')"
 # Production: the release pinned in the repo (prod-release.env), applied by its own script so edge and production

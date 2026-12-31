@@ -1,16 +1,12 @@
 # Sourced (never run) by restore-prod-backup.sh and recover-prod.sh: find a backup in the S3 bucket, download it and verify its
 # checksums, the same way for the scratch drill and for the live recovery. The caller sets WORK (its work directory, relative
-# to the stack directory) before sourcing, runs with `set -eu` from the stack directory, and reads the AWS CLI only through the
-# instance role. Nothing here writes to S3 or touches a stack.
+# to the stack directory) before sourcing, runs with `set -eu` from the stack directory, and reads the AWS CLI only through aws()
+# below. Nothing here writes to S3 or touches a stack.
 
-AWSCLI_IMAGE=amazon/aws-cli:2.22.35
-REGION="${AWS_DEFAULT_REGION:-eu-west-2}"
-UID_GID="$(id -u):$(id -g)"
+. ./box-lib.sh
+aws_auth .env
 
-aws() { # the AWS CLI with the instance role; the work directory is /s inside
-  docker run --rm --user "$UID_GID" --network host -e HOME=/tmp -e AWS_DEFAULT_REGION="$REGION" \
-    -v "$PWD/$WORK":/s "$AWSCLI_IMAGE" "$@"
-}
+aws() { aws_cli "$PWD/$WORK:/s" "$@"; } # the work directory is /s inside
 
 backup_bucket() { # prints the backups bucket's name
   account=$(aws sts get-caller-identity --query Account --output text) || return 1

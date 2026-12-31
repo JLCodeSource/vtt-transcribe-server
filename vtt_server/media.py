@@ -190,7 +190,8 @@ def _s3_store(bucket: str, cache: Path, region: str | None, endpoint_url: str | 
 def current() -> LocalMediaStore | S3MediaStore:
     """The store the settings ask for: ``VTT_MEDIA_STORE`` ``local`` (default) or ``s3`` with ``VTT_MEDIA_BUCKET``.
 
-    S3 credentials are never configured here: boto3 finds them itself (in production, the box's instance role).
+    S3 credentials are never configured here: boto3 finds them itself (in production, the box's instance role, or a key
+    in the environment).
     ``VTT_MEDIA_ENDPOINT_URL`` points at another S3-compatible service (a local MinIO for development).
     """
     kind = (os.environ.get("VTT_MEDIA_STORE") or "local").strip().lower()

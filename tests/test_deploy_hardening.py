@@ -56,6 +56,11 @@ def deploy(tmp_path: Path) -> Deploy:
     return Deploy(tmp_path)
 
 
+def remote_script(deploy: Deploy) -> str:
+    """The script deploy.sh runs on the box, as one recorded ssh call (the calls before it only prepare the folder)."""
+    return next(call for call in deploy.calls("ssh") if "make-env.sh" in call)
+
+
 def test_it_copies_the_hardening_files_to_the_box(deploy: Deploy) -> None:
     deploy.run()
 
@@ -68,15 +73,14 @@ def test_it_hardens_the_host_with_no_address_before_the_stack_is_updated(deploy:
     """The security group is the only IP allow-list: the box is told no address, so a changed IP cannot lock it out."""
     deploy.run()
 
-    remote = next(call for call in deploy.calls("ssh") if "harden-host.sh" in call)
+    remote = remote_script(deploy)
     assert "sudo ./harden-host.sh\n" in remote
     assert "CIDR" not in remote
     assert remote.index("harden-host.sh") < remote.index("./update.sh")
 
 
 def make_env_call(deploy: Deploy) -> str:
-    remote = next(call for call in deploy.calls("ssh") if "make-env.sh" in call)
-    return next(line for line in remote.splitlines() if line.startswith("./make-env.sh"))
+    return next(line for line in remote_script(deploy).splitlines() if line.startswith("./make-env.sh"))
 
 
 def test_links_use_the_public_edge_hostname_while_ssh_keeps_the_target_you_gave(deploy: Deploy) -> None:
@@ -146,3 +150,20 @@ def test_only_the_exact_value_1_skips_the_audit(deploy: Deploy, value: str) -> N
 
     assert result.returncode != 0
     assert len(deploy.calls("audit.sh")) == 1
+
+
+def test_how_the_box_signs_in_to_aws_reaches_make_env(deploy: Deploy) -> None:
+    deploy.run(VTT_AWS_AUTH="keys")
+
+    remote = remote_script(deploy)
+    assert "export VTT_AWS_AUTH='keys'\n" in remote
+    assert remote.index("export VTT_AWS_AUTH") < remote.index("./make-env.sh")
+
+
+@pytest.mark.parametrize("value", ["key", "keys'; reboot; '", "ROLE"])
+def test_a_mistyped_sign_in_mode_stops_before_the_box_is_touched(deploy: Deploy, value: str) -> None:
+    result = deploy.run(VTT_AWS_AUTH=value)
+
+    assert result.returncode != 0
+    assert "VTT_AWS_AUTH" in result.stderr
+    assert deploy.calls("ssh") == []

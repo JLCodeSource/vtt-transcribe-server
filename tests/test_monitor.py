@@ -26,6 +26,7 @@ class Box:
         self.bin.mkdir()
         self.script = root / "monitor.sh"
         shutil.copy(SCRIPT, self.script)
+        shutil.copy(AWS_TEST_DIR / "box-lib.sh", root)
         self.state = root / "backup-state"
         self.state.mkdir()
         self.marker = self.state / "last-success"
@@ -161,12 +162,6 @@ def test_an_existing_last_failure_marker_reads_as_a_failed_backup_whatever_the_l
     assert box.metrics()["BackupAgeHours"] >= 9999
 
 
-def test_the_pinned_aws_cli_image_is_the_one_the_backup_script_uses() -> None:
-    backup = re.search(r"AWSCLI_IMAGE=(\S+)", (AWS_TEST_DIR / "backup-prod.sh").read_text())
-    assert backup
-    assert backup.group(1) in SCRIPT.read_text()
-
-
 def test_a_failed_update_unit_is_reported(box: Box) -> None:
     box.set_update_state("failed")
 
@@ -212,11 +207,11 @@ def test_fire_refuses_an_unknown_alert(box: Box) -> None:
     assert not box.calls.exists()
 
 
-def test_the_aws_cli_runs_from_a_pinned_image_that_can_reach_the_instance_role() -> None:
-    text = SCRIPT.read_text()
+def test_a_standby_box_publishes_nothing(box: Box) -> None:
+    """Both boxes write the same metrics: a standby one would hide the live box's silence and raise false alarms."""
+    (box.root / ".env").write_text("VTT_STANDBY=on\nVTT_AWS_AUTH=keys\n")  # its keys may not be filled in yet
 
-    image = re.search(r"amazon/aws-cli:([\w.]+)", text)
-    assert image
-    assert re.fullmatch(r"\d+\.\d+\.\d+", image.group(1)), "pin an exact version, never latest"
-    assert "--network host" in text, "host network: the monitor reads the role as the host, untouched by imds-guard.sh"
-    assert '--user "$(id -u):$(id -g)"' in text
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert box.metrics() == {}

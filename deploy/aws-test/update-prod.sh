@@ -8,10 +8,14 @@
 #   - not a release tag: refused, nothing changes, exit 1;
 #   - pull fails: the applied tag and the running containers stay as they are, exit 1;
 #   - the operator has not filled in .env yet: production is skipped (exit 0, says what is missing).
+#   - this box is on standby (VTT_STANDBY=on, another box is live): skipped, whatever the rest says.
+# `update-prod.sh --prepare` pulls the release, records it and makes the volumes, but starts nothing: it readies a standby box
+# for recover-prod.sh (docs/AWS_EDGE.md, "Moving to Lightsail"), which starts production only once its database is restored.
 # Applied state is .release.env (not in git): compose reads it with .env (--env-file twice).
 set -eu
 cd "$(dirname "$0")"
 umask 077
+. ./box-lib.sh
 RELEASE_URL="${VTT_RELEASE_URL:-https://raw.githubusercontent.com/JLCodeSource/vtt-transcribe-server/main/deploy/aws-test/prod-release.env}"
 IMAGE=ghcr.io/jlcodesource/vtt-transcribe-server
 
@@ -20,28 +24,43 @@ pc() { # pc <env file with the tag> <compose args...>
   shift
   docker compose -f compose.prod.yml --env-file .env --env-file "$tagfile" "$@"
 }
-env_value() { sed -n "s/^$1=//p" .env | tail -1; } # the value compose uses: the last one
 tag_in() { sed -n 's/^VTT_SERVER_TAG=//p' | tail -1; }
 is_release_tag() { printf '%s\n' "$1" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-local$'; }
 
+PREPARE=""
+case "${1:-}" in
+  "") ;;
+  --prepare) PREPARE=1 ;;
+  *) echo "usage: update-prod.sh [--prepare]" >&2; exit 2 ;;
+esac
+skip() { # production is not ready to run: fine for the timer, a failure when the operator asked to prepare it
+  echo "SKIP production: $1"
+  [ -z "$PREPARE" ] || exit 1
+  exit 0
+}
+
 echo "== $(date -u +%FT%TZ) production"
+
+if [ -z "$PREPARE" ] && on_standby .env; then
+  skip "this box is on standby (VTT_STANDBY=on)"
+fi
 
 # Needs the operator's real mail settings and the generated secrets (make-env.sh); never starts on empty ones. The
 # optional PROD_GOOGLE_* / PROD_GITHUB_* sign-in settings are deliberately not here: empty leaves that provider off.
 required="PROD_SMTP_HOST PROD_SMTP_FROM PROD_SECRET_KEY PROD_SESSION_SECRET PROD_ENCRYPTION_KEY PROD_POSTGRES_PASSWORD"
+# A box with no instance role needs the app's own S3 key: without it every upload would be accepted and then fail to store.
+[ "$(env_value .env VTT_AWS_AUTH)" != keys ] || required="$required PROD_MEDIA_AWS_ACCESS_KEY_ID PROD_MEDIA_AWS_SECRET_ACCESS_KEY"
 missing=""
 for key in $required; do
-  [ -n "$(env_value "$key")" ] || missing="$missing $key"
+  [ -n "$(env_value .env "$key")" ] || missing="$missing $key"
 done
 if [ -n "$missing" ]; then
-  echo "SKIP production: set in .env:$missing"
-  exit 0
+  skip "set in .env:$missing"
 fi
 # The compose file stores media in S3 and binds PostgreSQL to the data volume: until migrate-prod-storage.sh has moved the
 # data there (it writes PROD_MEDIA_BUCKET last), applying it would start production empty. The running stack is left alone.
-if [ -z "$(env_value PROD_MEDIA_BUCKET)" ]; then
-  echo "SKIP production: storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
-  exit 0
+if [ -z "$(env_value .env PROD_MEDIA_BUCKET)" ]; then
+  skip "storage not migrated yet (run ./migrate-prod-storage.sh, docs/AWS_EDGE.md)"
 fi
 
 current=""
@@ -81,6 +100,11 @@ if [ -n "$fresh" ]; then
   pc .release.env create >/dev/null
   docker run --rm --user 0 --entrypoint chown -v vtt-prod_models:/m -v vtt-prod_jobs:/j \
     "$IMAGE:$want" -R 1000:1000 /m /j
+fi
+
+if [ -n "$PREPARE" ]; then
+  echo "prepared: $want (nothing started)"
+  exit 0
 fi
 
 pc .release.env up -d --remove-orphans --wait --wait-timeout 300 db server

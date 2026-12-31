@@ -36,6 +36,7 @@ class Box:
         self.dir = root / "stack"
         self.dir.mkdir()
         write_executable(self.dir / "backup-prod.sh", SCRIPT.read_text())
+        (self.dir / "box-lib.sh").write_text((AWS_TEST_DIR / "box-lib.sh").read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.3.0-local\n")
         (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())
@@ -46,8 +47,13 @@ class Box:
         self.log.write_text("")
 
     def run(self, **env: str) -> subprocess.CompletedProcess[str]:
+        return self.run_with(**env)
+
+    def run_with(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
         full_env = {**os.environ, "PATH": f"{self.bin}:{os.environ['PATH']}", "LOG": str(self.log), **env}
-        return subprocess.run([str(self.dir / "backup-prod.sh")], capture_output=True, text=True, env=full_env, check=False)
+        return subprocess.run(
+            [str(self.dir / "backup-prod.sh"), *args], capture_output=True, text=True, env=full_env, check=False
+        )
 
     @property
     def calls(self) -> list[str]:
@@ -168,3 +174,37 @@ def test_the_staging_copy_is_removed_whatever_happens(box: Box, failure: str | N
 
     leftovers = list(box.state.glob("staging*")) if box.state.exists() else []
     assert leftovers == []
+
+
+def test_a_standby_box_takes_no_nightly_backup(box: Box) -> None:
+    """Its stale copy would be the newest backup in the bucket, and the one `latest` restores."""
+    (box.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\nVTT_STANDBY=on\n")
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP backup" in result.stdout
+    assert "standby" in result.stdout
+    assert box.calls == []
+
+
+def test_the_final_backup_of_a_box_being_retired_is_taken_on_standby(box: Box) -> None:
+    (box.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\nVTT_STANDBY=on\n")
+
+    result = box.run_with("--final")
+
+    assert result.returncode == 0, result.stderr
+    assert box.uploads()[-1].endswith("/SHA256SUMS")
+
+
+def test_a_final_backup_with_no_database_fails_instead_of_skipping(box: Box) -> None:
+    """The next step of a move destroys nothing yet, but it trusts this backup: "skipped" must not read as "taken"."""
+    result = box.run_with("--final", STUB_NOT_RUNNING="1")
+
+    assert result.returncode != 0
+    assert box.uploads() == []
+
+
+def test_an_unknown_backup_argument_is_refused(box: Box) -> None:
+    assert box.run_with("--finale").returncode != 0
+    assert box.calls == []

@@ -42,18 +42,32 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
-def tofu_resource(text: str, rtype: str, name: str) -> str:
-    """The body of `resource "rtype" "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
-    match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"resource {rtype}.{name} not found"
+def _tofu_block(text: str, header: str) -> str:
+    """The body of the top-level block `header { ... }` in OpenTofu source (up to the closing brace at column 0)."""
+    match = re.search(rf"^{re.escape(header)} \{{\n(.*?)^\}}", text, flags=re.DOTALL | re.MULTILINE)
+    assert match, f"{header} not found"
     return match.group(1)
+
+
+def tofu_resource(text: str, rtype: str, name: str) -> str:
+    """The body of `resource "rtype" "name" { ... }`."""
+    return _tofu_block(text, f'resource "{rtype}" "{name}"')
 
 
 def tofu_module_call(text: str, name: str) -> str:
-    """The body of `module "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
-    match = re.search(rf'^module "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"module {name} not found"
-    return match.group(1)
+    """The body of `module "name" { ... }`."""
+    return _tofu_block(text, f'module "{name}"')
+
+
+def tofu_variable(text: str, name: str) -> str:
+    """The body of `variable "name" { ... }`."""
+    return _tofu_block(text, f'variable "{name}"')
+
+
+def tofu_actions(policy: str) -> set[str]:
+    """Every IAM action the `Action = [...]` lists of a policy block grant."""
+    lists = re.findall(r"Action\s*=\s*\[(.*?)\]", policy)
+    return {action for actions in lists for action in re.findall(r'"([^"]+)"', actions)}
 
 
 def run_with_stub_bin(
@@ -109,10 +123,10 @@ def s3_downloads(calls: list[str]) -> list[str]:
 
 
 def install_backup_stack_files(stack: Path, script: Path, docker_stub: str) -> tuple[Path, Path]:
-    """Lay out a throwaway stack directory for a backup-restoring script: the script and its sourced library and SQL,
+    """Lay out a throwaway stack directory for a backup-restoring script: the script, its sourced libraries and SQL,
     plus a `bin` beside it holding the stub docker. Returns (bin directory, the file the stub records its calls to)."""
     write_executable(stack / script.name, script.read_text())
-    for name in ("backup-lib.sh", "table-counts.sql"):
+    for name in ("box-lib.sh", "backup-lib.sh", "table-counts.sql"):
         (stack / name).write_text((AWS_TEST_DIR / name).read_text())
     bin_dir = stack.parent / "bin"
     bin_dir.mkdir()

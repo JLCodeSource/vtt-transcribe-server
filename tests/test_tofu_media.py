@@ -4,12 +4,12 @@ Bead vtt-storage-capacity. No user data on the OS drive: uploads live in a priva
 on its own encrypted EBS volume.
 """
 
-import json
 import re
 
-from tests import TOFU_DIR, tofu_module_call, tofu_resource
+from tests import TOFU_DIR, tofu_actions, tofu_module_call, tofu_resource
 
 MEDIA = (TOFU_DIR / "media.tf").read_text()
+MAIN = (TOFU_DIR / "main.tf").read_text()
 
 
 def block(rtype: str, name: str) -> str:
@@ -34,18 +34,11 @@ def test_deleted_media_is_gone_within_a_week_and_nothing_expires_while_current()
     assert "current_expiration_days" not in body  # the app's retention decides when current media goes
 
 
-def _statements() -> list[dict]:
-    body = block("aws_iam_role_policy", "media")
-    assert "role = aws_iam_role.box.id" in body
-    actions = re.findall(r"Action\s*=\s*(\[[^\]]*\])", body)
-    return [{"actions": json.loads(a)} for a in actions]
-
-
 def test_the_box_may_read_write_and_delete_media_but_never_destroy_old_versions() -> None:
     body = block("aws_iam_role_policy", "media")
-    granted = {action for statement in _statements() for action in statement["actions"]}
 
-    assert granted == {"s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"}
+    assert "role = aws_iam_role.box.id" in body
+    assert tofu_actions(body) == {"s3:ListBucket", "s3:GetObject", "s3:PutObject", "s3:DeleteObject"}
     assert '"${module.media_bucket.arn}/users/*"' in body  # objects only under users/
     assert '"s3:prefix" = ["users/*"]' in body  # and listing only there
     assert "DeleteObjectVersion" not in body
@@ -54,9 +47,6 @@ def test_the_box_may_read_write_and_delete_media_but_never_destroy_old_versions(
 
 def test_the_bucket_name_is_an_output_for_the_operator() -> None:
     assert re.search(r'output "media_bucket" \{\s*value = module.media_bucket.bucket', MEDIA)
-
-
-MAIN = (TOFU_DIR / "main.tf").read_text()
 
 
 def test_postgresql_gets_its_own_small_encrypted_gp3_volume_beside_the_box() -> None:

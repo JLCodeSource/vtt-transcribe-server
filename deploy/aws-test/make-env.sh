@@ -71,3 +71,15 @@ add PROD_GOOGLE_CLIENT_ID ""
 add PROD_GOOGLE_CLIENT_SECRET ""
 add PROD_GITHUB_CLIENT_ID ""
 add PROD_GITHUB_CLIENT_SECRET ""
+
+# How this box signs in to AWS (box-lib.sh): "role" is the EC2 instance role; "keys" is for a server that cannot have one
+# (Lightsail). Said once, with VTT_AWS_AUTH=keys on the first deploy, and kept. The OPERATOR fills in the two access keys.
+add VTT_AWS_AUTH "${VTT_AWS_AUTH:-role}"
+if [ "$(value_of VTT_AWS_AUTH)" = keys ]; then
+  add PROD_MEDIA_AWS_ACCESS_KEY_ID "" # the app's: media only
+  add PROD_MEDIA_AWS_SECRET_ACCESS_KEY ""
+  add OPS_AWS_ACCESS_KEY_ID "" # the host's: backups and metrics only
+  add OPS_AWS_SECRET_ACCESS_KEY ""
+  add VTT_STANDBY on # a new server beside the live one: the operator sets it to off at the cutover, never a deploy
+fi
+add VTT_STANDBY off

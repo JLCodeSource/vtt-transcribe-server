@@ -229,7 +229,7 @@ resource "cloudflare_dns_record" "apex" {
   zone_id = data.cloudflare_zones.vtt.result[0].id
   name    = "vtt-transcribe.co.uk"
   type    = "A"
-  content = aws_eip.vtt.public_ip
+  content = local.dns_ip # lightsail.tf: the box dns_target names
   ttl     = 300
   proxied = false
 }
@@ -238,7 +238,7 @@ resource "cloudflare_dns_record" "www" {
   zone_id = data.cloudflare_zones.vtt.result[0].id
   name    = "www.vtt-transcribe.co.uk"
   type    = "A"
-  content = aws_eip.vtt.public_ip
+  content = local.dns_ip # lightsail.tf: the box dns_target names
   ttl     = 300
   proxied = false
 }
@@ -247,7 +247,7 @@ resource "cloudflare_dns_record" "edge" {
   zone_id = data.cloudflare_zones.vtt.result[0].id
   name    = "edge.vtt-transcribe.co.uk"
   type    = "A"
-  content = aws_eip.vtt.public_ip
+  content = local.dns_ip # lightsail.tf: the box dns_target names
   ttl     = 300
   proxied = false
 }

@@ -44,6 +44,7 @@ class Box:
         self.dir = root / "stack"
         self.dir.mkdir()
         write_executable(self.dir / "update-prod.sh", SCRIPT.read_text())
+        (self.dir / "box-lib.sh").write_text((AWS_TEST_DIR / "box-lib.sh").read_text())
         (self.dir / ".env").write_text(ENV)
         (self.dir / "prod-release.env").write_text("VTT_SERVER_TAG=0.1.0-local\n")  # what deploy.sh ships
         self.bin = root / "bin"
@@ -55,6 +56,12 @@ class Box:
         self.remote = root / "remote.env"
 
     def run(self, remote: str | None = "VTT_SERVER_TAG=0.2.2-local\n", **env: str) -> subprocess.CompletedProcess[str]:
+        return self._run([], remote, **env)
+
+    def run_with(self, *args: str, **env: str) -> subprocess.CompletedProcess[str]:
+        return self._run(list(args), "VTT_SERVER_TAG=0.2.2-local\n", **env)
+
+    def _run(self, args: list[str], remote: str | None, **env: str) -> subprocess.CompletedProcess[str]:
         if remote is not None:
             self.remote.write_text(remote)
         url = f"file://{self.remote}" if remote is not None else "file:///nonexistent/prod-release.env"
@@ -65,7 +72,9 @@ class Box:
             "VTT_RELEASE_URL": url,
             **env,
         }
-        return subprocess.run([str(self.dir / "update-prod.sh")], capture_output=True, text=True, env=full_env, check=False)
+        return subprocess.run(
+            [str(self.dir / "update-prod.sh"), *args], capture_output=True, text=True, env=full_env, check=False
+        )
 
     def apply_tag(self, tag: str) -> None:
         """Leave the box as an earlier run did: this release tag recorded as applied."""
@@ -238,3 +247,69 @@ def test_empty_oauth_settings_never_stop_production_starting(box: Box) -> None:
     assert result.returncode == 0, result.stderr
     assert "SKIP" not in result.stdout
     assert any(" up " in c for c in box.docker_calls)
+
+
+@pytest.mark.parametrize("missing", ["PROD_MEDIA_AWS_ACCESS_KEY_ID", "PROD_MEDIA_AWS_SECRET_ACCESS_KEY"])
+def test_a_box_that_signs_in_with_keys_does_not_start_production_without_them(box: Box, missing: str) -> None:
+    """Without its key the server would start, take uploads and fail to store every one of them."""
+    keys = {"PROD_MEDIA_AWS_ACCESS_KEY_ID": "AKID", "PROD_MEDIA_AWS_SECRET_ACCESS_KEY": "secret", missing: ""}
+    lines = "".join(f"{key}={value}\n" for key, value in keys.items())
+    (box.dir / ".env").write_text(f"{ENV}VTT_AWS_AUTH=keys\n{lines}")
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP production" in result.stdout
+    assert missing in result.stdout
+    assert box.docker_calls == []
+
+
+def test_a_box_with_its_media_key_starts_production(box: Box) -> None:
+    keys = "VTT_AWS_AUTH=keys\nPROD_MEDIA_AWS_ACCESS_KEY_ID=AKID\nPROD_MEDIA_AWS_SECRET_ACCESS_KEY=secret\n"
+    (box.dir / ".env").write_text(ENV + keys)
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert any(" up " in call for call in box.docker_calls)
+
+
+def test_a_standby_box_never_starts_production(box: Box) -> None:
+    """Its database is empty or stale, and the server's orphan sweep deletes the media of every job it does not know."""
+    (box.dir / ".env").write_text(ENV + "VTT_STANDBY=on\n")
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP production" in result.stdout
+    assert "standby" in result.stdout
+    assert box.docker_calls == []
+
+
+def test_prepare_readies_a_standby_box_for_a_recovery_and_starts_nothing(box: Box) -> None:
+    """recover-prod.sh needs an applied release and volumes the server can write: --prepare makes both, and no more."""
+    (box.dir / ".env").write_text(ENV + "VTT_STANDBY=on\n")
+
+    result = box.run_with("--prepare", STUB_FRESH="1")
+
+    assert result.returncode == 0, result.stderr
+    assert box.applied == "VTT_SERVER_TAG=0.2.2-local"
+    assert any("chown" in call for call in box.docker_calls)
+    assert not any(" up " in call for call in box.docker_calls)
+
+
+def test_prepare_still_needs_the_operators_settings(box: Box) -> None:
+    (box.dir / ".env").write_text("VTT_STANDBY=on\n")
+
+    result = box.run_with("--prepare")
+
+    assert result.returncode != 0
+    assert "PROD_ENCRYPTION_KEY" in result.stdout + result.stderr
+    assert box.docker_calls == []
+
+
+def test_an_unknown_argument_is_refused(box: Box) -> None:
+    result = box.run_with("--start")
+
+    assert result.returncode != 0
+    assert box.docker_calls == []

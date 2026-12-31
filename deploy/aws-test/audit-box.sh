@@ -61,6 +61,8 @@ secret_keys="
   PROD_SMTP_PASSWORD
   PROD_GOOGLE_CLIENT_SECRET
   PROD_GITHUB_CLIENT_SECRET
+  PROD_MEDIA_AWS_SECRET_ACCESS_KEY
+  OPS_AWS_SECRET_ACCESS_KEY
 "
 leaked=""
 for image in $(docker ps --format '{{.Image}}'); do

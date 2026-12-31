@@ -36,6 +36,7 @@ class Poller:
         self.log = root / "log"
         self.log.write_text("")
         write_executable(self.stack / "update.sh", (AWS_TEST_DIR / "update.sh").read_text())
+        (self.stack / "box-lib.sh").write_text((AWS_TEST_DIR / "box-lib.sh").read_text())
         write_executable(self.stack / "update-prod.sh", f"#!/bin/sh\n{prod}\n")
         write_executable(self.stack / "prune-images.sh", f"#!/bin/sh\n{prune}\n")
         bindir = root / "bin"
@@ -102,3 +103,16 @@ def test_a_failed_clean_up_is_a_warning_not_a_failed_update(tmp_path: Path) -> N
 def test_the_poller_no_longer_prunes_only_dangling_images() -> None:
     """prune-images.sh removes dangling images too, and only after production is updated."""
     assert "docker image prune" not in (AWS_TEST_DIR / "update.sh").read_text()
+
+
+def test_a_standby_box_does_not_start_caddy(tmp_path: Path) -> None:
+    """DNS still names the other box, so every certificate order would fail and use up Let's Encrypt's retry limits."""
+    log = tmp_path / "log"
+    poller = Poller(tmp_path, docker=f'echo "$*" >> "{log}"')
+    (poller.stack / ".env").write_text("VTT_STANDBY=on\n")
+
+    result = poller.run()
+
+    assert result.returncode == 0, result.stderr
+    (up,) = [line for line in poller.logged if " up " in line]
+    assert up.split()[-1] == "server"

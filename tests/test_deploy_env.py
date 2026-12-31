@@ -208,3 +208,46 @@ def test_rerun_never_overwrites_an_oauth_value_the_operator_set(tmp_path: Path) 
 
     assert second["PROD_GOOGLE_CLIENT_ID"] == "abc.example.test"
     assert (tmp_path / ".env").read_text().count("PROD_GOOGLE_CLIENT_ID=") == 1
+
+
+AWS_KEYS = (
+    "PROD_MEDIA_AWS_ACCESS_KEY_ID",
+    "PROD_MEDIA_AWS_SECRET_ACCESS_KEY",
+    "OPS_AWS_ACCESS_KEY_ID",
+    "OPS_AWS_SECRET_ACCESS_KEY",
+)
+
+
+def test_a_box_uses_the_instance_role_unless_told_otherwise(tmp_path: Path) -> None:
+    env = run(tmp_path)
+
+    assert env["VTT_AWS_AUTH"] == "role"
+    assert not set(AWS_KEYS) & set(env)
+
+
+def test_a_keys_box_gets_empty_places_for_its_two_keys_and_keeps_what_the_operator_fills_in(tmp_path: Path) -> None:
+    first = run(tmp_path, VTT_AWS_AUTH="keys")
+    fill_in(tmp_path, OPS_AWS_ACCESS_KEY_ID="AKIDEXAMPLE")
+
+    second = run(tmp_path)  # a later deploy does not have to say it again
+
+    assert [first[key] for key in AWS_KEYS] == ["", "", "", ""]
+    assert second["VTT_AWS_AUTH"] == "keys"
+    assert second["OPS_AWS_ACCESS_KEY_ID"] == "AKIDEXAMPLE"
+
+
+def test_a_new_keys_box_starts_on_standby_and_an_ec2_box_does_not(tmp_path: Path) -> None:
+    """The box beside a live one is always a keys box: it must be told to go live, never told to hold back."""
+    (tmp_path / "ls").mkdir()
+    (tmp_path / "ec2").mkdir()
+
+    assert run(tmp_path / "ls", VTT_AWS_AUTH="keys")["VTT_STANDBY"] == "on"
+    assert run(tmp_path / "ec2")["VTT_STANDBY"] == "off"
+
+
+def test_a_deploy_never_changes_standby(tmp_path: Path) -> None:
+    run(tmp_path, VTT_AWS_AUTH="keys")
+    text = (tmp_path / ".env").read_text()
+    (tmp_path / ".env").write_text(text.replace("VTT_STANDBY=on", "VTT_STANDBY=off"))
+
+    assert run(tmp_path, VTT_AWS_AUTH="keys")["VTT_STANDBY"] == "off"
