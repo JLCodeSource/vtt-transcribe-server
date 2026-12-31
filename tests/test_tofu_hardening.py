@@ -3,7 +3,7 @@
 import base64
 import re
 
-from tests import AWS_TEST_DIR, HARDENING_FILES, TOFU_DIR
+from tests import AWS_TEST_DIR, HARDENING_FILES, TOFU_DIR, tofu_variable
 
 MAIN = (TOFU_DIR / "main.tf").read_text()
 DEPLOY = (AWS_TEST_DIR / "deploy.sh").read_text()
@@ -32,7 +32,7 @@ def test_only_ssh_http_and_https_are_open_and_ssh_is_limited_to_the_ssh_cidr() -
 
 
 def test_ssh_cidr_has_no_world_open_default_and_rejects_0_0_0_0_slash_0() -> None:
-    variable = group(r'variable "ssh_cidr" \{(.*?)\n\}', MAIN)
+    variable = tofu_variable(MAIN, "ssh_cidr")
 
     assert "default" not in variable
     assert "validation" in variable

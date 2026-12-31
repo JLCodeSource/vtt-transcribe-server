@@ -5,10 +5,9 @@ Bead vtt-lightsail. Off by default, so merging the config changes nothing on AWS
 
 import re
 
-from tests import TOFU_DIR, tofu_resource
+from tests import TOFU_DIR, tofu_resource, tofu_variable
 
 LIGHTSAIL = (TOFU_DIR / "lightsail.tf").read_text()
-MAIN = (TOFU_DIR / "main.tf").read_text()
 
 
 def block(rtype: str, name: str = "vtt") -> str:
@@ -16,9 +15,7 @@ def block(rtype: str, name: str = "vtt") -> str:
 
 
 def variable(name: str) -> str:
-    match = re.search(rf'^variable "{name}" \{{\n(.*?)^\}}', LIGHTSAIL, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"variable {name} not found"
-    return match.group(1)
+    return tofu_variable(LIGHTSAIL, name)
 
 
 def test_nothing_is_built_and_dns_stays_on_ec2_until_the_operator_says_so() -> None:

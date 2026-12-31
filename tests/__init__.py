@@ -42,18 +42,26 @@ def write_executable(path: Path, text: str) -> None:
     path.chmod(0o755)
 
 
-def tofu_resource(text: str, rtype: str, name: str) -> str:
-    """The body of `resource "rtype" "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
-    match = re.search(rf'^resource "{rtype}" "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"resource {rtype}.{name} not found"
+def _tofu_block(text: str, header: str) -> str:
+    """The body of the top-level block `header { ... }` in OpenTofu source (up to the closing brace at column 0)."""
+    match = re.search(rf"^{re.escape(header)} \{{\n(.*?)^\}}", text, flags=re.DOTALL | re.MULTILINE)
+    assert match, f"{header} not found"
     return match.group(1)
+
+
+def tofu_resource(text: str, rtype: str, name: str) -> str:
+    """The body of `resource "rtype" "name" { ... }`."""
+    return _tofu_block(text, f'resource "{rtype}" "{name}"')
 
 
 def tofu_module_call(text: str, name: str) -> str:
-    """The body of `module "name" { ... }` in OpenTofu source (up to the closing brace at column 0)."""
-    match = re.search(rf'^module "{name}" \{{\n(.*?)^\}}', text, flags=re.DOTALL | re.MULTILINE)
-    assert match, f"module {name} not found"
-    return match.group(1)
+    """The body of `module "name" { ... }`."""
+    return _tofu_block(text, f'module "{name}"')
+
+
+def tofu_variable(text: str, name: str) -> str:
+    """The body of `variable "name" { ... }`."""
+    return _tofu_block(text, f'variable "{name}"')
 
 
 def run_with_stub_bin(
