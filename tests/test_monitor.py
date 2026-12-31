@@ -205,3 +205,13 @@ def test_fire_refuses_an_unknown_alert(box: Box) -> None:
 
     assert result.returncode != 0
     assert not box.calls.exists()
+
+
+def test_a_standby_box_publishes_nothing(box: Box) -> None:
+    """Both boxes write the same metrics: a standby one would hide the live box's silence and raise false alarms."""
+    (box.root / ".env").write_text("VTT_STANDBY=on\nVTT_AWS_AUTH=keys\n")  # its keys may not be filled in yet
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert box.metrics() == {}

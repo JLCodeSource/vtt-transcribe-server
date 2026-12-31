@@ -234,3 +234,20 @@ def test_a_keys_box_gets_empty_places_for_its_two_keys_and_keeps_what_the_operat
     assert [first[key] for key in AWS_KEYS] == ["", "", "", ""]
     assert second["VTT_AWS_AUTH"] == "keys"
     assert second["OPS_AWS_ACCESS_KEY_ID"] == "AKIDEXAMPLE"
+
+
+def test_a_new_keys_box_starts_on_standby_and_an_ec2_box_does_not(tmp_path: Path) -> None:
+    """The box beside a live one is always a keys box: it must be told to go live, never told to hold back."""
+    (tmp_path / "ls").mkdir()
+    (tmp_path / "ec2").mkdir()
+
+    assert run(tmp_path / "ls", VTT_AWS_AUTH="keys")["VTT_STANDBY"] == "on"
+    assert run(tmp_path / "ec2")["VTT_STANDBY"] == "off"
+
+
+def test_a_deploy_never_changes_standby(tmp_path: Path) -> None:
+    run(tmp_path, VTT_AWS_AUTH="keys")
+    text = (tmp_path / ".env").read_text()
+    (tmp_path / ".env").write_text(text.replace("VTT_STANDBY=on", "VTT_STANDBY=off"))
+
+    assert run(tmp_path, VTT_AWS_AUTH="keys")["VTT_STANDBY"] == "off"
