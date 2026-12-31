@@ -123,7 +123,9 @@ def test_the_ops_user_may_do_exactly_what_the_box_role_may_with_backups_and_metr
 
 def test_every_statement_works_only_from_the_servers_own_address() -> None:
     """Lightsail has no instance role, so these are long-lived keys: a stolen one must be useless anywhere else."""
-    assert re.search(r'from_the_server\s*=\s*\{ "aws:SourceIp" = \["\$\{local\.lightsail_ip\}/32"\] \}', LIGHTSAIL)
+    # a list comprehension, not a template: with the server off its address is null, and a null in a template fails the plan
+    address = 'from_the_server = { "aws:SourceIp" = [for ip in aws_lightsail_static_ip.vtt[*].ip_address : "${ip}/32"] }'
+    assert address in LIGHTSAIL
     for name in ("media", "ops"):
         policy = block("aws_iam_user_policy", name)
         statements = policy.count('Effect   = "Allow"') + policy.count('Effect    = "Allow"')
