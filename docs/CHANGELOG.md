@@ -4,6 +4,10 @@ All notable changes to vtt-transcribe-server. Versions follow [Semantic Versioni
 
 ## Unreleased
 
+- **Deployment:** the hosted box can move from EC2 to a Lightsail server (`lightsail_enabled`, `dns_target`; both off by default).
+  Hosts without an instance role can sign in to AWS with keys (`VTT_AWS_AUTH=keys`), and a box that is not the live one stays
+  on standby (`VTT_STANDBY=on`), so it can never sweep the live media bucket. Steps: docs/AWS_EDGE.md, "Moving to Lightsail".
+
 ## 0.5.0
 
 Security fixes for a server open to the public, and the project moves to maintenance mode. Sign-up can no longer be

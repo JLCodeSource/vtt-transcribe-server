@@ -4,3 +4,6 @@ ssh_cidr        = "203.0.113.4/32" # your own IP: required, 0.0.0.0/0 is refused
 # Optional (monitoring.tf, docs/AWS_EDGE.md "Monitoring and alerts"):
 # monitor_production = false           # on by default; set false while production is deliberately down
 # monthly_budget_usd = 25              # the default
+# Optional (lightsail.tf, docs/AWS_EDGE.md "Moving to Lightsail"):
+# lightsail_enabled = true             # build the Lightsail server beside the EC2 box (billable)
+# dns_target = "lightsail"             # point the domain at it; "ec2" (the default) puts it back

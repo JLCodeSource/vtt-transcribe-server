@@ -17,7 +17,7 @@ then "Production" > "First-time production setup"); day-to-day operations ("Roll
 rolling back" production, "Edge smoke test", "Security audit"); "Maintenance mode"; "Backups and restore"; "Monitoring and
 alerts"; and the **one-off procedures**, each labelled with when it applies: the OpenTofu state migration (under "OpenTofu
 state"), closing port 8000 (under "Debugging through an ssh tunnel") and moving production onto the storage layout (under
-"Storage: no user data on the OS drive").
+"Storage: no user data on the OS drive"), and "Moving to Lightsail".
 
 **The web app is not on the box.** `vtt-transcribe-web` is a standalone static app served by GitHub Pages from its `main`:
 <https://jlcodesource.github.io/vtt-transcribe-web/>.
@@ -41,6 +41,7 @@ Everything is in `deploy/aws-test/`:
 | `recover-prod.sh` | The recovery: a named backup restored into the live production stack behind an explicit confirmation (see "Recovering production"). |
 | `restore-prod-backup.sh`, `compose.restore.yml`, `table-counts.sql` | The restore drill: a backup restored into a scratch PostgreSQL (project `vtt-restore`) and checked against the row counts taken at backup time. |
 | `backup-lib.sh` | Sourced by the drill and the recovery: lists the complete backups, downloads one and verifies its checksums (one copy of that logic). |
+| `box-lib.sh` | Sourced by the host scripts: reads `.env`, signs in to AWS (instance role or keys), runs the pinned AWS CLI, and tells whether the box is on standby (see "Moving to Lightsail"). |
 | `sshd-hardening.conf` | sshd drop-in installed by `harden-host.sh`: key-only logins, no root login. |
 | `harden-host.sh` + `docker-daemon.json`, `20auto-upgrades`, `fail2ban-sshd.local` | Host hardening, run as root by `deploy.sh` and by the OpenTofu `user_data` (see "Host hardening" below). |
 | `audit.sh`, `audit-box.sh`, `audit-lib.sh` | The exposure audit (see below). |
@@ -49,7 +50,7 @@ Everything is in `deploy/aws-test/`:
 | `migrate-prod-storage.sh` | The one-off, re-runnable move of production onto the storage layout with no user data on the OS drive (see "Storage: no user data on the OS drive"). |
 | `mount-data-volume.sh` | Formats (once, only a blank disk) and mounts PostgreSQL's EBS volume by label at `/srv/vtt-pgdata`; run by `harden-host.sh`. |
 | `imds-guard.sh`, `vtt-imds-guard.service` | Only production's server container may reach the instance metadata service (the box role); installed by `harden-host.sh`, applied at every boot before Docker. |
-| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy, and in `media.tf` the media bucket, the role's media policy and PostgreSQL's data volume) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
+| `tofu/` | The OpenTofu config for the box itself (instance, security group, elastic IP, budget alert, in `backups.tf` the backup bucket, the box's IAM role and the EBS snapshot policy, and in `media.tf` the media bucket, the role's media policy and PostgreSQL's data volume) the Lightsail server that can replace the box (`lightsail.tf`, off by default) and the domain's DNS records in Cloudflare, its S3 state backend (`backend.tf`) and `state-bootstrap/`, the one-time config that creates the state bucket (see "OpenTofu state"). |
 
 The poller is a systemd timer rather than Watchtower: no Docker socket handed to a container, no third-party image, and
 it is limited to the project's own `ghcr.io/jlcodesource/*` images by construction (it names `server` only; Mailpit is
@@ -82,6 +83,8 @@ The domain `vtt-transcribe.co.uk` is registered at Cloudflare, which is also its
 | `vtt-transcribe.co.uk` | A | the Elastic IP (`aws_eip.vtt`) | no (DNS only) |
 | `www.vtt-transcribe.co.uk` | A | the Elastic IP | no |
 | `edge.vtt-transcribe.co.uk` | A | the Elastic IP | no |
+
+With `dns_target = "lightsail"` all three point at the Lightsail server instead (see "Moving to Lightsail").
 
 The API token (scope `Zone:DNS:Edit` on that one zone) is `CLOUDFLARE_API_TOKEN` in `~/.config/vtt/.env` on the machine that runs OpenTofu.
 `tofu/tofu.sh` hands that file to the container (`--env-file`) when it exists; the token is never in the repo, the
@@ -623,6 +626,129 @@ the data back. Take a backup first when an upgrade includes a schema change (`su
 **Stop production** without touching edge: `docker compose -f compose.prod.yml --env-file .env --env-file .release.env down`
 (add `-v` to delete its data). The poller starts it again within 5 minutes: to keep it down, also empty `PROD_SMTP_HOST`.
 
+## Moving to Lightsail
+
+A Lightsail server with the same 2 vCPU and 2 GB costs about half the EC2 box, because its price includes the disk, the
+address and the traffic. `tofu/lightsail.tf` builds one **beside** the EC2 box; nothing exists until `lightsail_enabled = true`,
+and DNS moves only with `dns_target = "lightsail"`. The memory limits are the same (see "What fits in 2 GB"). Not yet done on the
+live box: expect to read each check, not to paste the whole page.
+
+What differs on Lightsail:
+
+- **AWS access.** An instance role cannot be attached, so the server uses two AWS users' keys, kept in its `.env` only:
+  `vtt-lightsail-media` (`PROD_MEDIA_AWS_*`, the app: media and nothing else) and `vtt-lightsail-ops` (`OPS_AWS_*`, the host:
+  backups and metrics). Each has exactly the box role's rights and works **only from the server's static address**, so a
+  stolen key is useless elsewhere. `VTT_AWS_AUTH=keys` in `.env` turns this on; without its keys nothing falls back.
+- **CPU.** Like a t3, the plan has a 20% baseline per vCPU and saves up burst capacity. When that runs out the server is held to
+  the baseline, and a local job then takes several times longer.
+- **Snapshots.** Lightsail's own daily snapshots (7 kept) replace the DLM policy.
+
+**Standby.** `VTT_STANDBY=on` in `.env` says another box is the live one. It holds back production, the nightly backup, the metrics
+and Caddy. **It protects users' audio:** both boxes use one media bucket, and the server's orphan sweep deletes the media of every
+job its own database does not know, so production must never run on an empty or stale database. A keys box starts on
+standby and no deploy changes it. **Exactly one box may have it `off`, and the old one goes `on` first.**
+
+### 1. Build it (users notice nothing)
+
+`<old>` is the EC2 box's address, `<new>` the Lightsail server's.
+
+1. Ship the current scripts to the EC2 box, which must know about standby: `deploy/aws-test/deploy.sh <old>`. All audit checks pass.
+2. In `terraform.tfvars` set `lightsail_enabled = true`, then `./tofu.sh plan`. Expect exactly **11 to add, 0 to change, 0 to
+   destroy**. Anything else: stop. Then `./tofu.sh apply` (billing starts; both boxes are paid for until step 4) and
+   `./tofu.sh output lightsail_ip`.
+3. Turn on daily snapshots for the data disk (the console cannot):
+   `aws lightsail enable-add-on --region eu-west-2 --resource-name vtt-pgdata --add-on-request 'addOnType=AutoSnapshot,autoSnapshotAddOnRequest={snapshotTimeOfDay=03:00}'`.
+4. Wait for the first boot, then deploy. The audit is passed over because production is not configured yet:
+
+   ```bash
+   ssh ubuntu@<new> cloud-init status --wait
+   VTT_AWS_AUTH=keys DEPLOY_SKIP_AUDIT=1 deploy/aws-test/deploy.sh <new>
+   ssh ubuntu@<new> 'grep VTT_STANDBY vtt-edge/.env; findmnt /srv/vtt-pgdata'     # on, and mounted
+   ```
+
+5. Copy production's settings across. It must be the **same** `PROD_ENCRYPTION_KEY`, or users' stored API keys cannot be read.
+   This sends them from box to box through your machine without writing them to it:
+
+   ```bash
+   ssh ubuntu@<old> "grep '^PROD_' vtt-edge/.env" | ssh ubuntu@<new> 'cd vtt-edge && umask 077 &&
+     { grep -v "^PROD_" .env; grep "^PROD_MEDIA_AWS_" .env; cat; } > .env.next && mv .env.next .env'
+   ```
+
+6. Make an access key for each user (`aws iam create-access-key --user-name vtt-lightsail-media`, then `vtt-lightsail-ops`, or in the
+   IAM console) and type them into `~/vtt-edge/.env` on the new server. The secret is shown once: keep it nowhere else.
+   Set `VTT_MAINTENANCE_EDGE=on` there too, as on the old box.
+
+### 2. Try it
+
+On the new server, from `~/vtt-edge`:
+
+1. **Backups can be read and restored** (the ops key): `./restore-prod-backup.sh` ends with `RESTORE OK`.
+2. **Media can be read** (the media key): this lists up to three users' folders.
+
+   ```bash
+   ( . ./box-lib.sh
+     AWS_ACCESS_KEY_ID=$(env_value .env PROD_MEDIA_AWS_ACCESS_KEY_ID)
+     AWS_SECRET_ACCESS_KEY=$(env_value .env PROD_MEDIA_AWS_SECRET_ACCESS_KEY)
+     export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+     aws_cli "" s3 ls "s3://$(env_value .env PROD_MEDIA_BUCKET)/users/" | head -3 )
+   ```
+
+3. **A real job is fast enough.** Give edge production's memory while production is not there (undone when its container is next
+   recreated): `docker update --memory 1100m --memory-swap 2200m vtt-edge-server-1`. Then open the tunnel (see "Debugging through an
+   ssh tunnel") and run a 10-minute recording, `engine=local` with diarization, as the test account. The EC2 box took 598 s.
+   Run it three times and watch the CPU graph in the Lightsail console: if it is much slower, or the burst capacity falls quickly,
+   stop here. DNS never moved, so nothing needs undoing.
+
+### 3. Cut over (some minutes of downtime)
+
+Pick a quiet time: the maintenance page is up from the first step to the last. The `vtt-box-silent` alarm may fire in between.
+
+1. **Old box:** put production in maintenance (see "Maintenance mode"). Then hand over: standby first, so the timer cannot start
+   production again, and only then stop it and take the last backup.
+
+   ```bash
+   cd ~/vtt-edge
+   sed -i '/^VTT_STANDBY=/d' .env && echo 'VTT_STANDBY=on' >> .env
+   ./update.sh                                    # says: SKIP production: this box is on standby
+   docker compose -p vtt-prod stop server
+   ./backup-prod.sh --final && cat backup-state/last-success      # note the id after prod/
+   ```
+
+2. **New server:** restore that backup. Production starts at the end of it, on the restored database.
+
+   ```bash
+   cd ~/vtt-edge
+   ./update-prod.sh --prepare                     # says: prepared: <release> (nothing started)
+   ./recover-prod.sh <id>                         # ends with RECOVERY OK
+   ```
+
+3. **DNS:** set `dns_target = "lightsail"` in `terraform.tfvars` and `./tofu.sh plan`: **0 to add, 3 to change, 0 to destroy**. Apply.
+   Wait until `dig +short vtt-transcribe.co.uk @1.1.1.1` shows `<new>` (the records live for 5 minutes).
+4. **New server:** go live. This starts Caddy, which orders its certificates, and turns on backups and metrics.
+
+   ```bash
+   sed -i '/^VTT_STANDBY=/d' .env && echo 'VTT_STANDBY=off' >> .env
+   ./update.sh
+   sudo systemctl start vtt-edge-backup.service && cat backup-state/last-success
+   ```
+
+5. **Check:** sign in at `https://vtt-transcribe.co.uk`, play an old recording, run a short job, and have it send an email (a relay
+   that allows senders by address needs `<new>`). `deploy/aws-test/audit.sh <new>` passes, and the alarms return to OK.
+
+### Going back
+
+- **Before step 3.4** nobody has used the new server. On it, `VTT_STANDBY=on` and `docker compose -p vtt-prod stop server`. Set
+  `dns_target = "ec2"` and apply if you had moved it. On the old box, set `VTT_STANDBY=off` and `VTT_MAINTENANCE_PROD=off`, then
+  `./update.sh`.
+- **After it** the new server holds data the old one lacks. Do step 3 the other way round: standby, stop and `--final` on the new
+  server, `recover-prod.sh` on the old one, `dns_target = "ec2"`, then the old box's `VTT_STANDBY=off`.
+
+### 4. Retire the EC2 box
+
+Keep it a week, on standby. Stopping the instance saves its compute, but its disks and Elastic IP are still charged. Removing it from
+the config (instance, volume, Elastic IP, security group, DLM policy, instance role) is a separate change: take it only after a restore
+drill has passed on a backup made by the new server.
+
 ## Monitoring and alerts
 
 Everything emails the address in `alert_email` through Amazon SNS: no third-party account. The alerts, all defined in
@@ -722,7 +848,8 @@ with the rest, and the restore drill still verifies them.
 - **Who writes:** the box's instance role `vtt-box` may put, list and get objects in that bucket and nothing else, so a compromised
   box cannot delete backups. Other AWS work from the box adds its own policy to this role (`vtt-box-media` for the media bucket,
   `vtt-box-monitor`). The AWS CLI is the pinned `amazon/aws-cli` image, run as the invoking user on the host network, so it reads the
-  role as the host does (the IMDS guard only filters containers on Docker's bridges). No long-lived keys exist anywhere.
+  role as the host does (the IMDS guard only filters containers on Docker's bridges). No long-lived keys exist on the EC2
+  box; a Lightsail server has two, tied to its address (see "Moving to Lightsail").
 - **Schedule:** `vtt-edge-backup.timer` runs `backup-prod.sh` at 03:30 UTC (with up to 10 minutes of jitter; `Persistent` catches up a
   missed run). It prints `SKIP backup: production is not running` and exits 0 while production has not started. A backup is
   complete once `SHA256SUMS` is in its prefix (uploaded last).
