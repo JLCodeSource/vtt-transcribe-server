@@ -11,7 +11,7 @@
 # - Memory: caps per deploy/aws-test/memory-budget.yml (docs/AWS_EDGE.md, "What fits in 2 GB").
 # - No user data on the OS drive: uploads live in the S3 media bucket (tofu/media.tf), the jobs
 #   volume is only a processing cache, and PostgreSQL's data is on its own EBS volume mounted at /srv/vtt-pgdata. The
-#   server reaches S3 with the box's role (no keys anywhere); imds-guard.sh lets only its fixed addresses reach the
+#   server reaches S3 with the box's role (or, on Lightsail, the media user's key from .env); imds-guard.sh lets only its fixed addresses reach the
 #   metadata service. A box that started on Docker volumes is moved here once by migrate-prod-storage.sh, which writes PROD_MEDIA_BUCKET.
 name: vtt-prod
 
@@ -69,10 +69,14 @@ services:
       VTT_PUBLIC_URL: https://vtt-transcribe.co.uk
       VTT_FFMPEG_TIMEOUT: "3600" # ceiling (seconds) on every ffmpeg call: core scales its timeout to the length a file claims
       VTT_LOCAL_MODEL: base # what the memory budget measured (docs/AWS_EDGE.md); larger models are not budgeted
-      # Uploads in the private media bucket, read and written with the box's instance role (no keys in config).
+      # Uploads in the private media bucket, read and written with the box's instance role, or the media key below.
       VTT_MEDIA_STORE: s3
       VTT_MEDIA_BUCKET: ${PROD_MEDIA_BUCKET:?run migrate-prod-storage.sh, PROD_MEDIA_BUCKET is not set in .env}
       AWS_REGION: eu-west-2
+      # A box with no instance role (Lightsail) signs in to S3 as the media user (tofu/lightsail.tf). Empty on EC2, which
+      # boto3 reads as "not set": it goes on to find the role.
+      AWS_ACCESS_KEY_ID: ${PROD_MEDIA_AWS_ACCESS_KEY_ID:-}
+      AWS_SECRET_ACCESS_KEY: ${PROD_MEDIA_AWS_SECRET_ACCESS_KEY:-}
       # Trust X-Forwarded-For from Caddy's fixed address on the prod network only, never "*". Keep in step with the
       # address compose.yml gives caddy on the "prod" network (a test checks).
       FORWARDED_ALLOW_IPS: 172.31.41.10

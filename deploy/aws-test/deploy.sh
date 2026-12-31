@@ -11,6 +11,13 @@ HOST="${1:?usage: deploy.sh <ip-or-host> [ssh-key]}" # where to ssh: an address 
 # The name the links in emails use (HTTPS through Caddy); never the ssh target, so no address lands in the box's links.
 PUBLIC_HOST="${PUBLIC_HOST:-edge.vtt-transcribe.co.uk}"
 KEY="${2:-$HOME/.ssh/id_ed25519_jlcodesource}"
+# VTT_AWS_AUTH=keys on the first deploy to a server with no EC2 instance role (make-env.sh keeps it from then on).
+BOX_SETTINGS=""
+case "${VTT_AWS_AUTH:-}" in
+  "") ;;
+  role | keys) BOX_SETTINGS="export VTT_AWS_AUTH='$VTT_AWS_AUTH'" ;;
+  *) echo "deploy.sh: VTT_AWS_AUTH must be role or keys" >&2; exit 2 ;;
+esac
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SSH="ssh -i $KEY -o StrictHostKeyChecking=accept-new ubuntu@$HOST"
 
@@ -24,6 +31,7 @@ scp -q -i "$KEY" "$@" "ubuntu@$HOST:vtt-edge/"
 $SSH "set -e
 cd ~/vtt-edge
 chmod +x make-env.sh update.sh update-prod.sh prune-images.sh backup-prod.sh restore-prod-backup.sh recover-prod.sh backup-lib.sh harden-host.sh monitor.sh mount-data-volume.sh imds-guard.sh migrate-prod-storage.sh
+$BOX_SETTINGS
 ./make-env.sh $PUBLIC_HOST .
 docker compose -f compose.yml create --quiet-pull >/dev/null
 # the server runs as uid 1000: let it write the fresh volumes
