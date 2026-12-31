@@ -130,6 +130,18 @@ def test_a_backup_without_its_keys_is_recorded_as_failed_so_the_alarm_fires(box:
     assert (box.dir / "backup-state" / "last-failure").exists()
 
 
+def test_the_cli_runs_from_an_image_pinned_once_that_can_reach_the_instance_role() -> None:
+    text = (AWS_TEST_DIR / "aws-auth.sh").read_text()
+
+    assert re.search(r"^AWSCLI_IMAGE=amazon/aws-cli:\d+\.\d+\.\d+ ", text, flags=re.MULTILINE), (
+        "an exact version, never latest"
+    )
+    assert "--network host" in text, "host network: the CLI reads the role as the host, untouched by imds-guard.sh"
+    assert '--user "$(id -u):$(id -g)"' in text
+    for name in ("backup-prod.sh", "backup-lib.sh", "monitor.sh"):
+        assert "amazon/aws-cli" not in (AWS_TEST_DIR / name).read_text(), name
+
+
 def test_deploy_ships_it() -> None:
     stack_files = re.search(r'STACK_FILES="([^"]*)"', (AWS_TEST_DIR / "deploy.sh").read_text())
 

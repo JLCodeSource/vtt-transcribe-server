@@ -1,10 +1,12 @@
 # Sourced (never run) by the host scripts that use the AWS CLI (backup-prod.sh, backup-lib.sh, monitor.sh): how this box signs
-# in to AWS. VTT_AWS_AUTH in .env says which:
+# in to AWS (aws_auth) and the one way the CLI is run (aws_cli). VTT_AWS_AUTH in .env says which:
 #   role (or nothing)  the EC2 instance role: the CLI finds it by itself, nothing is set here;
 #   keys               a server with no instance role (Lightsail): the ops user's access key, OPS_AWS_ACCESS_KEY_ID and
 #                      OPS_AWS_SECRET_ACCESS_KEY in .env (tofu/lightsail.tf, docs/AWS_EDGE.md "Moving to Lightsail").
 # Keys mode without its keys is an error, never a fall back to the metadata service: on Lightsail that answers with a role
 # in an account of AWS's own.
+
+AWSCLI_IMAGE=amazon/aws-cli:2.22.35 # prune-images.sh reads the pin from this line
 
 aws_auth_value() { # $1: env file, $2: key. The value docker compose would use: the last one
   if [ -f "$1" ]; then sed -n "s/^$2=//p" "$1" | tail -n 1; fi
@@ -27,4 +29,15 @@ aws_auth() { # $1: env file. Exports the keys in keys mode; returns 1, saying wh
     return 1
   fi
   export AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY
+}
+
+# The pinned CLI image as the calling user. On the host network, so it reaches the metadata service as the host does
+# (imds-guard.sh filters only containers on Docker's bridges); in keys mode the keys are passed on by name, never on the
+# command line, and docker leaves them out when they are unset.
+aws_cli() { # $1: a docker -v mount, or "" for none; the rest are the CLI's arguments
+  mount=$1
+  shift
+  docker run --rm --user "$(id -u):$(id -g)" --network host -e HOME=/tmp \
+    -e AWS_DEFAULT_REGION="${AWS_DEFAULT_REGION:-eu-west-2}" -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY \
+    ${mount:+-v "$mount"} "$AWSCLI_IMAGE" "$@"
 }

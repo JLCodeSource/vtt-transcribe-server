@@ -3,16 +3,10 @@
 # to the stack directory) before sourcing, runs with `set -eu` from the stack directory, and reads the AWS CLI only through aws()
 # below. Nothing here writes to S3 or touches a stack.
 
-AWSCLI_IMAGE=amazon/aws-cli:2.22.35
-REGION="${AWS_DEFAULT_REGION:-eu-west-2}"
-UID_GID="$(id -u):$(id -g)"
 . ./aws-auth.sh
 aws_auth .env
 
-aws() { # the AWS CLI, keys passed by name (unset: the instance role); the work directory is /s inside
-  docker run --rm --user "$UID_GID" --network host -e HOME=/tmp -e AWS_DEFAULT_REGION="$REGION" \
-    -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -v "$PWD/$WORK":/s "$AWSCLI_IMAGE" "$@"
-}
+aws() { aws_cli "$PWD/$WORK:/s" "$@"; } # the work directory is /s inside
 
 backup_bucket() { # prints the backups bucket's name
   account=$(aws sts get-caller-identity --query Account --output text) || return 1
