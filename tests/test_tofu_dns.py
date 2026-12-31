@@ -1,4 +1,4 @@
-"""DNS as code: the Cloudflare provider is pinned and the domain's A records point at the Elastic IP, DNS only."""
+"""DNS as code: the Cloudflare provider is pinned and the domain's A records point at the live box, DNS only."""
 
 import re
 
@@ -29,13 +29,13 @@ def test_the_zone_is_looked_up_by_name_not_hard_coded() -> None:
     assert re.search(r"zone_id\s*=\s*data\.cloudflare_\w+\.\w+", MAIN)
 
 
-def test_apex_www_and_edge_are_a_records_to_the_elastic_ip_and_dns_only() -> None:
+def test_apex_www_and_edge_are_a_records_to_the_live_box_and_dns_only() -> None:
     records = record_blocks()
 
     assert set(records) == {DOMAIN, f"www.{DOMAIN}", f"edge.{DOMAIN}"}
     for name, block in records.items():
         assert re.search(r'type\s*=\s*"A"', block), name
-        assert re.search(r"content\s*=\s*aws_eip\.vtt\.public_ip", block), name
+        assert re.search(r"content\s*=\s*local\.dns_ip\b", block), name  # EC2 or Lightsail: var.dns_target (lightsail.tf)
         assert re.search(r"proxied\s*=\s*false", block), f"{name}: stay DNS only until Caddy has certificates"
 
 
