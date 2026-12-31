@@ -8,7 +8,7 @@
 #   Heartbeat        always 1: if it stops arriving, the box or this timer is dead
 # `monitor.sh --fire disk|data|backup|update` publishes one breaching value so the alarm can be seen to fire (the next
 # regular run puts the real value back and the alarm clears). See "Monitoring and alerts" in docs/AWS_EDGE.md.
-# The AWS CLI runs from a pinned image on the host network, so it reads the instance role as the host (imds-guard.sh
+# The AWS CLI runs from a pinned image on the host network, so it reads the instance role as the host, or gets the ops keys (aws-auth.sh; imds-guard.sh
 # blocks bridged containers other than production's server). The only permission it needs is cloudwatch:PutMetricData (tofu/monitoring.tf).
 # VTT_AWS, VTT_DF, VTT_MOUNTPOINT and VTT_SYSTEMCTL replace the real commands in the tests.
 set -eu
@@ -21,13 +21,16 @@ UPDATE_UNIT="vtt-edge-update.service"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKUP_STATE="$HERE/backup-state" # written by backup-prod.sh: last-success, and last-failure after a failed run
 NO_GOOD_BACKUP_HOURS=9999
+. "$HERE/aws-auth.sh"
+aws_auth "$HERE/.env"
 FIRE_PERCENT=100 # what --fire publishes for a disk alarm: a full filesystem
 
 aws_cli() {
   if [ -n "${VTT_AWS:-}" ]; then
     "$VTT_AWS" "$@"
   else
-    docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp "$AWS_CLI_IMAGE" "$@"
+    docker run --rm --network host --user "$(id -u):$(id -g)" -e HOME=/tmp \
+      -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY "$AWS_CLI_IMAGE" "$@"
   fi
 }
 
