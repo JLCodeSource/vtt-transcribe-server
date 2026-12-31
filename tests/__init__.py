@@ -123,10 +123,10 @@ def s3_downloads(calls: list[str]) -> list[str]:
 
 
 def install_backup_stack_files(stack: Path, script: Path, docker_stub: str) -> tuple[Path, Path]:
-    """Lay out a throwaway stack directory for a backup-restoring script: the script and its sourced library and SQL,
+    """Lay out a throwaway stack directory for a backup-restoring script: the script, its sourced libraries and SQL,
     plus a `bin` beside it holding the stub docker. Returns (bin directory, the file the stub records its calls to)."""
     write_executable(stack / script.name, script.read_text())
-    for name in ("backup-lib.sh", "table-counts.sql"):
+    for name in ("aws-auth.sh", "backup-lib.sh", "table-counts.sql"):
         (stack / name).write_text((AWS_TEST_DIR / name).read_text())
     bin_dir = stack.parent / "bin"
     bin_dir.mkdir()
