@@ -1,5 +1,7 @@
-# Sourced (never run) by the host scripts that use the AWS CLI (backup-prod.sh, backup-lib.sh, monitor.sh): how this box signs
-# in to AWS (aws_auth) and the one way the CLI is run (aws_cli). VTT_AWS_AUTH in .env says which:
+# Sourced (never run) by the host scripts: reading .env (env_value), signing in to AWS (aws_auth) and running its CLI
+# (aws_cli). One copy each, so the scripts cannot disagree about them.
+#
+# VTT_AWS_AUTH in .env says how this box signs in to AWS:
 #   role (or nothing)  the EC2 instance role: the CLI finds it by itself, nothing is set here;
 #   keys               a server with no instance role (Lightsail): the ops user's access key, OPS_AWS_ACCESS_KEY_ID and
 #                      OPS_AWS_SECRET_ACCESS_KEY in .env (tofu/lightsail.tf, docs/AWS_EDGE.md "Moving to Lightsail").
@@ -8,12 +10,12 @@
 
 AWSCLI_IMAGE=amazon/aws-cli:2.22.35 # prune-images.sh reads the pin from this line
 
-aws_auth_value() { # $1: env file, $2: key. The value docker compose would use: the last one
+env_value() { # $1: env file, $2: key. The value docker compose would use: the last one
   if [ -f "$1" ]; then sed -n "s/^$2=//p" "$1" | tail -n 1; fi
 }
 
 aws_auth() { # $1: env file. Exports the keys in keys mode; returns 1, saying why, when they are not usable
-  mode=$(aws_auth_value "$1" VTT_AWS_AUTH)
+  mode=$(env_value "$1" VTT_AWS_AUTH)
   case "$mode" in
     "" | role) return 0 ;;
     keys) ;;
@@ -22,8 +24,8 @@ aws_auth() { # $1: env file. Exports the keys in keys mode; returns 1, saying wh
       return 1
       ;;
   esac
-  AWS_ACCESS_KEY_ID=$(aws_auth_value "$1" OPS_AWS_ACCESS_KEY_ID)
-  AWS_SECRET_ACCESS_KEY=$(aws_auth_value "$1" OPS_AWS_SECRET_ACCESS_KEY)
+  AWS_ACCESS_KEY_ID=$(env_value "$1" OPS_AWS_ACCESS_KEY_ID)
+  AWS_SECRET_ACCESS_KEY=$(env_value "$1" OPS_AWS_SECRET_ACCESS_KEY)
   if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ]; then
     echo "ERROR: VTT_AWS_AUTH=keys needs OPS_AWS_ACCESS_KEY_ID and OPS_AWS_SECRET_ACCESS_KEY in .env" >&2
     return 1

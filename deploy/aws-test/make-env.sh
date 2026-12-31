@@ -72,7 +72,7 @@ add PROD_GOOGLE_CLIENT_SECRET ""
 add PROD_GITHUB_CLIENT_ID ""
 add PROD_GITHUB_CLIENT_SECRET ""
 
-# How this box signs in to AWS (aws-auth.sh): "role" is the EC2 instance role; "keys" is for a server that cannot have one
+# How this box signs in to AWS (box-lib.sh): "role" is the EC2 instance role; "keys" is for a server that cannot have one
 # (Lightsail). Said once, with VTT_AWS_AUTH=keys on the first deploy, and kept. The OPERATOR fills in the two access keys.
 add VTT_AWS_AUTH "${VTT_AWS_AUTH:-role}"
 if [ "$(value_of VTT_AWS_AUTH)" = keys ]; then

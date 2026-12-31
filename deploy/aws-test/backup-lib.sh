@@ -3,7 +3,7 @@
 # to the stack directory) before sourcing, runs with `set -eu` from the stack directory, and reads the AWS CLI only through aws()
 # below. Nothing here writes to S3 or touches a stack.
 
-. ./aws-auth.sh
+. ./box-lib.sh
 aws_auth .env
 
 aws() { aws_cli "$PWD/$WORK:/s" "$@"; } # the work directory is /s inside

@@ -44,6 +44,7 @@ class Box:
         self.dir = root / "stack"
         self.dir.mkdir()
         write_executable(self.dir / "update-prod.sh", SCRIPT.read_text())
+        (self.dir / "box-lib.sh").write_text((AWS_TEST_DIR / "box-lib.sh").read_text())
         (self.dir / ".env").write_text(ENV)
         (self.dir / "prod-release.env").write_text("VTT_SERVER_TAG=0.1.0-local\n")  # what deploy.sh ships
         self.bin = root / "bin"

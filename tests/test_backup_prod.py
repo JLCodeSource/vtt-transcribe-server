@@ -36,7 +36,7 @@ class Box:
         self.dir = root / "stack"
         self.dir.mkdir()
         write_executable(self.dir / "backup-prod.sh", SCRIPT.read_text())
-        (self.dir / "aws-auth.sh").write_text((AWS_TEST_DIR / "aws-auth.sh").read_text())
+        (self.dir / "box-lib.sh").write_text((AWS_TEST_DIR / "box-lib.sh").read_text())
         (self.dir / ".env").write_text("PROD_POSTGRES_PASSWORD=d\n")
         (self.dir / ".release.env").write_text("VTT_SERVER_TAG=0.3.0-local\n")
         (self.dir / "table-counts.sql").write_text((AWS_TEST_DIR / "table-counts.sql").read_text())

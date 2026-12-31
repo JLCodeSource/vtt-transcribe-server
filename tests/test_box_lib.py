@@ -1,4 +1,4 @@
-"""aws-auth.sh: how the box's host scripts sign in to AWS: the EC2 instance role, or (on Lightsail, which has none) keys.
+"""box-lib.sh, sourced by the host scripts: reading .env, and signing in to AWS with the EC2 instance role or with keys.
 
 Bead vtt-lightsail. The scripts run against a stub docker that records its arguments and the AWS key id it was handed.
 """
@@ -14,7 +14,7 @@ import pytest
 from tests import AWS_TEST_DIR, write_executable
 
 KEYS = "VTT_AWS_AUTH=keys\nOPS_AWS_ACCESS_KEY_ID=AKIDEXAMPLE\nOPS_AWS_SECRET_ACCESS_KEY=ops/secret+example=\n"
-SHOW = '. ./aws-auth.sh; aws_auth .env && echo "id=${AWS_ACCESS_KEY_ID-unset} secret=${AWS_SECRET_ACCESS_KEY-unset}"'
+SHOW = '. ./box-lib.sh; aws_auth .env && echo "id=${AWS_ACCESS_KEY_ID-unset} secret=${AWS_SECRET_ACCESS_KEY-unset}"'
 STUB_DOCKER = """#!/bin/sh
 echo "key=${AWS_ACCESS_KEY_ID-unset} $*" >> "$LOG"
 case "$*" in
@@ -32,7 +32,7 @@ class Box:
         self.dir = root / "stack"
         self.dir.mkdir()
         for name in (
-            "aws-auth.sh",
+            "box-lib.sh",
             "backup-lib.sh",
             "backup-prod.sh",
             "monitor.sh",
@@ -131,7 +131,7 @@ def test_a_backup_without_its_keys_is_recorded_as_failed_so_the_alarm_fires(box:
 
 
 def test_the_cli_runs_from_an_image_pinned_once_that_can_reach_the_instance_role() -> None:
-    text = (AWS_TEST_DIR / "aws-auth.sh").read_text()
+    text = (AWS_TEST_DIR / "box-lib.sh").read_text()
 
     assert re.search(r"^AWSCLI_IMAGE=amazon/aws-cli:\d+\.\d+\.\d+ ", text, flags=re.MULTILINE), (
         "an exact version, never latest"
@@ -146,4 +146,4 @@ def test_deploy_ships_it() -> None:
     stack_files = re.search(r'STACK_FILES="([^"]*)"', (AWS_TEST_DIR / "deploy.sh").read_text())
 
     assert stack_files
-    assert "aws-auth.sh" in stack_files.group(1).split()
+    assert "box-lib.sh" in stack_files.group(1).split()

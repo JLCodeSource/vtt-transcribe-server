@@ -9,7 +9,7 @@
 # No files: production keeps no user files on the box. Job audio is in the versioned media bucket
 # and is deleted with its job; copying it here would keep a deleted user's audio for the backups' 30 days. Backups taken
 # on the older layout also hold files.tar.gz (the old volumes); restore-prod-backup.sh fetches whatever SHA256SUMS lists.
-# The box writes with its instance role, or the ops keys (aws-auth.sh): put/list/get, no delete. The AWS CLI is a pinned image run on
+# The box writes with its instance role, or the ops keys (box-lib.sh): put/list/get, no delete. The AWS CLI is a pinned image run on
 # the host network: the host's own traffic to the metadata service, never subject to imds-guard.sh's container rules.
 #
 # Outcomes:
@@ -23,7 +23,7 @@ umask 077
 
 STATE=backup-state
 STAGE="$STATE/staging.$$"
-. ./aws-auth.sh
+. ./box-lib.sh
 now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 
 pc() { docker compose -f compose.prod.yml --env-file .env --env-file .release.env "$@"; }

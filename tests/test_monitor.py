@@ -26,7 +26,7 @@ class Box:
         self.bin.mkdir()
         self.script = root / "monitor.sh"
         shutil.copy(SCRIPT, self.script)
-        shutil.copy(AWS_TEST_DIR / "aws-auth.sh", root)
+        shutil.copy(AWS_TEST_DIR / "box-lib.sh", root)
         self.state = root / "backup-state"
         self.state.mkdir()
         self.marker = self.state / "last-success"
