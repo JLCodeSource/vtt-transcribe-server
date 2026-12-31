@@ -134,6 +134,84 @@ resource "aws_lightsail_disk_attachment" "pgdata" {
   disk_path     = "/dev/xvdf" # may appear as an NVMe disk: the box finds it by its label, never by this name
 }
 
+# --- AWS access -------------------------------------------------------------------------------------------------------
+# An EC2 instance role cannot be attached to a Lightsail server, so it signs in to AWS as two users holding between them
+# exactly the box role's rights (tests/test_tofu_lightsail.py compares them): the app may use media and cannot read a
+# database dump; the host's backup and monitor may write backups and metrics and cannot touch media. Every statement
+# holds only for requests from the server's static address, so a stolen key is useless anywhere else.
+# The access keys are made by hand (docs/AWS_EDGE.md, "Moving to Lightsail"): made here, their secrets would be in the state.
+locals {
+  # Empty while the server is off (its address is then null, which a plain "${...}/32" would refuse).
+  from_the_server = { "aws:SourceIp" = [for ip in aws_lightsail_static_ip.vtt[*].ip_address : "${ip}/32"] }
+}
+
+resource "aws_iam_user" "media" {
+  count = local.lightsail_count
+  name  = "vtt-lightsail-media"
+}
+
+resource "aws_iam_user_policy" "media" {
+  count = local.lightsail_count
+  name  = "vtt-lightsail-media"
+  user  = aws_iam_user.media[0].name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "ListUsersPrefix"
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket"]
+        Resource  = module.media_bucket.arn
+        Condition = { StringLike = { "s3:prefix" = ["users/*"] }, IpAddress = local.from_the_server }
+      },
+      {
+        Sid       = "ReadWriteDeleteMedia"
+        Effect    = "Allow"
+        Action    = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"]
+        Resource  = "${module.media_bucket.arn}/users/*"
+        Condition = { IpAddress = local.from_the_server }
+      },
+    ]
+  })
+}
+
+resource "aws_iam_user" "ops" {
+  count = local.lightsail_count
+  name  = "vtt-lightsail-ops"
+}
+
+resource "aws_iam_user_policy" "ops" {
+  count = local.lightsail_count
+  name  = "vtt-lightsail-ops"
+  user  = aws_iam_user.ops[0].name
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid       = "ListBackups"
+        Effect    = "Allow"
+        Action    = ["s3:ListBucket", "s3:GetBucketLocation"]
+        Resource  = module.backups_bucket.arn
+        Condition = { IpAddress = local.from_the_server }
+      },
+      {
+        Sid       = "PutAndGetBackups"
+        Effect    = "Allow"
+        Action    = ["s3:PutObject", "s3:GetObject"]
+        Resource  = "${module.backups_bucket.arn}/*"
+        Condition = { IpAddress = local.from_the_server }
+      },
+      {
+        Sid       = "PublishMetrics"
+        Effect    = "Allow"
+        Action    = ["cloudwatch:PutMetricData"]
+        Resource  = "*" # PutMetricData does not support resource-level permissions
+        Condition = { StringEquals = { "cloudwatch:namespace" = "VTT/Box" }, IpAddress = local.from_the_server }
+      },
+    ]
+  })
+}
+
 output "lightsail_ip" {
   value = local.lightsail_ip
 }
