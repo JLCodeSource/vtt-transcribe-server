@@ -83,6 +83,8 @@ def test_the_deploy_messages_do_not_point_at_the_closed_edge_port(name: str) -> 
         "PROD_SMTP_PASSWORD",
         "PROD_GOOGLE_CLIENT_SECRET",
         "PROD_GITHUB_CLIENT_SECRET",
+        "PROD_MEDIA_AWS_SECRET_ACCESS_KEY",
+        "OPS_AWS_SECRET_ACCESS_KEY",
     ],
 )
 def test_the_image_leak_check_covers_the_production_secrets(key: str) -> None:

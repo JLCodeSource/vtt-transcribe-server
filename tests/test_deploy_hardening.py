@@ -146,3 +146,20 @@ def test_only_the_exact_value_1_skips_the_audit(deploy: Deploy, value: str) -> N
 
     assert result.returncode != 0
     assert len(deploy.calls("audit.sh")) == 1
+
+
+def test_how_the_box_signs_in_to_aws_reaches_make_env(deploy: Deploy) -> None:
+    deploy.run(VTT_AWS_AUTH="keys")
+
+    remote = next(call for call in deploy.calls("ssh") if "make-env.sh" in call)
+    assert "export VTT_AWS_AUTH='keys'\n" in remote
+    assert remote.index("export VTT_AWS_AUTH") < remote.index("./make-env.sh")
+
+
+@pytest.mark.parametrize("value", ["key", "keys'; reboot; '", "ROLE"])
+def test_a_mistyped_sign_in_mode_stops_before_the_box_is_touched(deploy: Deploy, value: str) -> None:
+    result = deploy.run(VTT_AWS_AUTH=value)
+
+    assert result.returncode != 0
+    assert "VTT_AWS_AUTH" in result.stderr
+    assert deploy.calls("ssh") == []

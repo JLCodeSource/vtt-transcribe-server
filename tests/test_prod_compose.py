@@ -5,6 +5,7 @@ import re
 
 import pytest
 import yaml
+from botocore.credentials import EnvProvider
 
 from tests import AWS_TEST_DIR, EDGE_COMPOSE, PROD_COMPOSE
 
@@ -139,3 +140,17 @@ def test_oauth_settings_come_from_optional_prod_variables(server: dict, provider
     env = server["environment"]
 
     assert env[f"{provider}_{part}"] == f"${{PROD_{provider}_{part}:-}}"
+
+
+def test_the_server_gets_the_media_users_key_when_the_box_has_one_and_never_the_ops_key(server: dict) -> None:
+    """Lightsail has no instance role (tofu/lightsail.tf). On EC2 the variables are unset, so both arrive empty."""
+    env = server["environment"]
+
+    assert env["AWS_ACCESS_KEY_ID"] == "${PROD_MEDIA_AWS_ACCESS_KEY_ID:-}"
+    assert env["AWS_SECRET_ACCESS_KEY"] == "${PROD_MEDIA_AWS_SECRET_ACCESS_KEY:-}"
+    assert "OPS_AWS" not in PROD_COMPOSE.read_text()
+
+
+def test_an_empty_key_leaves_boto3_looking_for_the_instance_role() -> None:
+    """Characterisation of botocore, which the EC2 box now relies on: an empty AWS_ACCESS_KEY_ID counts as not set."""
+    assert EnvProvider(environ={"AWS_ACCESS_KEY_ID": "", "AWS_SECRET_ACCESS_KEY": ""}).load() is None

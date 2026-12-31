@@ -238,3 +238,28 @@ def test_empty_oauth_settings_never_stop_production_starting(box: Box) -> None:
     assert result.returncode == 0, result.stderr
     assert "SKIP" not in result.stdout
     assert any(" up " in c for c in box.docker_calls)
+
+
+@pytest.mark.parametrize("missing", ["PROD_MEDIA_AWS_ACCESS_KEY_ID", "PROD_MEDIA_AWS_SECRET_ACCESS_KEY"])
+def test_a_box_that_signs_in_with_keys_does_not_start_production_without_them(box: Box, missing: str) -> None:
+    """Without its key the server would start, take uploads and fail to store every one of them."""
+    keys = {"PROD_MEDIA_AWS_ACCESS_KEY_ID": "AKID", "PROD_MEDIA_AWS_SECRET_ACCESS_KEY": "secret", missing: ""}
+    lines = "".join(f"{key}={value}\n" for key, value in keys.items())
+    (box.dir / ".env").write_text(f"{ENV}VTT_AWS_AUTH=keys\n{lines}")
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert "SKIP production" in result.stdout
+    assert missing in result.stdout
+    assert box.docker_calls == []
+
+
+def test_a_box_with_its_media_key_starts_production(box: Box) -> None:
+    keys = "VTT_AWS_AUTH=keys\nPROD_MEDIA_AWS_ACCESS_KEY_ID=AKID\nPROD_MEDIA_AWS_SECRET_ACCESS_KEY=secret\n"
+    (box.dir / ".env").write_text(ENV + keys)
+
+    result = box.run()
+
+    assert result.returncode == 0, result.stderr
+    assert any(" up " in call for call in box.docker_calls)
